@@ -2,6 +2,8 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 import {
   onAuthStateChanged,
   signInWithPopup,
+  signInWithCredential,
+  GoogleAuthProvider,
   signInWithEmailAndPassword,
   signOut as firebaseSignOut,
   User,
@@ -22,6 +24,12 @@ import {
   buildStudentLoginEmail,
 } from '../lib/firebase';
 import { StudentAccount, TeacherInvite, TeacherProfile } from '../types';
+import {
+  isNativeMobileApp,
+  nativeGoogleSignIn,
+  nativeGoogleSignOut,
+} from '../lib/capacitorBridge';
+import firebaseConfig from '../../firebase-applet-config.json';
 
 export type AuthRole = 'teacher' | 'student' | null;
 
@@ -240,8 +248,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   async function signInTeacherWithGoogle(): Promise<TeacherProfile> {
-    const cred = await signInWithPopup(auth, googleProvider);
-    const profile = await resolveGoogleTeacher(cred.user, true);
+    let firebaseUser: User;
+    if (isNativeMobileApp()) {
+      try {
+        const tokens = await nativeGoogleSignIn(firebaseConfig.oAuthClientId || '');
+        const credential = GoogleAuthProvider.credential(tokens.idToken, tokens.accessToken);
+        const cred = await signInWithCredential(auth, credential);
+        firebaseUser = cred.user;
+      } catch (err: unknown) {
+        const raw = err instanceof Error ? err.message : String(err || '');
+        if (raw.includes('DEVELOPER_ERROR') || raw.includes('10:') || raw.includes('code 10')) {
+          throw new Error(
+            'يلزم إضافة بصمة SHA-1 لملف توقيع التطبيق داخل إعدادات تطبيق الأندرويد في Firebase Console لتفعيل دخول Google على الهاتف.'
+          );
+        }
+        throw err instanceof Error
+          ? err
+          : new Error('تعذر إتمام تسجيل الدخول عبر Google على الهاتف.');
+      }
+    } else {
+      const cred = await signInWithPopup(auth, googleProvider);
+      firebaseUser = cred.user;
+    }
+
+    const profile = await resolveGoogleTeacher(firebaseUser, true);
     if (!profile) {
       throw new Error('غير مصرح لهذا الحساب بالدخول إلى لوحة المعلمين.');
     }
@@ -279,6 +309,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
 
   async function signOut() {
+    await nativeGoogleSignOut();
     await firebaseSignOut(auth);
     setRole(null);
     setTeacherProfile(null);

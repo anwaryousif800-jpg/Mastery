@@ -271,6 +271,156 @@ async function startServer() {
   });
 
   // ============================================
+  // Secure Android App Update Proxy (Private GitHub Releases)
+  // Streams APK directly so students never see the GitHub repo URL.
+  // ============================================
+  function getGitHubReleasesConfig() {
+    const repo = String(process.env.GITHUB_RELEASES_REPO || process.env.GITHUB_REPO || '')
+      .trim()
+      .replace(/^https?:\/\/github\.com\//i, '')
+      .replace(/\/+$/, '');
+    const token = String(process.env.GITHUB_RELEASES_TOKEN || '').trim();
+    const isValidRepo = /^[a-zA-Z0-9_.\-]+\/[a-zA-Z0-9_.\-]+$/.test(repo);
+    return { repo: isValidRepo ? repo : '', token };
+  }
+
+  function parseReleaseVersion(tagName: string, assetName: string) {
+    // Expected tag formats: "v1.2.0-build.5", "staging-v1.2.0-5", or "v1.2.0"
+    const buildFromTag = tagName.match(/(?:build[.\-_]|-)(\d+)$/i);
+    const buildFromAsset = assetName.match(/-(\d+)\.apk$/i);
+    const versionFromTag = tagName.match(/v?(\d+\.\d+(?:\.\d+)?)/i);
+    const versionCode = Number(buildFromTag?.[1] || buildFromAsset?.[1] || 0);
+    const versionName = versionFromTag?.[1] || tagName.replace(/^staging-/i, '').replace(/^v/i, '');
+    return {
+      versionCode: Number.isFinite(versionCode) && versionCode > 0 ? versionCode : 1,
+      versionName: versionName.slice(0, 32) || '1.0.0',
+    };
+  }
+
+  app.get(
+    '/api/app-update/latest',
+    createRateLimiter('app_update_latest', 40),
+    async (req: Request, res: Response) => {
+      const { repo, token } = getGitHubReleasesConfig();
+      if (!repo) {
+        res.json({ available: false, reason: 'not_configured' });
+        return;
+      }
+
+      const channel = req.query.channel === 'staging' ? 'staging' : 'production';
+      try {
+        const headers: Record<string, string> = {
+          Accept: 'application/vnd.github+json',
+          'User-Agent': 'itqan-update-proxy',
+          'X-GitHub-Api-Version': '2022-11-28',
+        };
+        if (token) headers.Authorization = `Bearer ${token}`;
+
+        const ghRes = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=15`, {
+          headers,
+        });
+        if (!ghRes.ok) {
+          logEvent('warn', 'github_releases_fetch_failed', { status: ghRes.status, channel });
+          res.json({ available: false, reason: 'upstream_error' });
+          return;
+        }
+
+        const releases = (await ghRes.json()) as Array<{
+          tag_name: string;
+          name?: string;
+          body?: string;
+          draft?: boolean;
+          prerelease?: boolean;
+          assets?: Array<{ id: number; name: string; size?: number }>;
+        }>;
+
+        const match = releases.find((rel) => {
+          if (rel.draft) return false;
+          if (channel === 'staging' ? !rel.prerelease : rel.prerelease) return false;
+          return Array.isArray(rel.assets) && rel.assets.some((a) => a.name.toLowerCase().endsWith('.apk'));
+        });
+
+        if (!match) {
+          res.json({ available: false, reason: 'no_matching_release', channel });
+          return;
+        }
+
+        const apkAsset = match.assets!.find((a) => a.name.toLowerCase().endsWith('.apk'))!;
+        const { versionCode, versionName } = parseReleaseVersion(match.tag_name, apkAsset.name);
+        const rawNotes = String(match.body || '').trim();
+        const forceUpdate = rawNotes.includes('[FORCE_UPDATE]');
+        const cleanNotes = rawNotes.replace(/\[FORCE_UPDATE\]/g, '').trim().slice(0, 1000);
+
+        res.json({
+          available: true,
+          channel,
+          latestVersionCode: versionCode,
+          latestVersionName: versionName,
+          releaseNotes: cleanNotes || `تحديث جديد لمنصة إتقان (${versionName}).`,
+          forceUpdate,
+          downloadUrl: `/api/app-update/download?assetId=${encodeURIComponent(String(apkAsset.id))}`,
+        });
+      } catch (err) {
+        logEvent('error', 'app_update_latest_error', { type: err instanceof Error ? err.name : 'Error' });
+        res.json({ available: false, reason: 'network_error' });
+      }
+    }
+  );
+
+  app.get(
+    '/api/app-update/download',
+    createRateLimiter('app_update_download', 20),
+    async (req: Request, res: Response) => {
+      const { repo, token } = getGitHubReleasesConfig();
+      const assetId = String(req.query.assetId || '').trim();
+      if (!repo || !/^\d{1,20}$/.test(assetId)) {
+        res.status(400).json({ error: 'رابط تحميل التحديث غير صالح.' });
+        return;
+      }
+
+      try {
+        const headers: Record<string, string> = {
+          Accept: 'application/octet-stream',
+          'User-Agent': 'itqan-update-proxy',
+          'X-GitHub-Api-Version': '2022-11-28',
+        };
+        if (token) headers.Authorization = `Bearer ${token}`;
+
+        const upstream = await fetch(
+          `https://api.github.com/repos/${repo}/releases/assets/${assetId}`,
+          { headers, redirect: 'follow' }
+        );
+        if (!upstream.ok || !upstream.body) {
+          logEvent('warn', 'apk_proxy_download_failed', { status: upstream.status });
+          res.status(404).json({ error: 'ملف التحديث غير متاح حالياً.' });
+          return;
+        }
+
+        const contentLength = upstream.headers.get('content-length');
+        res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+        res.setHeader('Content-Disposition', 'attachment; filename="itqan-update.apk"');
+        res.setHeader('Cache-Control', 'private, max-age=300');
+        if (contentLength) res.setHeader('Content-Length', contentLength);
+
+        const reader = upstream.body.getReader();
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          res.write(Buffer.from(value));
+        }
+        res.end();
+      } catch (err) {
+        logEvent('error', 'apk_proxy_stream_error', { type: err instanceof Error ? err.name : 'Error' });
+        if (!res.headersSent) {
+          res.status(500).json({ error: 'تعذر تنزيل ملف التحديث. يرجى المحاولة لاحقاً.' });
+        } else {
+          res.end();
+        }
+      }
+    }
+  );
+
+  // ============================================
   // AI Endpoint 1: Student Login Help Assistant
   // ============================================
   app.post(

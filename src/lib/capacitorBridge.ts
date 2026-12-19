@@ -1,8 +1,12 @@
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
+import { Browser } from '@capacitor/browser';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { LocalNotifications } from '@capacitor/local-notifications';
+import { SocialLogin } from '@capgo/capacitor-social-login';
+
+let socialLoginInitializedFor: string | null = null;
 
 export function isNativeMobileApp(): boolean {
   return Capacitor.isNativePlatform();
@@ -93,10 +97,31 @@ export async function requestNotificationPermission(): Promise<boolean> {
   return false;
 }
 
+export function subscribeNotificationAction(
+  onAction: (extra?: Record<string, unknown>) => void
+): () => void {
+  if (!Capacitor.isNativePlatform()) return () => {};
+  let removed = false;
+  const listenerPromise = LocalNotifications.addListener(
+    'localNotificationActionPerformed',
+    (event) => {
+      if (!removed) {
+        const extra = (event?.notification?.extra || undefined) as Record<string, unknown> | undefined;
+        onAction(extra);
+      }
+    }
+  );
+  return () => {
+    removed = true;
+    listenerPromise.then((handle) => handle.remove()).catch(() => {});
+  };
+}
+
 export async function scheduleLocalNotification(params: {
   id: number;
   title: string;
   body: string;
+  extra?: Record<string, unknown>;
 }): Promise<void> {
   const safeId = Math.abs(Math.floor(params.id)) % 2_000_000_000 || Math.floor(Date.now() % 1_000_000);
   if (Capacitor.isNativePlatform()) {
@@ -109,6 +134,7 @@ export async function scheduleLocalNotification(params: {
             id: safeId,
             title: params.title,
             body: params.body,
+            extra: params.extra,
             schedule: { at: new Date(Date.now() + 250) },
           },
         ],
@@ -121,22 +147,102 @@ export async function scheduleLocalNotification(params: {
 
   if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
     try {
-      new Notification(params.title, { body: params.body });
+      const notif = new Notification(params.title, { body: params.body });
+      const downloadUrl =
+        params.extra && typeof params.extra.downloadUrl === 'string'
+          ? params.extra.downloadUrl
+          : '';
+      if (downloadUrl) {
+        notif.onclick = () => {
+          openExternalDownload(downloadUrl).catch(() => {});
+        };
+      }
     } catch {
       // Ignore browser notification restrictions gracefully
     }
   }
 }
 
+export async function openExternalDownload(url: string): Promise<void> {
+  const cleanUrl = (url || '').trim();
+  if (!cleanUrl || (!cleanUrl.startsWith('https://') && !cleanUrl.startsWith('http://') && !cleanUrl.startsWith('/'))) {
+    return;
+  }
+  const absoluteUrl = cleanUrl.startsWith('/')
+    ? `${window.location.origin}${cleanUrl}`
+    : cleanUrl;
+
+  if (Capacitor.isNativePlatform()) {
+    try {
+      await Browser.open({ url: absoluteUrl });
+      return;
+    } catch {
+      // Fallback below
+    }
+  }
+  const link = document.createElement('a');
+  link.href = absoluteUrl;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
+
+export async function nativeGoogleSignIn(webClientId: string): Promise<{
+  idToken: string;
+  accessToken?: string;
+}> {
+  if (!webClientId) {
+    throw new Error('إعداد معرّف عميل Google غير مكتمل في التطبيق.');
+  }
+  if (socialLoginInitializedFor !== webClientId) {
+    await SocialLogin.initialize({
+      google: {
+        webClientId,
+        mode: 'online',
+      },
+    });
+    socialLoginInitializedFor = webClientId;
+  }
+
+  const res = await SocialLogin.login({
+    provider: 'google',
+    options: {
+      scopes: ['email', 'profile'],
+    },
+  });
+
+  if (res.result.responseType !== 'online' || !res.result.idToken) {
+    throw new Error('تعذر الحصول على رمز التحقق من حساب Google على الهاتف.');
+  }
+
+  return {
+    idToken: res.result.idToken,
+    accessToken: res.result.accessToken?.token || undefined,
+  };
+}
+
+export async function nativeGoogleSignOut(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    await SocialLogin.logout({ provider: 'google' });
+  } catch {
+    // Ignore logout errors if user wasn't signed in via native Google
+  }
+}
+
 export async function getInstalledAppVersion(): Promise<{
   versionCode: number;
   versionName: string;
+  appId: string;
   isNative: boolean;
 }> {
   if (!Capacitor.isNativePlatform()) {
     return {
       versionCode: Number(import.meta.env.VITE_APP_VERSION_CODE || 1),
-      versionName: String(import.meta.env.VITE_APP_VERSION_NAME || '1.0'),
+      versionName: String(import.meta.env.VITE_APP_VERSION_NAME || '1.0.0'),
+      appId: 'com.itqan.exams',
       isNative: false,
     };
   }
@@ -145,13 +251,15 @@ export async function getInstalledAppVersion(): Promise<{
     const numericBuild = parseInt(String(info.build || '1').replace(/[^0-9]/g, ''), 10);
     return {
       versionCode: Number.isFinite(numericBuild) && numericBuild > 0 ? numericBuild : 1,
-      versionName: info.version || '1.0',
+      versionName: info.version || '1.0.0',
+      appId: info.id || 'com.itqan.exams',
       isNative: true,
     };
   } catch {
     return {
       versionCode: Number(import.meta.env.VITE_APP_VERSION_CODE || 1),
-      versionName: String(import.meta.env.VITE_APP_VERSION_NAME || '1.0'),
+      versionName: String(import.meta.env.VITE_APP_VERSION_NAME || '1.0.0'),
+      appId: 'com.itqan.exams',
       isNative: true,
     };
   }

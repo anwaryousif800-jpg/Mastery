@@ -3,18 +3,17 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import {
   checkStudentQuizAssignment,
-  fetchAndroidRelease,
   fetchNotificationsForStudent,
   fetchQuizzesForStudent,
   fetchStudentSubmissionsForQuiz,
 } from '../lib/firestoreService';
 import {
-  getInstalledAppVersion,
+  openExternalDownload,
   requestNotificationPermission,
   scheduleLocalNotification,
 } from '../lib/capacitorBridge';
-import { isUpdateAvailable } from '../lib/proctoring';
-import { AppNotification, AppRelease, Quiz } from '../types';
+import { AvailableAppUpdate, checkLatestAndroidUpdate } from '../lib/appUpdates';
+import { AppNotification, Quiz } from '../types';
 import { formatArabicDateTime } from '../lib/utils';
 import {
   LogIn,
@@ -48,10 +47,7 @@ export function StudentPortal() {
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [showNotifications, setShowNotifications] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
-  const [androidUpdate, setAndroidUpdate] = useState<{
-    release: AppRelease;
-    installedVersionName: string;
-  } | null>(null);
+  const [androidUpdate, setAndroidUpdate] = useState<AvailableAppUpdate | null>(null);
   const [quizId, setQuizId] = useState('');
   const [error, setError] = useState('');
   const [loadingQuizzes, setLoadingQuizzes] = useState(false);
@@ -73,19 +69,15 @@ export function StudentPortal() {
 
   async function checkForAppUpdate() {
     try {
-      const [installed, release] = await Promise.all([
-        getInstalledAppVersion(),
-        fetchAndroidRelease(),
-      ]);
-      if (release && isUpdateAvailable(installed.versionCode, release.latestVersionCode)) {
-        setAndroidUpdate({ release, installedVersionName: installed.versionName });
-        if (installed.isNative) {
-          scheduleLocalNotification({
-            id: 99000 + release.latestVersionCode,
-            title: `تحديث جديد لتطبيق إتقان (${release.latestVersionName})`,
-            body: release.releaseNotes || 'اضغط لتحميل أحدث إصدار من التطبيق.',
-          }).catch(() => {});
-        }
+      const update = await checkLatestAndroidUpdate(true);
+      if (update) {
+        setAndroidUpdate(update);
+        scheduleLocalNotification({
+          id: 99000 + update.latestVersionCode,
+          title: `تحديث جديد لتطبيق إتقان (${update.latestVersionName})`,
+          body: update.releaseNotes || 'اضغط لتحميل أحدث إصدار من التطبيق وتثبيته.',
+          extra: { type: 'app_update', downloadUrl: update.apkDownloadUrl },
+        }).catch(() => {});
       } else {
         setAndroidUpdate(null);
       }
@@ -190,7 +182,7 @@ export function StudentPortal() {
     e.preventDefault();
     setError('');
     if (!studentProfile) return;
-    if (androidUpdate?.release.forceUpdate) {
+    if (androidUpdate?.forceUpdate) {
       setError('يرجى تحديث تطبيق إتقان إلى أحدث إصدار قبل بدء الاختبار.');
       return;
     }
@@ -356,22 +348,21 @@ export function StudentPortal() {
           <div className="space-y-1">
             <h2 className="text-sm font-extrabold text-sky-700 dark:text-sky-300 flex items-center gap-2">
               <Download className="w-4 h-4" />
-              يتوفر تحديث جديد للتطبيق ({androidUpdate.release.latestVersionName})
+              يتوفر تحديث جديد للتطبيق ({androidUpdate.latestVersionName})
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-300">
-              {androidUpdate.release.releaseNotes ||
+              {androidUpdate.releaseNotes ||
                 `إصدارك الحالي ${androidUpdate.installedVersionName}. ثبّت التحديث الجديد مباشرة دون حذف التطبيق.`}
             </p>
           </div>
-          <a
-            href={androidUpdate.release.apkDownloadUrl}
-            target="_blank"
-            rel="noopener noreferrer"
+          <button
+            type="button"
+            onClick={() => openExternalDownload(androidUpdate.apkDownloadUrl)}
             className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold whitespace-nowrap shrink-0 transition-colors"
           >
             <Download className="w-4 h-4" />
             تحميل التحديث
-          </a>
+          </button>
         </div>
       )}
 

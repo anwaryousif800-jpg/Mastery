@@ -1,8 +1,10 @@
-name: Build Android APK
+name: Build Android APK & Publish Release
 
 on:
   push:
     branches: [main]
+    tags:
+      - 'v*'
     paths:
       - 'src/**'
       - 'public/**'
@@ -15,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       environment:
-        description: 'بيئة البناء (staging للتجربة / production للإطلاق)'
+        description: 'بيئة البناء (staging لنسخة البروفا / production للنسخة الأصلية)'
         required: true
         default: 'staging'
         type: choice
@@ -23,27 +25,78 @@ on:
           - staging
           - production
       versionCode:
-        description: 'رقم الإصدار البرمجي (versionCode) — ارفعه في كل تحديث'
+        description: 'رقم الإصدار البرمجي (اتركه فارغاً ليُرفع تلقائياً)'
         required: false
-        default: '1'
+        default: ''
         type: string
       versionName:
-        description: 'اسم الإصدار الظاهر (versionName)'
+        description: 'اسم الإصدار الظاهر (مثال: 1.1.0)'
         required: false
         default: '1.0.0'
         type: string
+      releaseNotes:
+        description: 'ملاحظات التحديث التي ستظهر للطلاب'
+        required: false
+        default: ''
+        type: string
+      forceUpdate:
+        description: 'تحديث إلزامي قبل دخول الاختبار'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
 
 jobs:
   build-apk:
     runs-on: ubuntu-latest
-    env:
-      TARGET_ENV: ${{ inputs.environment || 'staging' }}
-      APP_VERSION_CODE: ${{ inputs.versionCode || '1' }}
-      APP_VERSION_NAME: ${{ inputs.versionName || '1.0.0' }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Determine release channel & version
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "push" ] && [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TARGET_ENV="production"
+            RAW_TAG="${GITHUB_REF_NAME#v}"
+            VERSION_NAME="${RAW_TAG%%-*}"
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TARGET_ENV="${{ inputs.environment }}"
+            VERSION_NAME="${{ inputs.versionName }}"
+          else
+            TARGET_ENV="staging"
+            VERSION_NAME="1.0.0"
+          fi
+
+          INPUT_CODE="${{ inputs.versionCode }}"
+          if [[ "$INPUT_CODE" =~ ^[0-9]+$ ]] && [ "$INPUT_CODE" -gt 0 ]; then
+            VERSION_CODE="$INPUT_CODE"
+          else
+            VERSION_CODE="${{ github.run_number }}"
+          fi
+
+          if [ "$TARGET_ENV" = "production" ]; then
+            APP_ID="com.itqan.exams"
+            RELEASE_TAG="v${VERSION_NAME}-build.${VERSION_CODE}"
+            RELEASE_NAME="إتقان ${VERSION_NAME} (إصدار ${VERSION_CODE})"
+            IS_PRERELEASE="false"
+          else
+            APP_ID="com.itqan.exams.staging"
+            RELEASE_TAG="staging-v${VERSION_NAME}-${VERSION_CODE}"
+            RELEASE_NAME="إتقان تجريبي / بروفا ${VERSION_NAME} (#${VERSION_CODE})"
+            IS_PRERELEASE="true"
+          fi
+
+          echo "target_env=$TARGET_ENV" >> "$GITHUB_OUTPUT"
+          echo "app_id=$APP_ID" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "release_name=$RELEASE_NAME" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -60,15 +113,27 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Restore optional google-services.json
+        env:
+          GOOGLE_SERVICES_B64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_B64" ]; then
+            echo "$GOOGLE_SERVICES_B64" | base64 -d > android/app/google-services.json
+            echo "Restored android/app/google-services.json from secret."
+          fi
+
       - name: Build web assets & sync Capacitor
         env:
-          VITE_API_BASE_URL: ${{ (inputs.environment || 'staging') == 'production' && vars.VITE_API_BASE_URL_PROD || vars.VITE_API_BASE_URL_STAGING }}
+          TARGET_ENV: ${{ steps.meta.outputs.target_env }}
+          VITE_API_BASE_URL: ${{ steps.meta.outputs.target_env == 'production' && vars.VITE_API_BASE_URL_PROD || vars.VITE_API_BASE_URL_STAGING }}
+          VITE_APP_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          VITE_APP_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
         run: |
           if [ "$TARGET_ENV" = "production" ]; then
             echo "Syncing Capacitor for PRODUCTION (com.itqan.exams)"
             npm run cap:sync:prod
           else
-            echo "Syncing Capacitor for STAGING (com.itqan.exams.staging)"
+            echo "Syncing Capacitor for STAGING / PROVA (com.itqan.exams.staging)"
             npm run cap:sync:staging
             sed -i 's|<string name="app_name">.*</string>|<string name="app_name">إتقان (تجريبي)</string>|' android/app/src/main/res/values/strings.xml
             sed -i 's|<string name="title_activity_main">.*</string>|<string name="title_activity_main">إتقان (تجريبي)</string>|' android/app/src/main/res/values/strings.xml
@@ -76,9 +141,10 @@ jobs:
             sed -i 's|<string name="custom_url_scheme">.*</string>|<string name="custom_url_scheme">com.itqan.exams.staging</string>|' android/app/src/main/res/values/strings.xml
           fi
 
-      - name: Configure release keystore (if secrets are provided)
+      - name: Configure release keystore & extract SHA-1 / SHA-256
         id: signing
         env:
+          TARGET_ENV: ${{ steps.meta.outputs.target_env }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -93,52 +159,102 @@ jobs:
           keyPassword=$ANDROID_KEY_PASSWORD
           EOF
             echo "has_release_key=true" >> "$GITHUB_OUTPUT"
+            keytool -list -v -keystore android/app/itqan-release.jks -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" > /tmp/cert_info.txt 2>&1 || true
           else
             echo "has_release_key=false" >> "$GITHUB_OUTPUT"
+            DEBUG_KS="$HOME/.android/debug.keystore"
+            if [ ! -f "$DEBUG_KS" ]; then
+              mkdir -p "$HOME/.android"
+              keytool -genkey -v -keystore "$DEBUG_KS" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1 || true
+            fi
+            keytool -list -v -keystore "$DEBUG_KS" -storepass android -alias androiddebugkey > /tmp/cert_info.txt 2>&1 || true
           fi
+
+          SHA1=$(grep -m1 "SHA1:" /tmp/cert_info.txt | awk '{print $2}' || true)
+          SHA256=$(grep -m1 "SHA256:" /tmp/cert_info.txt | awk '{print $2}' || true)
+          echo "sha1=$SHA1" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
 
       - name: Build Android APK
+        env:
+          TARGET_ENV: ${{ steps.meta.outputs.target_env }}
+          APP_ID: ${{ steps.meta.outputs.app_id }}
+          APP_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          APP_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
         run: |
           chmod +x android/gradlew
-          if [ "$TARGET_ENV" = "production" ]; then
-            APP_ID="com.itqan.exams"
-          else
-            APP_ID="com.itqan.exams.staging"
-          fi
-
           if [ "$TARGET_ENV" = "production" ] && [ "${{ steps.signing.outputs.has_release_key }}" = "true" ]; then
             (cd android && ./gradlew assembleRelease -PappId="$APP_ID" -PappVersionCode="$APP_VERSION_CODE" -PappVersionName="$APP_VERSION_NAME" --no-daemon)
-            cp android/app/build/outputs/apk/release/app-release.apk "itqan-production-v${APP_VERSION_NAME}-${APP_VERSION_CODE}.apk"
-            echo "APK_FILE=itqan-production-v${APP_VERSION_NAME}-${APP_VERSION_CODE}.apk" >> "$GITHUB_ENV"
+            OUT_APK="itqan-production-v${APP_VERSION_NAME}-${APP_VERSION_CODE}.apk"
+            cp android/app/build/outputs/apk/release/app-release.apk "$OUT_APK"
             echo "APK_MODE=signed-release" >> "$GITHUB_ENV"
           else
             (cd android && ./gradlew assembleDebug -PappId="$APP_ID" -PappVersionCode="$APP_VERSION_CODE" -PappVersionName="$APP_VERSION_NAME" --no-daemon)
-            cp android/app/build/outputs/apk/debug/app-debug.apk "itqan-${TARGET_ENV}-debug-v${APP_VERSION_NAME}-${APP_VERSION_CODE}.apk"
-            echo "APK_FILE=itqan-${TARGET_ENV}-debug-v${APP_VERSION_NAME}-${APP_VERSION_CODE}.apk" >> "$GITHUB_ENV"
+            OUT_APK="itqan-${TARGET_ENV}-v${APP_VERSION_NAME}-${APP_VERSION_CODE}.apk"
+            cp android/app/build/outputs/apk/debug/app-debug.apk "$OUT_APK"
             echo "APK_MODE=debug" >> "$GITHUB_ENV"
           fi
+          echo "APK_FILE=$OUT_APK" >> "$GITHUB_ENV"
 
-      - name: Clean temporary keystore files
+      - name: Clean temporary secret files
         if: always()
-        run: rm -f android/app/itqan-release.jks android/key.properties
+        run: rm -f android/app/itqan-release.jks android/key.properties android/app/google-services.json /tmp/cert_info.txt
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: itqan-${{ env.TARGET_ENV }}-apk-v${{ env.APP_VERSION_NAME }}-${{ env.APP_VERSION_CODE }}
+          name: itqan-${{ steps.meta.outputs.target_env }}-apk-v${{ steps.meta.outputs.version_name }}-${{ steps.meta.outputs.version_code }}
           path: ${{ env.APK_FILE }}
           retention-days: 30
 
-      - name: Write build summary
+      - name: Prepare GitHub Release notes
+        id: notes
+        env:
+          INPUT_NOTES: ${{ inputs.releaseNotes }}
+          FORCE_UPDATE: ${{ inputs.forceUpdate }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          TARGET_ENV: ${{ steps.meta.outputs.target_env }}
+        run: |
+          BODY="$INPUT_NOTES"
+          if [ -z "$BODY" ]; then
+            if [ "$TARGET_ENV" = "production" ]; then
+              BODY="تحديث رسمي لمنصة إتقان — الإصدار ${VERSION_NAME} (رقم البناء ${VERSION_CODE})."
+            else
+              BODY="نسخة تجريبية (بروفا) لاختبار التحديثات قبل رفعها للإصدار الأصلي."
+            fi
+          fi
+          if [ "$FORCE_UPDATE" = "true" ]; then
+            BODY="${BODY}"$'\n'"[FORCE_UPDATE]"
+          fi
+          echo "$BODY" > /tmp/release_notes.txt
+
+      - name: Publish to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.release_tag }}
+          name: ${{ steps.meta.outputs.release_name }}
+          body_path: /tmp/release_notes.txt
+          prerelease: ${{ steps.meta.outputs.is_prerelease == 'true' }}
+          files: ${{ env.APK_FILE }}
+          make_latest: ${{ steps.meta.outputs.is_prerelease == 'false' }}
+
+      - name: Write build summary with SHA-1 / SHA-256
         run: |
           {
-            echo "### تم بناء تطبيق أندرويد (APK) بنجاح"
-            echo "- **البيئة:** \`$TARGET_ENV\`"
+            echo "### تم بناء تطبيق أندرويد (APK) ونشره في GitHub Releases"
+            echo "- **البيئة:** \`${{ steps.meta.outputs.target_env }}\` (\`${{ steps.meta.outputs.app_id }}\`)"
+            echo "- **الإصدار في Releases:** \`${{ steps.meta.outputs.release_tag }}\`"
             echo "- **نوع التوقيع:** \`$APK_MODE\`"
-            echo "- **رقم الإصدار:** \`$APP_VERSION_NAME\` (\`$APP_VERSION_CODE\`)"
-            echo "- **الملف:** \`$APK_FILE\` (متاح في قسم **Artifacts** أسفل هذه الصفحة لمدة 30 يوماً)"
-            if [ "$TARGET_ENV" = "production" ] && [ "$APK_MODE" = "debug" ]; then
+            echo "- **رقم الإصدار:** \`${{ steps.meta.outputs.version_name }}\` (\`${{ steps.meta.outputs.version_code }}\`)"
+            echo "- **الملف:** \`$APK_FILE\`"
+            echo ""
+            echo "#### بصمات التوقيع لتفعيل دخول Google داخل Firebase Console"
+            echo "أضف هذه البصمات داخل **Firebase Console → Project Settings → Your apps → Android (${{ steps.meta.outputs.app_id }})**:"
+            echo "- **SHA-1:** \`${{ steps.signing.outputs.sha1 }}\`"
+            echo "- **SHA-256:** \`${{ steps.signing.outputs.sha256 }}\`"
+            if [ "${{ steps.meta.outputs.target_env }}" = "production" ] && [ "$APK_MODE" = "debug" ]; then
               echo ""
-              echo "> **ملاحظة:** تم بناء نسخة تجريبية (Debug) لعدم إضافة أسرار التوقيع الدائم بعد. لتوقيع تحديثات الإنتاج بمفتاح واحد ثابت ومنع رسالة «التطبيق غير مثبت»، أضف الأسرار الأربعة في GitHub Secrets: \`ANDROID_KEYSTORE_BASE64\`, \`ANDROID_KEYSTORE_PASSWORD\`, \`ANDROID_KEY_ALIAS\`, \`ANDROID_KEY_PASSWORD\`."
+              echo "> **تنبيه:** لتوقيع تحديثات الإنتاج بمفتاح واحد ثابت ومنع رسالة «التطبيق غير مثبت»، أضف أسرار التوقيع الأربعة في GitHub Secrets."
             fi
           } >> "$GITHUB_STEP_SUMMARY"

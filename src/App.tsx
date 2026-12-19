@@ -6,7 +6,16 @@ import { TeacherPortal } from './components/TeacherPortal';
 import { TeacherLogin } from './components/TeacherLogin';
 import { StudentPortal } from './components/StudentPortal';
 import { ExamRoom } from './components/ExamRoom';
-import { initCapacitorShell, subscribeNativeBackButton } from './lib/capacitorBridge';
+import {
+  initCapacitorShell,
+  isNativeMobileApp,
+  openExternalDownload,
+  requestNotificationPermission,
+  scheduleLocalNotification,
+  subscribeNativeBackButton,
+  subscribeNotificationAction,
+} from './lib/capacitorBridge';
+import { checkLatestAndroidUpdate } from './lib/appUpdates';
 import {
   GraduationCap,
   Users,
@@ -86,6 +95,37 @@ function AppShell() {
       }
     });
   }, [isExamView, location.pathname, navigate]);
+
+  // Native Android: ask notification permission once, handle tapping update notifications, and notify once per new release
+  useEffect(() => {
+    const unsubscribeAction = subscribeNotificationAction((extra) => {
+      if (extra?.type === 'app_update' && typeof extra.downloadUrl === 'string') {
+        openExternalDownload(extra.downloadUrl).catch(() => {});
+      }
+    });
+
+    if (isNativeMobileApp()) {
+      requestNotificationPermission().catch(() => {});
+      checkLatestAndroidUpdate(false)
+        .then((update) => {
+          if (!update) return;
+          const seenKey = `itqan_notified_apk_v_${update.channel}`;
+          const lastNotified = Number(localStorage.getItem(seenKey) || 0);
+          if (update.latestVersionCode > lastNotified) {
+            localStorage.setItem(seenKey, String(update.latestVersionCode));
+            scheduleLocalNotification({
+              id: 880000 + update.latestVersionCode,
+              title: `تحديث جديد لتطبيق إتقان (${update.latestVersionName})`,
+              body: update.releaseNotes || 'اضغط هنا لتحميل أحدث نسخة من التطبيق وتثبيتها.',
+              extra: { type: 'app_update', downloadUrl: update.apkDownloadUrl },
+            }).catch(() => {});
+          }
+        })
+        .catch(() => {});
+    }
+
+    return unsubscribeAction;
+  }, []);
 
   // Secret 5-tap trigger on brand logo opens the hidden teacher login
   function handleSecretLogoTap() {

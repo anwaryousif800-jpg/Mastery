@@ -46,14 +46,29 @@ npm run apk:staging
 - أضف نطاق `https://localhost` ونطاق Vercel إلى **Authorized domains**.
 - أضف بصمة **SHA-1** لمفتاح التوقيع إذا فعّلت Google Sign-In الأصلي لاحقاً.
 
-## 6. بناء وتحميل ملف APK تلقائياً من GitHub Actions
-تم إضافة سير عمل جاهز في `.github/workflows/build-android-apk.yml` يبني ملف APK مباشرة على خوادم GitHub ويرفعه في قسم **Artifacts** للتحميل لمدة 30 يوماً:
-1. ادخل إلى المستودع على GitHub ← **Actions** ← **Build Android APK** ← **Run workflow**.
-2. اختر البيئة (`staging` للنسخة التجريبية أو `production` للإطلاق)، وأدخل `versionCode` و `versionName`.
-3. بعد اكتمال البناء، حمّل ملف الـ APK من قسم **Artifacts** في أسفل صفحة التشغيل.
-4. لتوقيع نسخة **production** بمفتاح دائم واحد (لمنع رسالة «التطبيق غير مثبت» عند تحديث الطلاب)، أضف الأسرار التالية في **Settings → Secrets and variables → Actions**:
+## 6. دورة التحديث عبر GitHub Releases (بروفا ثم نسخة أصلية) مع إبقاء المستودع خاصاً
+يبني سير العمل `.github/workflows/build-android-apk.yml` ملف APK ويرفعه تلقائياً داخل تبويب **Releases** في GitHub:
+1. **نسخة البروفا (staging):** تُبنى تلقائياً عند كل دفع إلى `main` أو عبر **Actions → Build Android APK → Run workflow** باختيار `staging` (`com.itqan.exams.staging` — اسم **«إتقان (تجريبي)»**) وتُنشر كـ *Pre-release* لتجربتها على هاتفك بجانب النسخة الأصلية.
+2. **النسخة الأصلية (production):** بعد نجاح التجربة، شغّل **Build Android APK** باختيار `production` (أو ادفع Tag مثل `v1.1.0`) وتُرفع تلقائياً كإصدار رسمي داخل **Releases** برقم `versionCode` يرتفع تلقائياً في كل بناء.
+3. **إبقاء المستودع مؤمّناً (Private):** لا تحتاج لجعل المستودع عاماً! أضف على الخادم فقط:
+   - `GITHUB_RELEASES_REPO=owner/repo`
+   - `GITHUB_RELEASES_TOKEN=` (توكن قراءة فقط للـ Releases)
+   وعندها يتواصل التطبيق مع `/api/app-update/latest` ويقوم الخادم ببث ملف APK مباشرة عبر `/api/app-update/download`؛ فلا يرى الطلاب رابط المستودع أو الكود المصدري أبداً.
+4. **تنبيه التحديث التلقائي:** يطلب التطبيق صلاحية الإشعارات على أندرويد، وعند توفر إصدار أحدث يصل إشعار تلقائي للهاتف؛ بالضغط عليه يبدأ تحميل ملف APK مباشرة ليضغط الطالب «تحديث».
+5. لتوقيع نسخة **production** بمفتاح دائم واحد (لمنع رسالة «التطبيق غير مثبت»)، أضف في **Settings → Secrets and variables → Actions**:
    - `ANDROID_KEYSTORE_BASE64` (ناتج `base64 -w 0 android/app/itqan-release.jks`)
    - `ANDROID_KEYSTORE_PASSWORD`
    - `ANDROID_KEY_ALIAS`
    - `ANDROID_KEY_PASSWORD`
+   - (اختياري) `ANDROID_GOOGLE_SERVICES_JSON_BASE64` لملف `google-services.json`.
+
+## 7. تفعيل تسجيل الدخول عبر Google داخل تطبيق الأندرويد (SHA-1 / SHA-256)
+تم تحويل دخول المعلمين داخل تطبيق الأندرويد إلى **تسجيل دخول Google الأصلي (Native)** لتجنب مشاكل WebView، ولكي يعمل على الهاتف يجب تنفيذ هذه الخطوة مرة واحدة في **Firebase Console**:
+1. افتح تشغيل **Build Android APK** في GitHub Actions واقرأ قسم **Summary**؛ ستجد بصمتي **SHA-1** و **SHA-256** مطبوعتين جاهزتين للنسخ.
+2. ادخل إلى **Firebase Console → Project Settings → Your apps → Add app → Android**:
+   - للنسخة الأصلية أدخل Package name: `com.itqan.exams` وأضف **SHA-1** و **SHA-256** الخاصين بمفتاح الإصدار.
+   - لنسخة البروفا أدخل Package name: `com.itqan.exams.staging` وأضف **SHA-1** و **SHA-256** الخاصين بها.
+3. نزّل ملف `google-services.json` (وضعه في `android/app/google-services.json` محلياً أو في سر GitHub باسم `ANDROID_GOOGLE_SERVICES_JSON_BASE64`).
+4. تأكد أن مزود **Google** مفعّل في **Firebase Authentication → Sign-in method**.
+
 
