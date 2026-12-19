@@ -1,0 +1,1041 @@
+import { useState, useEffect, useRef } from 'react';
+import { useParams, useNavigate } from 'react-router-dom';
+import { useAuth } from '../contexts/AuthContext';
+import { auth } from '../lib/firebase';
+import { apiUrl } from '../lib/api';
+import {
+  checkStudentQuizAssignment,
+  completeSubmission,
+  createSubmission,
+  disqualifySubmission,
+  fetchQuizById,
+  fetchQuizQuestions,
+  fetchStudentSubmissionsForQuiz,
+  recordSubmissionWarning,
+} from '../lib/firestoreService';
+import {
+  isNativeMobileApp,
+  subscribeNativeAppBackground,
+  subscribeNativeAppForeground,
+} from '../lib/capacitorBridge';
+import {
+  appendWarningHistory,
+  computeStaggeredEntryDelay,
+  evaluateProctorPolicy,
+  ProctorEventType,
+} from '../lib/proctoring';
+import { ProctorEvaluationResult, Quiz, QuizQuestion, StudentAnswer } from '../types';
+import { seededShuffle } from '../lib/utils';
+import {
+  Timer,
+  AlertTriangle,
+  CheckCircle2,
+  ShieldCheck,
+  PhoneIncoming,
+  Sparkles,
+} from 'lucide-react';
+import { motion, AnimatePresence } from 'motion/react';
+
+interface ActiveWarningModal {
+  action: 'allow_call_grace' | 'warn';
+  message: string;
+  reason: string;
+  warningsUsed: number;
+  maxWarnings: number;
+}
+
+async function retryWithBackoff<T>(fn: () => Promise<T>, maxRetries = 3): Promise<T> {
+  let attempt = 0;
+  while (true) {
+    try {
+      return await fn();
+    } catch (err) {
+      attempt += 1;
+      if (attempt > maxRetries) throw err;
+      const delay = 400 * Math.pow(2, attempt - 1) + Math.floor(Math.random() * 250);
+      await new Promise((res) => setTimeout(res, delay));
+    }
+  }
+}
+
+export function ExamRoom() {
+  const { quizId } = useParams<{ quizId: string }>();
+  const navigate = useNavigate();
+  const { authReady, role, studentProfile } = useAuth();
+
+  const [quiz, setQuiz] = useState<Quiz | null>(null);
+  const [questions, setQuestions] = useState<QuizQuestion[]>([]);
+  const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [timeLeft, setTimeLeft] = useState(0);
+  const [isDisqualified, setIsDisqualified] = useState(false);
+  const [disqualificationReason, setDisqualificationReason] = useState('');
+  const [submissionId, setSubmissionId] = useState<string | null>(null);
+  const [isSubmitted, setIsSubmitted] = useState(false);
+  const [finalScore, setFinalScore] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [isPreparing, setIsPreparing] = useState(false);
+  const [queueTime, setQueueTime] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const [warningsUsed, setWarningsUsed] = useState(0);
+  const [warningModal, setWarningModal] = useState<ActiveWarningModal | null>(null);
+  const [evaluatingViolation, setEvaluatingViolation] = useState(false);
+
+  const isDisqualifiedRef = useRef(false);
+  const isSubmittedRef = useRef(false);
+  const startTimeRef = useRef(Date.now());
+  const submissionIdRef = useRef<string | null>(null);
+  const focusIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const warningsUsedRef = useRef(0);
+  const warningHistoryRef = useRef('');
+  const awayStartedAtRef = useRef<number | null>(null);
+  const handlingEventRef = useRef(false);
+  const quizRef = useRef<Quiz | null>(null);
+
+  useEffect(() => {
+    isDisqualifiedRef.current = isDisqualified;
+    isSubmittedRef.current = isSubmitted;
+  }, [isDisqualified, isSubmitted]);
+
+  useEffect(() => {
+    quizRef.current = quiz;
+  }, [quiz]);
+
+  useEffect(() => {
+    if (!authReady) return;
+    if (role !== 'student' || !studentProfile || !quizId) {
+      navigate('/student', { replace: true });
+      return;
+    }
+
+    initExam();
+
+    return () => {
+      cleanupAntiCheating();
+    };
+  }, [authReady, role, studentProfile, quizId]);
+
+  async function initExam() {
+    if (!studentProfile || !quizId) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const quizData = await retryWithBackoff(() => fetchQuizById(quizId), 2);
+      if (!quizData) throw new Error('الاختبار غير موجود.');
+
+      if (quizData.isPrivate) {
+        const assigned = await checkStudentQuizAssignment(quizId, studentProfile.uid);
+        if (!assigned) {
+          throw new Error('عذراً، هذا الاختبار خاص ولم يتم إضافتك إليه.');
+        }
+      }
+
+      const submissions = await retryWithBackoff(
+        () => fetchStudentSubmissionsForQuiz(studentProfile.uid, quizId),
+        2
+      );
+      const latestSub = submissions[0];
+      const maxAllowed = quizData.maxAttempts ?? 1;
+      const completedCount = submissions.filter((s) => s.status === 'completed').length;
+      const activeExtraGrants = submissions.filter((s) => s.extraChanceGranted).length;
+
+      if (latestSub) {
+        // Only block if latest attempt itself is disqualified (if teacher granted extra chance / reset, allow entry!)
+        if (latestSub.status === 'disqualified') {
+          setIsDisqualified(true);
+          isDisqualifiedRef.current = true;
+          setDisqualificationReason(
+            latestSub.disqualificationReason || 'تم استبعادك مسبقاً من هذا الامتحان'
+          );
+          setLoading(false);
+          return;
+        }
+
+        if (latestSub.status === 'in_progress') {
+          const activeSubId = sessionStorage.getItem(`active_sub_${quizId}`);
+          if (activeSubId === latestSub.id) {
+            setSubmissionId(latestSub.id);
+            submissionIdRef.current = latestSub.id;
+            const prevWarnings = latestSub.warningsCount || 0;
+            warningsUsedRef.current = prevWarnings;
+            setWarningsUsed(prevWarnings);
+            warningHistoryRef.current = latestSub.warningHistory || '';
+          } else {
+            const totalAttempts = submissions.filter((s) => s.status !== 'reset' && s.status !== 'archived').length;
+            if (maxAllowed > 0 && totalAttempts >= maxAllowed + activeExtraGrants) {
+              throw new Error(
+                'لقد بدأت محاولتك بالفعل. يمكنك طلب فرصة إضافية من المعلم لإعادة الدخول.'
+              );
+            }
+          }
+        } else if (latestSub.status === 'completed') {
+          if (maxAllowed > 0 && completedCount >= maxAllowed + activeExtraGrants) {
+            setFinalScore(latestSub.score || 0);
+            setIsSubmitted(true);
+            setLoading(false);
+            return;
+          }
+        }
+      }
+
+      const rawQuestions = await retryWithBackoff(() => fetchQuizQuestions(quizId), 2);
+      if (!rawQuestions || rawQuestions.length === 0) {
+        throw new Error('هذا الاختبار لا يحتوي على أسئلة حالياً.');
+      }
+
+      const normalized = rawQuestions.map((q) => {
+        let opts = q.options;
+        if (q.questionType === 'true_false' && (!Array.isArray(opts) || opts.length === 0)) {
+          opts = ['صح', 'خطأ'];
+        }
+        return { ...q, options: opts };
+      });
+
+      let finalQuestions = normalized;
+      if (quizData.isRandomized) {
+        finalQuestions = seededShuffle(normalized, studentProfile.code + quizId).map((q) => {
+          if ((q.questionType === 'multiple_choice' || q.questionType === 'ordering') && Array.isArray(q.options)) {
+            return {
+              ...q,
+              options: seededShuffle(q.options, studentProfile.code + q.id),
+            };
+          }
+          if (q.questionType === 'matching' && q.options && !Array.isArray(q.options) && Array.isArray(q.options.pairs)) {
+            return {
+              ...q,
+              options: {
+                pairs: seededShuffle(q.options.pairs, studentProfile.code + q.id),
+              },
+            };
+          }
+          return q;
+        });
+      }
+
+      setQuiz(quizData);
+      quizRef.current = quizData;
+      setQuestions(finalQuestions);
+      setTimeLeft(quizData.durationMinutes * 60);
+
+      if (!submissionIdRef.current) {
+        setIsPreparing(true);
+        const batchWindow = quizData.entryBatchWindowSeconds ?? 8;
+        const totalWaitSeconds = computeStaggeredEntryDelay(studentProfile.code, batchWindow);
+        for (let i = totalWaitSeconds; i > 0; i--) {
+          setQueueTime(i);
+          await new Promise((res) => setTimeout(res, 1000));
+        }
+        setQueueTime(0);
+
+        const totalPts = normalized.reduce((acc, q) => acc + (Number(q.points) || 1), 0);
+        const newSubId = await retryWithBackoff(
+          () =>
+            createSubmission({
+              quizId,
+              quizTitle: quizData.title,
+              quizSubject: quizData.subject,
+              teacherId: quizData.teacherId,
+              studentId: studentProfile.uid,
+              studentName: studentProfile.name,
+              studentCode: studentProfile.code,
+              totalPoints: totalPts,
+            }),
+          3
+        );
+
+        setSubmissionId(newSubId);
+        submissionIdRef.current = newSubId;
+        sessionStorage.setItem(`active_sub_${quizId}`, newSubId);
+      }
+    } catch (err: unknown) {
+      setError((err as Error)?.message || 'حدث خطأ أثناء تحميل الاختبار.');
+    } finally {
+      setLoading(false);
+      setIsPreparing(false);
+    }
+  }
+
+  // Anti-cheating & AI proctoring listeners (web + Capacitor native background/foreground)
+  useEffect(() => {
+    if (!quiz) return;
+    startTimeRef.current = Date.now();
+    setupAntiCheating(quiz);
+
+    const unsubscribeNativeBg = quiz.preventScreenshot
+      ? subscribeNativeAppBackground(() => {
+          awayStartedAtRef.current = Date.now();
+          // Defer evaluation briefly if AI proctoring is enabled so incoming calls/popups can measure duration
+          if (quiz.aiProctoringEnabled === false) {
+            processProctorEvent('app_background', 0);
+          }
+        })
+      : () => {};
+
+    const unsubscribeNativeFg = quiz.preventScreenshot
+      ? subscribeNativeAppForeground(() => {
+          const started = awayStartedAtRef.current;
+          awayStartedAtRef.current = null;
+          if (started && !isSubmittedRef.current && !isDisqualifiedRef.current) {
+            const elapsedAway = Date.now() - started;
+            processProctorEvent('app_background', elapsedAway);
+          }
+        })
+      : () => {};
+
+    return () => {
+      cleanupAntiCheating();
+      unsubscribeNativeBg();
+      unsubscribeNativeFg();
+    };
+  }, [quiz]);
+
+  const preventDefaultHandler = (e: Event) => e.preventDefault();
+
+  function setupAntiCheating(currentQuiz: Quiz) {
+    if (currentQuiz.preventScreenshot) {
+      window.addEventListener('blur', handleWindowBlur);
+      window.addEventListener('focus', handleWindowFocus);
+      window.addEventListener('resize', handleResize);
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+      window.addEventListener('keydown', blockShortcuts);
+      window.addEventListener('pagehide', handlePageHide);
+
+      focusIntervalRef.current = setInterval(() => {
+        if (
+          !document.hasFocus() &&
+          !isSubmittedRef.current &&
+          !isDisqualifiedRef.current &&
+          !handlingEventRef.current
+        ) {
+          const elapsed = Date.now() - startTimeRef.current;
+          if (elapsed > 8000 && !awayStartedAtRef.current) {
+            awayStartedAtRef.current = Date.now();
+          } else if (awayStartedAtRef.current && Date.now() - awayStartedAtRef.current > 18_000) {
+            const awayMs = Date.now() - awayStartedAtRef.current;
+            awayStartedAtRef.current = null;
+            processProctorEvent('window_blur', awayMs);
+          }
+        }
+      }, 1500);
+    }
+
+    if (currentQuiz.preventCopyPaste) {
+      document.addEventListener('contextmenu', preventDefaultHandler);
+      document.addEventListener('copy', preventDefaultHandler);
+      document.addEventListener('paste', preventDefaultHandler);
+      document.addEventListener('selectstart', preventDefaultHandler);
+    }
+  }
+
+  function cleanupAntiCheating() {
+    window.removeEventListener('blur', handleWindowBlur);
+    window.removeEventListener('focus', handleWindowFocus);
+    window.removeEventListener('resize', handleResize);
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
+    window.removeEventListener('keydown', blockShortcuts);
+    window.removeEventListener('pagehide', handlePageHide);
+    document.removeEventListener('contextmenu', preventDefaultHandler);
+    document.removeEventListener('copy', preventDefaultHandler);
+    document.removeEventListener('paste', preventDefaultHandler);
+    document.removeEventListener('selectstart', preventDefaultHandler);
+    if (focusIntervalRef.current) {
+      clearInterval(focusIntervalRef.current);
+      focusIntervalRef.current = null;
+    }
+  }
+
+  function handleWindowBlur() {
+    const q = quizRef.current;
+    if (!q?.preventScreenshot) return;
+    if (Date.now() - startTimeRef.current < 5000) return;
+    if (!awayStartedAtRef.current) {
+      awayStartedAtRef.current = Date.now();
+    }
+  }
+
+  function handleWindowFocus() {
+    const q = quizRef.current;
+    if (!q?.preventScreenshot) return;
+    const started = awayStartedAtRef.current;
+    awayStartedAtRef.current = null;
+    if (started && !isSubmittedRef.current && !isDisqualifiedRef.current) {
+      const awayMs = Date.now() - started;
+      if (awayMs >= 1200) {
+        processProctorEvent('window_blur', awayMs);
+      }
+    }
+  }
+
+  function handlePageHide() {
+    const q = quizRef.current;
+    if (!q?.preventScreenshot) return;
+    processProctorEvent('visibility_hidden', 0);
+  }
+
+  function handleVisibilityChange() {
+    const q = quizRef.current;
+    if (!q?.preventScreenshot) return;
+    if (document.visibilityState === 'hidden') {
+      awayStartedAtRef.current = Date.now();
+      if (q.aiProctoringEnabled === false) {
+        processProctorEvent('visibility_hidden', 0);
+      }
+    } else if (document.visibilityState === 'visible') {
+      const started = awayStartedAtRef.current;
+      awayStartedAtRef.current = null;
+      if (started && !isSubmittedRef.current && !isDisqualifiedRef.current) {
+        processProctorEvent('visibility_hidden', Date.now() - started);
+      }
+    }
+  }
+
+  function handleResize() {
+    const q = quizRef.current;
+    if (!q?.preventScreenshot) return;
+    const elapsed = Date.now() - startTimeRef.current;
+    if (elapsed < 5000) return;
+    if (!document.hasFocus() || document.visibilityState === 'hidden') {
+      processProctorEvent('resize', 0);
+    }
+  }
+
+  function blockShortcuts(e: KeyboardEvent) {
+    const q = quizRef.current;
+    if (isSubmittedRef.current || isDisqualifiedRef.current || !q?.preventScreenshot) return;
+    const elapsed = Date.now() - startTimeRef.current;
+    if (elapsed < 5000) return;
+
+    const isScreenshot =
+      e.key === 'PrintScreen' ||
+      (e.ctrlKey && e.shiftKey && e.key === 'S') ||
+      (e.metaKey && e.shiftKey && (e.key === 'S' || e.key === '4' || e.key === '3'));
+
+    if (isScreenshot) {
+      e.preventDefault();
+      processProctorEvent('screenshot_shortcut', 0);
+      return;
+    }
+
+    const isDevTools =
+      e.key === 'F12' ||
+      (e.ctrlKey && e.shiftKey && (e.key === 'I' || e.key === 'J' || e.key === 'C')) ||
+      (e.ctrlKey && e.key === 'u');
+
+    if (isDevTools) {
+      e.preventDefault();
+      processProctorEvent('devtools_shortcut', 0);
+    }
+  }
+
+  async function processProctorEvent(eventType: ProctorEventType, durationAwayMs: number) {
+    const q = quizRef.current;
+    if (!q || !q.preventScreenshot) return;
+    if (isSubmittedRef.current || isDisqualifiedRef.current || handlingEventRef.current) return;
+    if (Date.now() - startTimeRef.current < 5000) return;
+
+    handlingEventRef.current = true;
+    const maxWarnings = Math.max(1, Math.min(10, Math.round(q.maxWarnings ?? 3)));
+    const currentWarnings = warningsUsedRef.current;
+
+    let decision = evaluateProctorPolicy({
+      eventType,
+      warningsUsed: currentWarnings,
+      maxWarnings,
+      durationAwayMs,
+      isNativeMobile: isNativeMobileApp(),
+    });
+
+    if (q.aiProctoringEnabled !== false && auth.currentUser) {
+      setEvaluatingViolation(true);
+      try {
+        const token = await auth.currentUser.getIdToken();
+        const resp = await fetch(apiUrl('/api/ai/proctor-evaluate'), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            eventType,
+            warningsUsed: currentWarnings,
+            maxWarnings,
+            durationAwayMs,
+            isNativeMobile: isNativeMobileApp(),
+            previousHistory: warningHistoryRef.current.slice(-600),
+          }),
+        });
+        if (resp.ok) {
+          const aiResult = (await resp.json()) as ProctorEvaluationResult;
+          const nextCount =
+            aiResult.action === 'allow_call_grace' ? currentWarnings : currentWarnings + 1;
+          decision = {
+            action: aiResult.action,
+            severity: aiResult.severity,
+            nextWarningsCount: nextCount,
+            message: aiResult.message || decision.message,
+            reason: aiResult.reason || decision.reason,
+          };
+        }
+      } catch {
+        // Fallback to deterministic policy cleanly
+      } finally {
+        setEvaluatingViolation(false);
+      }
+    }
+
+    const updatedHistory = appendWarningHistory(warningHistoryRef.current, {
+      reason: decision.reason,
+      action: decision.action,
+    });
+    warningHistoryRef.current = updatedHistory;
+    const subId = submissionIdRef.current;
+
+    if (decision.action === 'disqualify') {
+      warningsUsedRef.current = decision.nextWarningsCount;
+      setWarningsUsed(decision.nextWarningsCount);
+      setWarningModal(null);
+      await disqualify(decision.reason, decision.nextWarningsCount, updatedHistory);
+    } else if (decision.action === 'allow_call_grace') {
+      setWarningModal({
+        action: 'allow_call_grace',
+        message: decision.message,
+        reason: decision.reason,
+        warningsUsed: currentWarnings,
+        maxWarnings,
+      });
+      if (subId) {
+        recordSubmissionWarning(subId, currentWarnings, updatedHistory).catch(() => {});
+      }
+    } else {
+      warningsUsedRef.current = decision.nextWarningsCount;
+      setWarningsUsed(decision.nextWarningsCount);
+      setWarningModal({
+        action: 'warn',
+        message: decision.message,
+        reason: decision.reason,
+        warningsUsed: decision.nextWarningsCount,
+        maxWarnings,
+      });
+      if (subId) {
+        recordSubmissionWarning(subId, decision.nextWarningsCount, updatedHistory).catch(() => {});
+      }
+    }
+
+    setTimeout(() => {
+      handlingEventRef.current = false;
+    }, 1200);
+  }
+
+  async function disqualify(reason: string, count: number, history: string) {
+    if (isDisqualifiedRef.current) return;
+    setIsDisqualified(true);
+    isDisqualifiedRef.current = true;
+    setDisqualificationReason(reason);
+
+    const subId = submissionIdRef.current;
+    if (subId && quizId) {
+      sessionStorage.removeItem(`active_sub_${quizId}`);
+      await disqualifySubmission(subId, reason, count, history);
+    }
+  }
+
+  useEffect(() => {
+    if (timeLeft <= 0 || isSubmitted || isDisqualified) return;
+    const timer = setInterval(() => {
+      setTimeLeft((prev) => {
+        if (prev <= 1) {
+          submitExam();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [timeLeft, isSubmitted, isDisqualified]);
+
+  async function submitExam() {
+    if (isSubmitted || isDisqualified || isSubmittedRef.current) return;
+    isSubmittedRef.current = true;
+
+    let score = 0;
+    const answerRecords: Omit<StudentAnswer, 'id'>[] = [];
+    const activeSubId = submissionIdRef.current || submissionId || '';
+
+    questions.forEach((q) => {
+      let isCorrect = false;
+      if (q.questionType === 'matching') {
+        try {
+          const correctPairs = JSON.parse(q.correctAnswer);
+          const studentAns = answers[q.id] ? JSON.parse(answers[q.id]) : {};
+          if (Array.isArray(correctPairs) && studentAns && typeof studentAns === 'object') {
+            isCorrect = correctPairs.every(
+              (pair: { left: string; right: string }) => studentAns[pair.left] === pair.right
+            );
+          }
+        } catch {
+          isCorrect = false;
+        }
+      } else if (q.questionType === 'ordering') {
+        try {
+          const correctOrder = JSON.parse(q.correctAnswer);
+          const studentOrder = answers[q.id] ? JSON.parse(answers[q.id]) : [];
+          if (Array.isArray(correctOrder) && Array.isArray(studentOrder)) {
+            isCorrect = JSON.stringify(correctOrder) === JSON.stringify(studentOrder);
+          }
+        } catch {
+          isCorrect = false;
+        }
+      } else {
+        isCorrect = answers[q.id] === q.correctAnswer;
+      }
+
+      if (isCorrect) score += q.points;
+
+      answerRecords.push({
+        submissionId: activeSubId,
+        questionId: q.id,
+        questionText: q.questionText,
+        questionType: q.questionType,
+        correctAnswer: q.correctAnswer,
+        points: q.points,
+        answerText: answers[q.id] || '',
+        isCorrect,
+        pointsEarned: isCorrect ? q.points : 0,
+      });
+    });
+
+    setFinalScore(score);
+    setIsSubmitted(true);
+    setWarningModal(null);
+    if (quizId) sessionStorage.removeItem(`active_sub_${quizId}`);
+
+    if (activeSubId) {
+      await retryWithBackoff(
+        () =>
+          completeSubmission({
+            submissionId: activeSubId,
+            score,
+            answerRecords,
+            warningsCount: warningsUsedRef.current,
+            warningHistory: warningHistoryRef.current,
+          }),
+        3
+      );
+    }
+  }
+
+  const formatTime = (seconds: number) => {
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return `${mins}:${secs.toString().padStart(2, '0')}`;
+  };
+
+  if (loading) {
+    return (
+      <div className="max-w-xl mx-auto py-12 space-y-6 text-center">
+        <div className="glass-panel rounded-3xl p-8 space-y-6">
+          <div className="relative w-20 h-20 mx-auto">
+            <div className="w-20 h-20 border-4 border-sky-500/20 rounded-full" />
+            <div className="w-20 h-20 border-4 border-sky-500 border-t-transparent rounded-full animate-spin absolute inset-0" />
+            {queueTime > 0 && (
+              <div className="absolute inset-0 flex items-center justify-center font-mono tabular-nums font-extrabold text-2xl text-sky-500">
+                {queueTime}
+              </div>
+            )}
+          </div>
+          <div className="space-y-2">
+            <h2 className="text-2xl font-extrabold text-slate-900 dark:text-white">
+              {isPreparing ? 'دخول متدرج لحماية القاعة' : 'جاري تحميل الأسئلة...'}
+            </h2>
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              {isPreparing
+                ? `يتم إدخالك ضمن دفعة منظمة لتفادي الضغط. ستبدأ خلال ${queueTime} ثانية.`
+                : 'يرجى البقاء في هذه الصفحة وعدم إغلاقها.'}
+            </p>
+          </div>
+          <div className="glass-surface rounded-2xl p-5 text-right space-y-3 text-xs text-slate-600 dark:text-slate-300">
+            <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-white">
+              <ShieldCheck className="w-4 h-4 text-sky-500" />
+              تعليمات المراقبة الذكية والنزاهة
+            </div>
+            <p>1. يُمنع مغادرة شاشة الاختبار أو فتح تطبيقات أخرى.</p>
+            <p>2. النظام يوجّه تحذيرات تدريجية محددة من المعلم، ويقدّر المكالمات الواردة العارضة.</p>
+            <p>3. استنفاد جميع التحذيرات يؤدي للاستبعاد حتى يمنحك المعلم فرصة إضافية.</p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="max-w-lg mx-auto py-16">
+        <div className="glass-panel rounded-3xl p-8 text-center space-y-5">
+          <div className="w-16 h-16 rounded-2xl bg-amber-500/15 border border-amber-500/25 flex items-center justify-center mx-auto text-amber-500">
+            <AlertTriangle className="w-8 h-8" />
+          </div>
+          <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white">تعذر دخول الاختبار</h1>
+          <p className="text-sm text-slate-600 dark:text-slate-300">{error}</p>
+          <button
+            type="button"
+            onClick={() => navigate('/student')}
+            className="px-6 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-sm"
+          >
+            العودة إلى بوابة الطالب
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (isDisqualified) {
+    return (
+      <div className="max-w-lg mx-auto py-16">
+        <div className="glass-panel rounded-3xl p-8 text-center space-y-5">
+          <div className="w-16 h-16 rounded-2xl bg-red-500/15 border border-red-500/25 flex items-center justify-center mx-auto text-red-500">
+            <AlertTriangle className="w-8 h-8" />
+          </div>
+          <h1 className="text-2xl font-extrabold text-red-500">تم إيقاف المحاولة</h1>
+          <p className="text-sm text-slate-600 dark:text-slate-300">السبب: {disqualificationReason}</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            إذا كان الانقطاع لسبب طارئ، يمكنك التواصل مع المعلم لمنحك فرصة إضافية وإعادة فتح الاختبار.
+          </p>
+          <button
+            type="button"
+            onClick={() => navigate('/student')}
+            className="px-6 py-3 rounded-xl glass-surface text-slate-700 dark:text-slate-200 font-bold text-sm"
+          >
+            العودة لبوابة الطالب
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (isSubmitted) {
+    const totalPts = questions.reduce((acc, q) => acc + q.points, 0);
+    return (
+      <div className="max-w-lg mx-auto py-16">
+        <div className="glass-panel rounded-3xl p-8 text-center space-y-6">
+          <div className="w-16 h-16 rounded-2xl bg-teal-500/15 border border-teal-500/25 flex items-center justify-center mx-auto text-teal-500">
+            <CheckCircle2 className="w-8 h-8" />
+          </div>
+          <h1 className="text-2xl font-extrabold text-teal-500">تم تسليم الامتحان بنجاح</h1>
+          {quiz?.showResultsImmediately ? (
+            <div className="space-y-2">
+              <p className="text-sm text-slate-500 dark:text-slate-400">درجتك النهائية</p>
+              <div className="text-5xl font-extrabold font-mono tabular-nums text-sky-500">
+                {finalScore} <span className="text-xl text-slate-400">/ {totalPts}</span>
+              </div>
+            </div>
+          ) : (
+            <p className="text-sm text-slate-600 dark:text-slate-300">
+              تم حفظ إجاباتك وسيقوم المعلم بإعلان النتائج لاحقاً.
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={() => navigate('/student')}
+            className="px-8 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-sm"
+          >
+            العودة لبوابة الطالب
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const currentQuestion = questions[currentQuestionIndex];
+  const answeredCount = Object.keys(answers).length;
+  const maxWarnings = Math.max(1, Math.min(10, Math.round(quiz?.maxWarnings ?? 3)));
+
+  return (
+    <div className={`max-w-3xl mx-auto space-y-6 ${quiz?.preventCopyPaste ? 'no-select' : ''}`}>
+      {/* Sticky Exam Bar */}
+      <div className="glass-panel rounded-2xl p-4 flex items-center justify-between gap-3 sticky top-3 z-40">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2 bg-sky-600 text-white px-4 py-2 rounded-xl font-mono tabular-nums font-bold shrink-0">
+            <Timer className="w-4 h-4" />
+            <span>{formatTime(timeLeft)}</span>
+          </div>
+          <div className="hidden sm:block min-w-0">
+            <p className="font-bold text-sm text-slate-900 dark:text-white truncate">{quiz?.title}</p>
+            <p className="text-xs text-slate-400 truncate">
+              {studentProfile?.name}
+              {quiz?.subject ? ` · ${quiz.subject}` : ''}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {quiz?.preventScreenshot && (
+            <div
+              className={`px-3 py-2 rounded-xl text-xs font-mono tabular-nums font-bold flex items-center gap-1.5 border ${
+                warningsUsed === 0
+                  ? 'bg-teal-500/10 border-teal-500/25 text-teal-600 dark:text-teal-400'
+                  : warningsUsed + 1 >= maxWarnings
+                    ? 'bg-red-500/15 border-red-500/35 text-red-500'
+                    : 'bg-amber-500/15 border-amber-500/35 text-amber-600 dark:text-amber-400'
+              }`}
+              title="عداد التحذيرات"
+            >
+              <AlertTriangle className="w-3.5 h-3.5" />
+              <span>
+                {warningsUsed}/{maxWarnings}
+              </span>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              if (confirm('هل أنت متأكد من إنهاء الاختبار وتسليم الإجابات؟')) {
+                submitExam();
+              }
+            }}
+            className="px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold transition-colors whitespace-nowrap shrink-0"
+          >
+            إنهاء وتسليم
+          </button>
+        </div>
+      </div>
+
+      {evaluatingViolation && (
+        <div className="glass-surface rounded-2xl p-3 flex items-center justify-center gap-2 text-xs font-bold text-sky-600 dark:text-sky-400">
+          <Sparkles className="w-4 h-4 animate-pulse" />
+          جاري مراجعة الحدث عبر المراقب الذكي...
+        </div>
+      )}
+
+      {/* Question Card */}
+      <AnimatePresence mode="wait">
+        {currentQuestion && (
+          <motion.div
+            key={currentQuestion.id}
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.18 }}
+            className="glass-panel rounded-3xl p-6 sm:p-10 space-y-7"
+          >
+            <div className="flex items-center justify-between text-xs font-bold text-slate-500 dark:text-slate-400">
+              <span className="font-mono tabular-nums">
+                سؤال {currentQuestionIndex + 1} / {questions.length}
+              </span>
+              <span className="font-mono tabular-nums text-sky-500">
+                {currentQuestion.points} {currentQuestion.points === 1 ? 'نقطة' : 'نقاط'}
+              </span>
+            </div>
+
+            <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white leading-relaxed">
+              {currentQuestion.questionText}
+            </h2>
+
+            <div className="space-y-3">
+              {(currentQuestion.questionType === 'multiple_choice' ||
+                currentQuestion.questionType === 'true_false') &&
+                Array.isArray(currentQuestion.options) &&
+                currentQuestion.options.map((option, idx) => {
+                  const chosen = answers[currentQuestion.id] === option;
+                  return (
+                    <label
+                      key={idx}
+                      className={`flex items-center justify-between p-4 rounded-2xl border cursor-pointer transition-colors ${
+                        chosen
+                          ? 'border-sky-500 bg-sky-500/15 text-slate-900 dark:text-white'
+                          : 'glass-surface hover:border-sky-500/30 text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      <span className="font-semibold text-base">{option}</span>
+                      <span
+                        className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                          chosen ? 'border-sky-500 bg-sky-500' : 'border-slate-400'
+                        }`}
+                      >
+                        {chosen && <span className="w-2 h-2 rounded-full bg-white" />}
+                      </span>
+                      <input
+                        type="radio"
+                        name={currentQuestion.id}
+                        value={option}
+                        checked={chosen}
+                        onChange={() => setAnswers({ ...answers, [currentQuestion.id]: option })}
+                        className="hidden"
+                      />
+                    </label>
+                  );
+                })}
+
+              {currentQuestion.questionType === 'short_answer' && (
+                <textarea
+                  rows={4}
+                  placeholder="اكتب إجابتك هنا..."
+                  value={answers[currentQuestion.id] || ''}
+                  onChange={(e) => setAnswers({ ...answers, [currentQuestion.id]: e.target.value })}
+                  className="glass-input px-4 py-3 rounded-2xl text-sm"
+                />
+              )}
+
+              {currentQuestion.questionType === 'matching' &&
+                !Array.isArray(currentQuestion.options) &&
+                Array.isArray(currentQuestion.options?.pairs) && (
+                  <div className="space-y-3">
+                    {currentQuestion.options.pairs.map((pair, idx) => {
+                      const currentSelection = answers[currentQuestion.id]
+                        ? JSON.parse(answers[currentQuestion.id])
+                        : {};
+                      const allPairs =
+                        (!Array.isArray(currentQuestion.options) && currentQuestion.options?.pairs) || [];
+                      const rightOptions = seededShuffle(
+                        allPairs.map((p) => p.right),
+                        (studentProfile?.code || 'seed') + currentQuestion.id
+                      );
+                      return (
+                        <div
+                          key={idx}
+                          className="glass-surface rounded-2xl p-4 flex flex-col sm:flex-row items-center gap-3"
+                        >
+                          <span className="flex-1 font-bold text-sm text-slate-900 dark:text-white">
+                            {pair.left}
+                          </span>
+                          <select
+                            value={currentSelection[pair.left] || ''}
+                            onChange={(e) => {
+                              const next = { ...currentSelection, [pair.left]: e.target.value };
+                              setAnswers({ ...answers, [currentQuestion.id]: JSON.stringify(next) });
+                            }}
+                            className="glass-input flex-1 px-3 py-2.5 rounded-xl text-sm font-bold"
+                          >
+                            <option value="">-- اختر الإجابة --</option>
+                            {rightOptions.map((opt, oIdx) => (
+                              <option key={oIdx} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+              {currentQuestion.questionType === 'ordering' &&
+                Array.isArray(currentQuestion.options) && (
+                  <div className="space-y-2.5">
+                    {(() => {
+                      const items: string[] = answers[currentQuestion.id]
+                        ? JSON.parse(answers[currentQuestion.id])
+                        : [...currentQuestion.options];
+                      return items.map((item, idx) => (
+                        <div
+                          key={idx}
+                          className="glass-surface rounded-2xl p-4 flex items-center justify-between gap-3"
+                        >
+                          <div className="flex items-center gap-3">
+                            <span className="w-7 h-7 rounded-lg bg-sky-600 text-white text-xs font-mono font-bold flex items-center justify-center shrink-0">
+                              {idx + 1}
+                            </span>
+                            <span className="font-bold text-sm text-slate-900 dark:text-white">{item}</span>
+                          </div>
+                          <div className="flex gap-1.5">
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => {
+                                const next = [...items];
+                                [next[idx], next[idx - 1]] = [next[idx - 1], next[idx]];
+                                setAnswers({ ...answers, [currentQuestion.id]: JSON.stringify(next) });
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg glass-surface text-xs font-bold disabled:opacity-30"
+                            >
+                              ↑
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === items.length - 1}
+                              onClick={() => {
+                                const next = [...items];
+                                [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
+                                setAnswers({ ...answers, [currentQuestion.id]: JSON.stringify(next) });
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg glass-surface text-xs font-bold disabled:opacity-30"
+                            >
+                              ↓
+                            </button>
+                          </div>
+                        </div>
+                      ));
+                    })()}
+                  </div>
+                )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Navigation & Progress */}
+      <div className="flex items-center justify-between gap-4">
+        <button
+          type="button"
+          disabled={currentQuestionIndex === 0}
+          onClick={() => setCurrentQuestionIndex((p) => p - 1)}
+          className="px-6 py-3 rounded-xl glass-surface font-bold text-sm disabled:opacity-30"
+        >
+          السابق
+        </button>
+
+        <div className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+          تمت الإجابة: {answeredCount} / {questions.length}
+        </div>
+
+        <button
+          type="button"
+          disabled={currentQuestionIndex === questions.length - 1}
+          onClick={() => setCurrentQuestionIndex((p) => p + 1)}
+          className="px-6 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-sm disabled:opacity-30"
+        >
+          التالي
+        </button>
+      </div>
+
+      {/* Warning / Incoming Call Grace Modal */}
+      {warningModal && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-[120] flex items-center justify-center p-4">
+          <div className="glass-panel bg-white/95 dark:bg-slate-900/95 rounded-3xl p-7 max-w-md w-full text-center space-y-5">
+            <div
+              className={`w-16 h-16 rounded-2xl mx-auto flex items-center justify-center border ${
+                warningModal.action === 'allow_call_grace'
+                  ? 'bg-sky-500/15 border-sky-500/30 text-sky-500'
+                  : 'bg-amber-500/15 border-amber-500/30 text-amber-500'
+              }`}
+            >
+              {warningModal.action === 'allow_call_grace' ? (
+                <PhoneIncoming className="w-8 h-8" />
+              ) : (
+                <AlertTriangle className="w-8 h-8" />
+              )}
+            </div>
+            <div className="space-y-2">
+              <h3 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                {warningModal.action === 'allow_call_grace'
+                  ? 'ملاحظة انقطاع عارض'
+                  : `تحذير مراقبة (${warningModal.warningsUsed}/${warningModal.maxWarnings})`}
+              </h3>
+              <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                {warningModal.message}
+              </p>
+              <p className="text-xs text-slate-400">{warningModal.reason}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setWarningModal(null)}
+              className="w-full py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-sm transition-colors"
+            >
+              فهمت، متابعة الاختبار
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,955 @@
+import express from 'express';
+import type { Request, Response, NextFunction } from 'express';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import dotenv from 'dotenv';
+import { GoogleGenAI } from '@google/genai';
+import { initializeApp, getApps, getApp } from 'firebase-admin/app';
+import { getAuth as getAdminAuth } from 'firebase-admin/auth';
+import mammoth from 'mammoth';
+import * as XLSX from 'xlsx';
+
+dotenv.config();
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const firebaseConfigPath = path.join(__dirname, 'firebase-applet-config.json');
+const firebaseConfig = fs.existsSync(firebaseConfigPath)
+  ? JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf-8'))
+  : {};
+
+const isValidFirebaseProject =
+  typeof firebaseConfig.projectId === 'string' &&
+  firebaseConfig.projectId.length > 0 &&
+  firebaseConfig.projectId !== 'remixed-project-id';
+
+const adminApp = isValidFirebaseProject
+  ? getApps().length
+    ? getApp()
+    : initializeApp({ projectId: firebaseConfig.projectId })
+  : null;
+
+const adminAuth = adminApp ? getAdminAuth(adminApp) : null;
+
+// Structured JSON logger for observability (never logs secrets, tokens, or passwords)
+function logEvent(
+  level: 'info' | 'warn' | 'error',
+  event: string,
+  meta: Record<string, unknown> = {}
+) {
+  const payload = {
+    ts: new Date().toISOString(),
+    level,
+    event,
+    ...meta,
+  };
+  const line = JSON.stringify(payload);
+  if (level === 'error') console.error(line);
+  else if (level === 'warn') console.warn(line);
+  else console.log(line);
+}
+
+function getGeminiClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY_MISSING');
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+}
+
+// Per-IP sliding window rate limiter with periodic cleanup
+const rateBuckets = new Map<string, number[]>();
+setInterval(() => {
+  const cutoff = Date.now() - 120_000;
+  for (const [key, timestamps] of rateBuckets.entries()) {
+    const active = timestamps.filter((ts) => ts >= cutoff);
+    if (active.length === 0) rateBuckets.delete(key);
+    else rateBuckets.set(key, active);
+  }
+}, 60_000).unref();
+
+function createRateLimiter(bucketName: string, maxPerMinute: number) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    const key = `${bucketName}:${ip}`;
+    const now = Date.now();
+    const recent = (rateBuckets.get(key) || []).filter((ts) => now - ts < 60_000);
+    if (recent.length >= maxPerMinute) {
+      logEvent('warn', 'rate_limit_exceeded', { bucket: bucketName, path: req.path });
+      res.status(429).json({
+        error: 'تم تجاوز الحد المسموح من الطلبات. يرجى الانتظار دقيقة ثم المحاولة مجدداً.',
+      });
+      return;
+    }
+    recent.push(now);
+    rateBuckets.set(key, recent);
+    next();
+  };
+}
+
+interface DecodedToken {
+  uid: string;
+  email?: string;
+  email_verified?: boolean;
+  firebase?: { sign_in_provider?: string };
+}
+
+async function requireSignedInUser(
+  req: Request,
+  res: Response,
+  next: NextFunction
+) {
+  if (!adminAuth) {
+    res.status(503).json({ error: 'الخدمة غير متاحة حالياً.' });
+    return;
+  }
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  if (!token) {
+    res.status(401).json({ error: 'يرجى تسجيل الدخول للمتابعة.' });
+    return;
+  }
+  try {
+    const decoded = (await adminAuth.verifyIdToken(token)) as unknown as DecodedToken;
+    (req as Request & { authToken?: DecodedToken }).authToken = decoded;
+    next();
+  } catch {
+    res.status(401).json({ error: 'انتهت صلاحية الجلسة. يرجى إعادة تسجيل الدخول.' });
+  }
+}
+
+async function requireVerifiedGoogleTeacher(
+  req: Request,
+  res: Response,
+  next: NextFunction
+) {
+  if (!adminAuth) {
+    res.status(503).json({ error: 'إعدادات الخادم غير مكتملة حالياً.' });
+    return;
+  }
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  if (!token) {
+    res.status(401).json({ error: 'يجب تسجيل الدخول بحساب معلم مصرح له لاستخدام هذه الميزة.' });
+    return;
+  }
+  try {
+    const decoded = (await adminAuth.verifyIdToken(token)) as unknown as DecodedToken;
+    if (
+      !decoded.email_verified ||
+      decoded.firebase?.sign_in_provider !== 'google.com'
+    ) {
+      res.status(403).json({ error: 'هذه الميزة متاحة فقط للمعلمين المسجلين بحساب Google موثق.' });
+      return;
+    }
+    (req as Request & { teacherToken?: DecodedToken }).teacherToken = decoded;
+    next();
+  } catch {
+    res.status(401).json({ error: 'انتهت صلاحية الجلسة. يرجى إعادة تسجيل الدخول.' });
+  }
+}
+
+const DEFAULT_ORIGINS = [
+  'https://localhost',
+  'http://localhost',
+  'capacitor://localhost',
+  'http://localhost:3000',
+];
+
+const envOrigins = (process.env.ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+
+const ALLOWED_ORIGINS = new Set([...DEFAULT_ORIGINS, ...envOrigins]);
+
+function fallbackProctorDecision(input: {
+  eventType: string;
+  warningsUsed: number;
+  maxWarnings: number;
+  durationAwayMs: number;
+  isNativeMobile: boolean;
+}) {
+  const maxWarnings = Math.max(1, Math.min(10, Math.round(input.maxWarnings || 3)));
+  const current = Math.max(0, Math.round(input.warningsUsed || 0));
+
+  if (input.eventType === 'screenshot_shortcut' || input.eventType === 'devtools_shortcut') {
+    const next = current + 1;
+    const isFinal = next >= maxWarnings;
+    return {
+      action: isFinal ? 'disqualify' : 'warn',
+      severity: 'high' as const,
+      reason:
+        input.eventType === 'screenshot_shortcut'
+          ? 'محاولة أخذ لقطة شاشة أثناء الاختبار'
+          : 'محاولة فتح أدوات المطور أثناء الاختبار',
+      message: isFinal
+        ? `تم استبعادك بعد استنفاد عدد التحذيرات المسموح (${maxWarnings}).`
+        : `تحذير أمني (${next}/${maxWarnings}): يُمنع تصوير الشاشة أو استخدام أدوات المطور.`,
+    };
+  }
+
+  if (
+    input.isNativeMobile &&
+    (input.eventType === 'app_background' || input.eventType === 'window_blur') &&
+    input.durationAwayMs > 0 &&
+    input.durationAwayMs <= 12_000 &&
+    current === 0
+  ) {
+    return {
+      action: 'allow_call_grace' as const,
+      severity: 'low' as const,
+      reason: 'انقطاع قصير محتمل (مكالمة واردة أو تنبيه نظام)',
+      message:
+        'لاحظنا انقطاعاً قصيراً (قد يكون مكالمة واردة أو إشعار هاتف). سُمح لك بالعودة هذه المرة دون خصم تحذير.',
+    };
+  }
+
+  const next = current + 1;
+  const isFinal = next >= maxWarnings;
+  return {
+    action: isFinal ? ('disqualify' as const) : ('warn' as const),
+    severity: isFinal ? ('high' as const) : ('medium' as const),
+    reason: 'مغادرة شاشة الاختبار أثناء المحاولة',
+    message: isFinal
+      ? `تم استبعادك من الاختبار بعد الوصول للحد الأقصى من التحذيرات (${maxWarnings}/${maxWarnings}).`
+      : `تحذير (${next}/${maxWarnings}): يرجى عدم مغادرة شاشة الاختبار لتجنب الاستبعاد.`,
+  };
+}
+
+async function startServer() {
+  const app = express();
+  app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+  app.use(express.json({ limit: '25mb' }));
+
+  // Basic security headers + strict CORS allowlist (never wildcard '*')
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+
+    const origin = req.headers.origin;
+    if (origin && ALLOWED_ORIGINS.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    }
+    if (req.method === 'OPTIONS') {
+      res.sendStatus(204);
+      return;
+    }
+    next();
+  });
+
+  // Request observability logging for /api/*
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    const start = Date.now();
+    res.on('finish', () => {
+      if (req.path === '/health') return;
+      logEvent('info', 'api_request', {
+        method: req.method,
+        path: req.path,
+        status: res.statusCode,
+        durationMs: Date.now() - start,
+      });
+    });
+    next();
+  });
+
+  // Global /api rate limit baseline
+  app.use('/api', createRateLimiter('api_global', 120));
+
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.json({ ok: true });
+  });
+
+  // ============================================
+  // AI Endpoint 1: Student Login Help Assistant
+  // ============================================
+  app.post(
+    '/api/ai/student-help',
+    createRateLimiter('ai_student_help', 25),
+    async (req: Request, res: Response) => {
+      try {
+        const body = req.body as {
+          message?: unknown;
+          history?: unknown;
+          context?: { currentError?: unknown; enteredIdentifier?: unknown };
+        };
+
+        const message = typeof body?.message === 'string' ? body.message.trim().slice(0, 1000) : '';
+        if (!message) {
+          res.status(400).json({ error: 'يرجى كتابة سؤالك أو المشكلة التي تواجهها.' });
+          return;
+        }
+
+        const rawHistory = Array.isArray(body?.history) ? body.history.slice(-8) : [];
+        const currentError =
+          typeof body?.context?.currentError === 'string'
+            ? body.context.currentError.trim().slice(0, 300)
+            : '';
+        const enteredIdentifier =
+          typeof body?.context?.enteredIdentifier === 'string'
+            ? body.context.enteredIdentifier.trim().slice(0, 120)
+            : '';
+
+        const systemInstruction = `أنت المساعد الذكي الرسمي للدعم الفني في منصة "إتقان" للاختبارات الإلكترونية، ومهمتك الوحيدة هي مساعدة الطلاب الذين يواجهون صعوبة في تسجيل الدخول أو دخول الاختبار.
+
+حقائق النظام الدقيقة في منصة إتقان:
+1. الطالب لا ينشئ حسابه بنفسه؛ بل يقوم المعلم بإضافة حساب الطالب مسبقاً وتسليمه:
+   - اسم المستخدم (Username) بالحروف الإنجليزية بدون مسافات (مثل: ahmed_101) أو البريد المرتبط بالمنصة.
+   - كلمة المرور (6 أحرف/أرقام على الأقل).
+   - كود الطالب (مثل ST-101) هو رقم تعريفي للامتحان وليس بالضرورة اسم المستخدم.
+2. أسباب وحلول أشهر الأخطاء:
+   - "اسم المستخدم أو كلمة المرور غير صحيحة": تأكد من تحويل لوحة المفاتيح للإنجليزية، إغلاق Caps Lock، عدم وجود مسافات زائدة، أو كتابة اسم المستخدم (وليس الاسم الكامل بالعربية أو كود الطالب). إذا استمر الخطأ تواصل مع المعلم لتأكيد أو تجديد كلمة المرور.
+   - "لم يتم العثور على ملف الطالب": الحساب غير مكتمل في قاعدة بيانات المعلم، يجب مراجعة المعلم.
+   - "لا توجد اختبارات متاحة": إما لم ينشر المعلم اختباراً بعد أو حسابك مرتبط بمعلم آخر.
+   - "الاختبار خاص ولم يتم إضافتك إليه": هذا الاختبار مخصص لطلاب محددين ويجب أن يضيفك المعلم إلى قائمة طلاب الاختبار.
+   - "لم يبدأ وقت هذا الاختبار بعد" أو "انتهى الوقت المحدد": يجب الالتزام بنافذة الوقت المحددة من المعلم.
+   - "تم استبعادك" أو "استنفدت جميع المحاولات": اطلب من المعلم منحك فرصة إضافية (إعادة فتح المحاولة) من لوحة التحكم.
+3. أسلوب الرد:
+   - تحدث بالعربية الواضحة والمطمئنة وبخطوات مرقمة قصيرة ومباشرة.
+   - لا تخترع أو تخمن كلمات مرور ولا تطلب من الطالب إرسال كلمة مروره الحقيقية.
+   - إذا سألك الطالب خارج نطاق تسجيل الدخول أو الاختبارات، أرشده بلطف أنك مخصص لحل مشاكل الدخول والامتحان فقط.`;
+
+        const inputItems: Array<{
+          type: 'user_input' | 'model_output';
+          content: Array<{ type: 'text'; text: string }>;
+        }> = [];
+
+        for (const turn of rawHistory) {
+          if (!turn || typeof turn !== 'object') continue;
+          const t = turn as { role?: unknown; text?: unknown };
+          const text = typeof t.text === 'string' ? t.text.trim().slice(0, 1200) : '';
+          if (!text) continue;
+          inputItems.push({
+            type: t.role === 'assistant' ? 'model_output' : 'user_input',
+            content: [{ type: 'text', text }],
+          });
+        }
+
+        const contextNoteParts: string[] = [];
+        if (currentError) contextNoteParts.push(`رسالة الخطأ الظاهرة حالياً للطالب: "${currentError}"`);
+        if (enteredIdentifier) {
+          contextNoteParts.push(`ما كتبه الطالب في خانة اسم المستخدم: "${enteredIdentifier}"`);
+        }
+
+        const enrichedMessage = contextNoteParts.length
+          ? `${contextNoteParts.join('\n')}\n\nسؤال الطالب: ${message}`
+          : message;
+
+        inputItems.push({
+          type: 'user_input',
+          content: [{ type: 'text', text: enrichedMessage }],
+        });
+
+        const ai = getGeminiClient();
+        const interaction = await ai.interactions.create({
+          model: 'gemini-4-hydrogen',
+          system_instruction: systemInstruction,
+          input: inputItems,
+          generation_config: { thinking_level: 'low' },
+          store: false,
+        });
+
+        const reply = interaction.output_text?.trim();
+        if (!reply) {
+          res.status(502).json({ error: 'لم يتمكن المساعد من توليد رد في الوقت الحالي.' });
+          return;
+        }
+
+        res.json({ reply });
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'unknown_error';
+        logEvent('error', 'ai_student_help_failed', { reason: msg === 'GEMINI_API_KEY_MISSING' ? 'missing_key' : 'provider_error' });
+        if (msg === 'GEMINI_API_KEY_MISSING') {
+          res.status(503).json({
+            error: 'خدمة المساعد الذكي غير مفعّلة حالياً. يرجى مراجعة المعلم.',
+          });
+          return;
+        }
+        if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
+          res.status(429).json({
+            error: 'الخدمة مزدحمة مؤقتاً. يرجى المحاولة بعد لحظات.',
+          });
+          return;
+        }
+        res.status(500).json({ error: 'حدث خطأ أثناء الاتصال بالمساعد. يرجى المحاولة بعد قليل.' });
+      }
+    }
+  );
+
+  // ============================================
+  // AI Endpoint 2: Smart Exam Proctoring Advisor (Student Authenticated)
+  // ============================================
+  app.post(
+    '/api/ai/proctor-evaluate',
+    createRateLimiter('ai_proctor', 30),
+    requireSignedInUser,
+    async (req: Request, res: Response) => {
+      const body = req.body as {
+        eventType?: unknown;
+        warningsUsed?: unknown;
+        maxWarnings?: unknown;
+        durationAwayMs?: unknown;
+        isNativeMobile?: unknown;
+        studentNote?: unknown;
+        previousHistory?: unknown;
+      };
+
+      const allowedEvents = new Set([
+        'visibility_hidden',
+        'window_blur',
+        'app_background',
+        'resize',
+        'screenshot_shortcut',
+        'devtools_shortcut',
+      ]);
+      const eventType =
+        typeof body?.eventType === 'string' && allowedEvents.has(body.eventType)
+          ? body.eventType
+          : 'window_blur';
+      const warningsUsed =
+        typeof body?.warningsUsed === 'number' && Number.isFinite(body.warningsUsed)
+          ? Math.max(0, Math.min(20, Math.round(body.warningsUsed)))
+          : 0;
+      const maxWarnings =
+        typeof body?.maxWarnings === 'number' && Number.isFinite(body.maxWarnings)
+          ? Math.max(1, Math.min(10, Math.round(body.maxWarnings)))
+          : 3;
+      const durationAwayMs =
+        typeof body?.durationAwayMs === 'number' && Number.isFinite(body.durationAwayMs)
+          ? Math.max(0, Math.min(600_000, Math.round(body.durationAwayMs)))
+          : 0;
+      const isNativeMobile = Boolean(body?.isNativeMobile);
+      const studentNote =
+        typeof body?.studentNote === 'string' ? body.studentNote.trim().slice(0, 300) : '';
+      const previousHistory =
+        typeof body?.previousHistory === 'string'
+          ? body.previousHistory.trim().slice(0, 800)
+          : '';
+
+      const fallback = fallbackProctorDecision({
+        eventType,
+        warningsUsed,
+        maxWarnings,
+        durationAwayMs,
+        isNativeMobile,
+      });
+
+      // Deterministic guard: screenshot/devtools shortcuts or exhausted warnings always enforce policy
+      if (
+        eventType === 'screenshot_shortcut' ||
+        eventType === 'devtools_shortcut' ||
+        warningsUsed + 1 > maxWarnings
+      ) {
+        res.json(fallback);
+        return;
+      }
+
+      try {
+        const ai = getGeminiClient();
+        const prompt = `أنت مراقب امتحانات ذكي وعادل في منصة "إتقان". قيّم الحدث التالي وأصدر قراراً منظماً بصيغة JSON فقط.
+
+تفاصيل الحدث:
+- نوع الحدث: ${eventType}
+- التحذيرات المستخدمة حتى الآن: ${warningsUsed}
+- الحد الأقصى للتحذيرات قبل الاستبعاد: ${maxWarnings}
+- مدة الابتعاد عن شاشة الاختبار بالملي ثانية: ${durationAwayMs}
+- هل الطالب على تطبيق أندرويد أصلي: ${isNativeMobile ? 'نعم' : 'لا'}
+- توضيح الطالب (إن وجد): ${studentNote || 'لا يوجد'}
+- سجل الأحداث السابق: ${previousHistory || 'لا يوجد'}
+
+قواعد الحكم العادل:
+1. إذا بدا أن الحدث ناتج عن مكالمة هاتفية واردة غير مقصودة أو تنبيه نظام عابر على الهاتف (مثل انقطاع قصير أقل من 15 ثانية مع عدم وجود سوابق أو وجود عذر منطقي أول مرة)، اختر action = "allow_call_grace" و severity = "low" ولا تخصم تحذيراً.
+2. إذا كان هناك شك بمغادرة الاختبار أو تشتت، اختر action = "warn" (طالما التحذيرات المستخدمة + 1 أقل من الحد الأقصى) و severity = "medium".
+3. إذا كانت التحذيرات المستخدمة + 1 وصلت إلى أو تجاوزت الحد الأقصى ${maxWarnings}، اختر action = "disqualify" و severity = "high".
+4. اكتب message قصيرة ومهنية بالعربية للطالب توضح القرار ورقم التحذير إن وجد.
+5. اكتب reason مختصراً جداً بالعربية لتسجيله للمعلم.`;
+
+        const interaction = await ai.interactions.create({
+          model: 'gemini-4-hydrogen',
+          system_instruction:
+            'أنت نظام مراقبة اختبارات عادل ودقيق يفرّق بين المكالمات الواردة العارضة ومخالفات الغش المتعمدة ويعيد JSON مطابق للمخطط.',
+          input: prompt,
+          generation_config: { thinking_level: 'low' },
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                action: {
+                  type: 'string',
+                  enum: ['allow_call_grace', 'warn', 'disqualify'],
+                },
+                severity: {
+                  type: 'string',
+                  enum: ['low', 'medium', 'high'],
+                },
+                message: { type: 'string' },
+                reason: { type: 'string' },
+              },
+              required: ['action', 'severity', 'message', 'reason'],
+            },
+          },
+        });
+
+        const rawJson = interaction.output_text?.trim();
+        if (!rawJson) {
+          res.json(fallback);
+          return;
+        }
+        const parsed = JSON.parse(rawJson) as {
+          action?: string;
+          severity?: string;
+          message?: string;
+          reason?: string;
+        };
+        const validActions = new Set(['allow_call_grace', 'warn', 'disqualify']);
+        const action = validActions.has(parsed.action || '')
+          ? (parsed.action as 'allow_call_grace' | 'warn' | 'disqualify')
+          : fallback.action;
+        const enforcedAction =
+          action === 'warn' && warningsUsed + 1 >= maxWarnings ? 'disqualify' : action;
+        const severity =
+          enforcedAction === 'disqualify'
+            ? 'high'
+            : enforcedAction === 'allow_call_grace'
+              ? 'low'
+              : 'medium';
+
+        res.json({
+          action: enforcedAction,
+          severity,
+          message:
+            typeof parsed.message === 'string' && parsed.message.trim()
+              ? parsed.message.trim().slice(0, 350)
+              : fallback.message,
+          reason:
+            typeof parsed.reason === 'string' && parsed.reason.trim()
+              ? parsed.reason.trim().slice(0, 200)
+              : fallback.reason,
+        });
+      } catch (err: unknown) {
+        logEvent('warn', 'ai_proctor_fallback', {
+          reason: err instanceof Error && err.message === 'GEMINI_API_KEY_MISSING' ? 'missing_key' : 'provider_error',
+        });
+        res.json(fallback);
+      }
+    }
+  );
+
+  // ============================================
+  // AI Endpoint 3: Teacher Multi-Format File-to-Questions Extractor
+  // ============================================
+  app.post(
+    '/api/ai/extract-questions',
+    createRateLimiter('ai_extract', 15),
+    requireVerifiedGoogleTeacher,
+    async (req: Request, res: Response) => {
+      try {
+        const body = req.body as {
+          fileName?: unknown;
+          mimeType?: unknown;
+          base64Data?: unknown;
+          textContent?: unknown;
+          subject?: unknown;
+          defaultPoints?: unknown;
+          maxQuestions?: unknown;
+          extraInstructions?: unknown;
+        };
+
+        const fileName = typeof body?.fileName === 'string' ? body.fileName.trim() : 'notes';
+        const mimeType = typeof body?.mimeType === 'string' ? body.mimeType.trim().toLowerCase() : '';
+        const base64Data = typeof body?.base64Data === 'string' ? body.base64Data.trim() : '';
+        const rawTextContent =
+          typeof body?.textContent === 'string' ? body.textContent.trim() : '';
+        const defaultSubject =
+          typeof body?.subject === 'string' && body.subject.trim()
+            ? body.subject.trim().slice(0, 80)
+            : 'عام';
+        const defaultPoints =
+          typeof body?.defaultPoints === 'number' && body.defaultPoints >= 0.5 && body.defaultPoints <= 100
+            ? body.defaultPoints
+            : 1;
+        const maxQuestions =
+          typeof body?.maxQuestions === 'number'
+            ? Math.min(60, Math.max(1, Math.round(body.maxQuestions)))
+            : 25;
+        const extraInstructions =
+          typeof body?.extraInstructions === 'string'
+            ? body.extraInstructions.trim().slice(0, 500)
+            : '';
+
+        if (!base64Data && !rawTextContent) {
+          res.status(400).json({ error: 'يرجى رفع ملف أو لصق محتوى المذكرة أولاً.' });
+          return;
+        }
+
+        type AllowedImageMime = 'image/png' | 'image/webp' | 'image/jpeg' | 'image/heic' | 'image/heif';
+        const ext = path.extname(fileName).toLowerCase();
+        const multimodalBlocks: Array<
+          | { type: 'text'; text: string }
+          | { type: 'image'; mime_type: AllowedImageMime; data: string }
+          | { type: 'document'; mime_type: 'application/pdf'; data: string }
+        > = [];
+
+        if (rawTextContent) {
+          multimodalBlocks.push({
+            type: 'text',
+            text: `محتوى النص المرفق:\n${rawTextContent.slice(0, 120000)}`,
+          });
+        }
+
+        if (base64Data) {
+          const buffer = Buffer.from(base64Data, 'base64');
+          if (buffer.byteLength > 20 * 1024 * 1024) {
+            res.status(413).json({ error: 'حجم الملف كبير جداً. الحد الأقصى المسموح 20 ميجابايت.' });
+            return;
+          }
+
+          if (mimeType === 'application/pdf' || ext === '.pdf') {
+            multimodalBlocks.push({
+              type: 'document',
+              mime_type: 'application/pdf',
+              data: base64Data,
+            });
+          } else if (
+            mimeType.startsWith('image/') ||
+            ['.png', '.jpg', '.jpeg', '.webp', '.heic', '.heif'].includes(ext)
+          ) {
+            const allowedImgMimes: AllowedImageMime[] = [
+              'image/png',
+              'image/webp',
+              'image/jpeg',
+              'image/heic',
+              'image/heif',
+            ];
+            let resolvedImgMime: AllowedImageMime = 'image/jpeg';
+            if (allowedImgMimes.includes(mimeType as AllowedImageMime)) {
+              resolvedImgMime = mimeType as AllowedImageMime;
+            } else if (ext === '.png') {
+              resolvedImgMime = 'image/png';
+            } else if (ext === '.webp') {
+              resolvedImgMime = 'image/webp';
+            } else if (ext === '.heic') {
+              resolvedImgMime = 'image/heic';
+            } else if (ext === '.heif') {
+              resolvedImgMime = 'image/heif';
+            }
+            multimodalBlocks.push({
+              type: 'image',
+              mime_type: resolvedImgMime,
+              data: base64Data,
+            });
+          } else if (
+            ext === '.docx' ||
+            mimeType ===
+              'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+          ) {
+            const result = await mammoth.extractRawText({ buffer });
+            const extractedText = result.value?.trim() || '';
+            if (!extractedText) {
+              res.status(400).json({
+                error: 'تعذر استخراج نص من ملف Word. تأكد من أن الملف غير فارغ أو محمي.',
+              });
+              return;
+            }
+            multimodalBlocks.push({
+              type: 'text',
+              text: `نص مستخرج من ملف Word (${fileName}):\n${extractedText.slice(0, 120000)}`,
+            });
+          } else if (
+            ['.xlsx', '.xls', '.csv'].includes(ext) ||
+            mimeType.includes('spreadsheet') ||
+            mimeType.includes('excel') ||
+            mimeType === 'text/csv'
+          ) {
+            const wb = XLSX.read(buffer, { type: 'buffer' });
+            const sheetsText = wb.SheetNames.map((name) => {
+              const csv = XLSX.utils.sheet_to_csv(wb.Sheets[name]);
+              return `--- ورقة: ${name} ---\n${csv}`;
+            }).join('\n\n');
+            if (!sheetsText.trim()) {
+              res.status(400).json({ error: 'ملف الجداول فارغ.' });
+              return;
+            }
+            multimodalBlocks.push({
+              type: 'text',
+              text: `محتوى مستخرج من ملف الجداول (${fileName}):\n${sheetsText.slice(0, 120000)}`,
+            });
+          } else if (
+            mimeType.startsWith('text/') ||
+            ['.txt', '.md', '.json', '.html', '.htm', '.rtf'].includes(ext)
+          ) {
+            const textDecoded = buffer.toString('utf-8').trim();
+            if (!textDecoded) {
+              res.status(400).json({ error: 'الملف النصي فارغ.' });
+              return;
+            }
+            multimodalBlocks.push({
+              type: 'text',
+              text: `محتوى الملف (${fileName}):\n${textDecoded.slice(0, 120000)}`,
+            });
+          } else if (ext === '.doc') {
+            res.status(400).json({
+              error: 'ملفات .doc القديمة غير مدعومة مباشرة. يرجى حفظ الملف بصيغة .docx أو PDF ثم إعادة المحاولة.',
+            });
+            return;
+          } else {
+            res.status(400).json({
+              error:
+                'صيغة الملف غير مدعومة. الصيغ المدعومة: PDF، صور (PNG/JPG/WEBP)، Word (.docx)، Excel/CSV، أو ملفات نصية (.txt/.md).',
+            });
+            return;
+          }
+        }
+
+        const prompt = `حلل المحتوى المرفق واستخرج منه أسئلة اختبار منظمة ودقيقة بصيغة JSON.
+المادة الافتراضية: "${defaultSubject}"
+الدرجة الافتراضية لكل سؤال: ${defaultPoints}
+الحد الأقصى للأسئلة المطلوب استخراجها: ${maxQuestions}
+${extraInstructions ? `تعليمات إضافية من المعلم: ${extraInstructions}` : ''}
+
+قواعد الاستخراج:
+1. إذا كانت المذكرة تحتوي على أسئلة جاهزة (اختيار من متعدد، صح أو خطأ، توصيل، ترتيب، مقالي قصير)، استخرجها بدقة كما هي مع استخراج الإجابة الصحيحة إن وُجدت أو استنتاجها علمياً بدقة.
+2. إذا كانت المذكرة عبارة عن شرح دروس فقط بدون أسئلة جاهزة، قم بتوليد أسئلة اختبار عالية الجودة تغطي أهم المفاهيم في المذكرة.
+3. بالنسبة لنوع "multiple_choice": يجب أن يحتوي options على 3 أو 4 خيارات واضحة، ويجب أن يكون correctAnswer مطابقاً تماماً حرفياً لأحد عناصر options.
+4. بالنسبة لنوع "true_false": اجعل options دائماً ["صح", "خطأ"] واجعل correctAnswer إما "صح" أو "خطأ".
+5. بالنسبة لنوع "matching": ضع أزواج التوصيل في matchingPairs (كل عنصر فيه left و right).
+6. بالنسبة لنوع "ordering": ضع العناصر بالترتيب الصحيح في options.
+7. بالنسبة لنوع "short_answer": ضع الإجابة النموذجية المختصرة في correctAnswer و options فارغاً [].
+8. اكتب الأسئلة بنفس لغة المذكرة (العربية للمذكرات العربية، والإنجليزية لمذكرات اللغات/العلوم الإنجليزية).`;
+
+        multimodalBlocks.push({ type: 'text', text: prompt });
+
+        const ai = getGeminiClient();
+        const interaction = await ai.interactions.create({
+          model: 'gemini-4-hydrogen',
+          system_instruction:
+            'أنت خبير تربوي متخصص في استخراج وتفريغ الأسئلة التعليمية من المذكرات والصور وملفات PDF والمستندات بدقة تامة وتنسيقها في بنية JSON صالحة لبنك الأسئلة.',
+          input: multimodalBlocks,
+          generation_config: { thinking_level: 'medium' },
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                questions: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      questionText: { type: 'string' },
+                      questionType: {
+                        type: 'string',
+                        enum: [
+                          'multiple_choice',
+                          'true_false',
+                          'short_answer',
+                          'matching',
+                          'ordering',
+                        ],
+                      },
+                      options: {
+                        type: 'array',
+                        items: { type: 'string' },
+                      },
+                      matchingPairs: {
+                        type: 'array',
+                        items: {
+                          type: 'object',
+                          properties: {
+                            left: { type: 'string' },
+                            right: { type: 'string' },
+                          },
+                          required: ['left', 'right'],
+                        },
+                      },
+                      correctAnswer: { type: 'string' },
+                      points: { type: 'number' },
+                      subject: { type: 'string' },
+                    },
+                    required: ['questionText', 'questionType', 'correctAnswer'],
+                  },
+                },
+              },
+              required: ['questions'],
+            },
+          },
+        });
+
+        const rawJson = interaction.output_text?.trim() || '{"questions":[]}';
+        let parsed: { questions?: Array<Record<string, unknown>> } = { questions: [] };
+        try {
+          parsed = JSON.parse(rawJson);
+        } catch {
+          res.status(502).json({ error: 'تعذر تحليل مخرجات الذكاء الاصطناعي. حاول بملف أوضح أو صفحة أقل.' });
+          return;
+        }
+
+        const normalized = (Array.isArray(parsed.questions) ? parsed.questions : [])
+          .slice(0, maxQuestions)
+          .map((q) => {
+            const qText = String(q.questionText || '').trim();
+            const rawType = String(q.questionType || 'multiple_choice');
+            const validTypes = [
+              'multiple_choice',
+              'true_false',
+              'short_answer',
+              'matching',
+              'ordering',
+            ];
+            const questionType = validTypes.includes(rawType) ? rawType : 'multiple_choice';
+            const points = Math.max(0.5, Number(q.points) || defaultPoints);
+            const subject = String(q.subject || defaultSubject).trim() || defaultSubject;
+
+            if (questionType === 'true_false') {
+              const ansRaw = String(q.correctAnswer || '').trim();
+              const isFalse =
+                ansRaw.includes('خطأ') ||
+                ansRaw.toLowerCase() === 'false' ||
+                ansRaw.toLowerCase() === 'no';
+              return {
+                questionText: qText,
+                questionType: 'true_false',
+                options: ['صح', 'خطأ'],
+                correctAnswer: isFalse ? 'خطأ' : 'صح',
+                points,
+                subject,
+              };
+            }
+
+            if (questionType === 'matching') {
+              const pairs = Array.isArray(q.matchingPairs)
+                ? q.matchingPairs
+                    .map((p: Record<string, unknown>) => ({
+                      left: String(p.left || '').trim(),
+                      right: String(p.right || '').trim(),
+                    }))
+                    .filter((p) => p.left && p.right)
+                : [];
+              return {
+                questionText: qText,
+                questionType: 'matching',
+                options: { pairs },
+                correctAnswer: JSON.stringify(pairs),
+                points,
+                subject,
+              };
+            }
+
+            if (questionType === 'ordering') {
+              const items = Array.isArray(q.options)
+                ? q.options.map((o) => String(o).trim()).filter(Boolean)
+                : [];
+              return {
+                questionText: qText,
+                questionType: 'ordering',
+                options: items,
+                correctAnswer: JSON.stringify(items),
+                points,
+                subject,
+              };
+            }
+
+            if (questionType === 'short_answer') {
+              return {
+                questionText: qText,
+                questionType: 'short_answer',
+                options: [],
+                correctAnswer: String(q.correctAnswer || '').trim(),
+                points,
+                subject,
+              };
+            }
+
+            const opts = Array.isArray(q.options)
+              ? q.options.map((o) => String(o).trim()).filter(Boolean)
+              : [];
+            let correct = String(q.correctAnswer || '').trim();
+            if (opts.length > 0 && !opts.includes(correct)) {
+              correct = opts[0];
+            }
+            return {
+              questionText: qText,
+              questionType: 'multiple_choice',
+              options: opts,
+              correctAnswer: correct,
+              points,
+              subject,
+            };
+          })
+          .filter((q) => q.questionText.length > 0);
+
+        res.json({ questions: normalized });
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'unknown_error';
+        logEvent('error', 'ai_extract_failed', { reason: msg === 'GEMINI_API_KEY_MISSING' ? 'missing_key' : 'provider_error' });
+        if (msg === 'GEMINI_API_KEY_MISSING') {
+          res.status(503).json({
+            error: 'خدمة تفريغ الأسئلة غير مفعّلة حالياً على الخادم.',
+          });
+          return;
+        }
+        if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
+          res.status(429).json({
+            error: 'تم بلوغ الحد المؤقت للطلبات. يرجى الانتظار قليلاً ثم إعادة المحاولة.',
+          });
+          return;
+        }
+        res.status(500).json({ error: 'تعذر تفريغ الملف بالذكاء الاصطناعي. تأكد من وضوح المحتوى.' });
+      }
+    }
+  );
+
+  // Unknown API route JSON 404 (never leak HTML or stack traces)
+  app.use('/api', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'المسار المطلوب غير موجود.' });
+  });
+
+  // Global error handler returning clean generic Arabic message
+  app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
+    logEvent('error', 'unhandled_server_error', { type: err?.name || 'Error' });
+    res.status(500).json({ error: 'حدث خطأ غير متوقع في الخادم. يرجى المحاولة لاحقاً.' });
+  });
+
+  // ============================================
+  // Frontend Serving (Vite in dev / dist in prod)
+  // ============================================
+  if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.join(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req: Request, res: Response) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  const port = Number(process.env.PORT) || 3000;
+  app.listen(port, '0.0.0.0', () => {
+    logEvent('info', 'server_started', { port, mode: process.env.NODE_ENV || 'development' });
+  });
+}
+
+startServer().catch((err) => {
+  logEvent('error', 'server_start_failed', { type: err instanceof Error ? err.name : 'Error' });
+  process.exit(1);
+});

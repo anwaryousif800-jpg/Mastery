@@ -1,0 +1,707 @@
+{
+  "entities": {
+    "TeacherProfile": {
+      "title": "TeacherProfile",
+      "description": "Authenticated teacher profile linked to Google Sign-In.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "role": {
+          "type": "string",
+          "enum": ["teacher", "admin"]
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "name", "role", "active", "createdAt"]
+    },
+    "TeacherInvite": {
+      "title": "TeacherInvite",
+      "description": "Allowlisted teacher email added by an admin with assigned privilege tier and activation status.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["teacher", "admin"]
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "addedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "addedByEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "name", "role", "active", "addedByUid", "addedByEmail", "createdAt", "updatedAt"]
+    },
+    "StudentAccount": {
+      "title": "StudentAccount",
+      "description": "Student account created and managed by a single isolated teacher with optional subject tag.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "code": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "contactEmail": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "subjectTag": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "teacherId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "name", "code", "username", "email", "teacherId", "createdAt"]
+    },
+    "BankQuestion": {
+      "title": "BankQuestion",
+      "description": "Question stored in a teacher's private question bank.",
+      "type": "object",
+      "properties": {
+        "teacherId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "questionText": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "questionType": {
+          "type": "string",
+          "enum": ["multiple_choice", "true_false", "short_answer", "matching", "ordering"]
+        },
+        "options": {
+          "type": "object"
+        },
+        "correctAnswer": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "points": {
+          "type": "number"
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["teacherId", "questionText", "questionType", "points", "subject", "createdAt"]
+    },
+    "Quiz": {
+      "title": "Quiz",
+      "description": "Exam configuration with subject tag, AI proctoring settings, configurable warnings, and staggered entry pacing.",
+      "type": "object",
+      "properties": {
+        "teacherId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "subject": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "startTime": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "endTime": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "durationMinutes": {
+          "type": "number"
+        },
+        "preventScreenshot": {
+          "type": "boolean"
+        },
+        "preventCopyPaste": {
+          "type": "boolean"
+        },
+        "showResultsImmediately": {
+          "type": "boolean"
+        },
+        "isPrivate": {
+          "type": "boolean"
+        },
+        "isRandomized": {
+          "type": "boolean"
+        },
+        "maxAttempts": {
+          "type": "number"
+        },
+        "maxWarnings": {
+          "type": "number"
+        },
+        "aiProctoringEnabled": {
+          "type": "boolean"
+        },
+        "entryBatchWindowSeconds": {
+          "type": "number"
+        },
+        "questionCount": {
+          "type": "number"
+        },
+        "totalPoints": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "teacherId",
+        "title",
+        "startTime",
+        "endTime",
+        "durationMinutes",
+        "preventScreenshot",
+        "preventCopyPaste",
+        "showResultsImmediately",
+        "isPrivate",
+        "isRandomized",
+        "maxAttempts",
+        "createdAt"
+      ]
+    },
+    "QuizQuestion": {
+      "title": "QuizQuestion",
+      "description": "Question snapshot attached to a specific quiz.",
+      "type": "object",
+      "properties": {
+        "teacherId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sourceBankId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "questionText": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "questionType": {
+          "type": "string",
+          "enum": ["multiple_choice", "true_false", "short_answer", "matching", "ordering"]
+        },
+        "options": {
+          "type": "object"
+        },
+        "correctAnswer": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "points": {
+          "type": "number"
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "orderIndex": {
+          "type": "number"
+        }
+      },
+      "required": ["teacherId", "questionText", "questionType", "points", "subject", "orderIndex"]
+    },
+    "QuizAssignment": {
+      "title": "QuizAssignment",
+      "description": "Authorizes a specific student to take a private quiz.",
+      "type": "object",
+      "properties": {
+        "quizId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "teacherId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "assignedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["quizId", "studentId", "teacherId", "assignedAt"]
+    },
+    "Submission": {
+      "title": "Submission",
+      "description": "Student exam attempt, warning log, extra chance grant, and score.",
+      "type": "object",
+      "properties": {
+        "quizId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "quizTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "quizSubject": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "teacherId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "studentCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "score": {
+          "type": "number"
+        },
+        "totalPoints": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["in_progress", "completed", "disqualified", "reset", "archived"]
+        },
+        "disqualificationReason": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "warningsCount": {
+          "type": "number"
+        },
+        "warningHistory": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "extraChanceCount": {
+          "type": "number"
+        },
+        "extraChanceGranted": {
+          "type": "boolean"
+        },
+        "startedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "completedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "quizId",
+        "quizTitle",
+        "teacherId",
+        "studentId",
+        "studentName",
+        "studentCode",
+        "score",
+        "totalPoints",
+        "status",
+        "startedAt"
+      ]
+    },
+    "StudentAnswer": {
+      "title": "StudentAnswer",
+      "description": "Individual question response for a submission.",
+      "type": "object",
+      "properties": {
+        "submissionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "questionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "questionText": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "questionType": {
+          "type": "string",
+          "enum": ["multiple_choice", "true_false", "short_answer", "matching", "ordering"]
+        },
+        "correctAnswer": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "points": {
+          "type": "number"
+        },
+        "answerText": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "isCorrect": {
+          "type": "boolean"
+        },
+        "pointsEarned": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "submissionId",
+        "questionId",
+        "questionText",
+        "questionType",
+        "points",
+        "answerText",
+        "isCorrect",
+        "pointsEarned"
+      ]
+    },
+    "TeacherSettings": {
+      "title": "TeacherSettings",
+      "description": "Default exam security and AI proctoring preferences for a teacher.",
+      "type": "object",
+      "properties": {
+        "teacherId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "defaultPreventScreenshot": {
+          "type": "boolean"
+        },
+        "defaultPreventCopyPaste": {
+          "type": "boolean"
+        },
+        "defaultShowResults": {
+          "type": "boolean"
+        },
+        "defaultMaxWarnings": {
+          "type": "number"
+        },
+        "defaultAiProctoring": {
+          "type": "boolean"
+        },
+        "defaultEntryBatchWindowSeconds": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "teacherId",
+        "defaultPreventScreenshot",
+        "defaultPreventCopyPaste",
+        "defaultShowResults",
+        "updatedAt"
+      ]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "Notification sent by a teacher or admin to their isolated students (in-app and native Android local notification).",
+      "type": "object",
+      "properties": {
+        "teacherId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "senderRole": {
+          "type": "string",
+          "enum": ["teacher", "admin"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1500
+        },
+        "subject": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["normal", "important", "urgent"]
+        },
+        "targetType": {
+          "type": "string",
+          "enum": ["all", "selected"]
+        },
+        "targetTeacherKey": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "targetStudentIds": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "teacherId",
+        "senderName",
+        "senderRole",
+        "title",
+        "body",
+        "priority",
+        "targetType",
+        "targetStudentIds",
+        "createdAt"
+      ]
+    },
+    "AppRelease": {
+      "title": "AppRelease",
+      "description": "Latest Android APK release metadata used by the app to notify students of updates automatically.",
+      "type": "object",
+      "properties": {
+        "platform": {
+          "type": "string",
+          "enum": ["android"]
+        },
+        "latestVersionCode": {
+          "type": "number"
+        },
+        "latestVersionName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "apkDownloadUrl": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 500
+        },
+        "releaseNotes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "forceUpdate": {
+          "type": "boolean"
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "platform",
+        "latestVersionCode",
+        "latestVersionName",
+        "apkDownloadUrl",
+        "releaseNotes",
+        "forceUpdate",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/approved_teachers/{inviteEmail}": {
+      "schema": { "$ref": "#/entities/TeacherInvite" },
+      "description": "Allowlisted Google emails authorized by an admin to access the teacher portal."
+    },
+    "/teachers/{teacherId}": {
+      "schema": { "$ref": "#/entities/TeacherProfile" },
+      "description": "Teacher accounts authenticated via Google Sign-In."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/StudentAccount" },
+      "description": "Student accounts strictly owned and isolated per teacher."
+    },
+    "/question_bank/{questionId}": {
+      "schema": { "$ref": "#/entities/BankQuestion" },
+      "description": "Teacher-scoped question bank organized by subject."
+    },
+    "/quizzes/{quizId}": {
+      "schema": { "$ref": "#/entities/Quiz" },
+      "description": "Quizzes created by teachers with AI proctoring and staggered entry controls."
+    },
+    "/quizzes/{quizId}/questions/{questionId}": {
+      "schema": { "$ref": "#/entities/QuizQuestion" },
+      "description": "Questions attached to a quiz."
+    },
+    "/quizzes/{quizId}/assignments/{studentId}": {
+      "schema": { "$ref": "#/entities/QuizAssignment" },
+      "description": "Private quiz student assignments."
+    },
+    "/submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/Submission" },
+      "description": "Student exam attempts, warnings, extra chance grants, and scores."
+    },
+    "/submissions/{submissionId}/answers/{answerId}": {
+      "schema": { "$ref": "#/entities/StudentAnswer" },
+      "description": "Detailed answers per question for each submission."
+    },
+    "/settings/{teacherId}": {
+      "schema": { "$ref": "#/entities/TeacherSettings" },
+      "description": "Default exam security and AI proctoring preferences per teacher."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "Teacher-to-student notifications delivered in-app and via native Android local notifications."
+    },
+    "/app_releases/{platform}": {
+      "schema": { "$ref": "#/entities/AppRelease" },
+      "description": "Latest Android APK release metadata published by admins."
+    }
+  }
+}

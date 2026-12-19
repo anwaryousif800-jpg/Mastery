@@ -1,0 +1,83 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Cairo", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  :root {
+    color-scheme: light;
+  }
+
+  .dark {
+    color-scheme: dark;
+  }
+
+  body {
+    @apply font-sans antialiased bg-slate-100 text-slate-900 dark:bg-[#070B14] dark:text-slate-100 transition-colors duration-200 selection:bg-sky-500/30 selection:text-sky-900 dark:selection:text-white;
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.glass-panel {
+  @apply bg-white/75 dark:bg-slate-900/55 backdrop-blur-xl border border-slate-200/80 dark:border-white/[0.12] shadow-[0_8px_30px_rgba(15,23,42,0.06)] dark:shadow-[0_16px_44px_rgba(0,0,0,0.45)];
+}
+
+.glass-surface {
+  @apply bg-white/60 dark:bg-white/[0.04] backdrop-blur-md border border-slate-200/70 dark:border-white/[0.10];
+}
+
+.glass-input {
+  @apply w-full bg-slate-100/80 dark:bg-white/[0.06] border border-slate-300/70 dark:border-white/[0.12] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-sky-500 dark:focus:border-sky-400 focus:ring-2 focus:ring-sky-500/20 outline-none transition-colors duration-150;
+}
+
+.ambient-canvas {
+  background-image:
+    radial-gradient(ellipse 80% 50% at 85% -10%, rgba(14, 165, 233, 0.14), transparent),
+    radial-gradient(ellipse 70% 50% at 10% 10%, rgba(20, 184, 166, 0.12), transparent),
+    radial-gradient(ellipse 60% 45% at 50% 100%, rgba(37, 99, 235, 0.10), transparent);
+}
+
+.dark .ambient-canvas {
+  background-image:
+    radial-gradient(ellipse 80% 50% at 85% -10%, rgba(14, 165, 233, 0.22), transparent),
+    radial-gradient(ellipse 70% 50% at 10% 10%, rgba(20, 184, 166, 0.16), transparent),
+    radial-gradient(ellipse 60% 45% at 50% 100%, rgba(37, 99, 235, 0.18), transparent);
+}
+
+.rtl {
+  direction: rtl;
+}
+
+@utility no-select {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media print {
+  body {
+    display: none !important;
+  }
+}

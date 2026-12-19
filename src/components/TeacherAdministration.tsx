@@ -1,0 +1,1351 @@
+import React, { useEffect, useState } from 'react';
+import { useAuth, ROOT_ADMIN_EMAIL } from '../contexts/AuthContext';
+import {
+  addTeacherInvite,
+  createStudentAccount,
+  deleteStudentAccount,
+  deleteTeacherAccount,
+  deleteTeacherInvite,
+  fetchAllTeachers,
+  fetchApprovedTeachers,
+  fetchStudentsForTeacher,
+  fetchSubmissionAnswers,
+  fetchSubmissionsForTeacher,
+  fetchTeacherSettings,
+  grantExtraChance,
+  saveTeacherSettings,
+  updateAnswerGrading,
+  updateSubmissionStatus,
+  updateTeacherAccess,
+  updateTeacherInvite,
+} from '../lib/firestoreService';
+import { AppReleaseManager } from './AppReleaseManager';
+import { BackupManager } from './BackupManager';
+import { StudentAccount, StudentAnswer, Submission, TeacherInvite, TeacherProfile } from '../types';
+import { formatArabicDateTime } from '../lib/utils';
+import {
+  Users,
+  UserPlus,
+  Trash2,
+  Shield,
+  ShieldCheck,
+  Crown,
+  Settings,
+  FileText,
+  Search,
+  BarChart3,
+  CheckCircle2,
+  XCircle,
+  AlertCircle,
+  Ban,
+  Power,
+  X,
+  Smartphone,
+  RotateCcw,
+  Database,
+} from 'lucide-react';
+
+export function TeacherAdministration() {
+  const { isAdmin } = useAuth();
+  const [activeTab, setActiveTab] = useState<
+    'students' | 'submissions' | 'global_settings' | 'teachers' | 'app_release' | 'backup'
+  >('students');
+
+  return (
+    <div className="space-y-6">
+      <div className="glass-panel rounded-2xl p-2 flex items-center gap-2 overflow-x-auto no-scrollbar">
+        <button
+          type="button"
+          onClick={() => setActiveTab('students')}
+          className={`px-5 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors ${
+            activeTab === 'students'
+              ? 'bg-sky-600 text-white'
+              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/50 dark:hover:bg-white/[0.06]'
+          }`}
+        >
+          <Users className="w-4 h-4" />
+          إدارة الطلاب
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('submissions')}
+          className={`px-5 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors ${
+            activeTab === 'submissions'
+              ? 'bg-sky-600 text-white'
+              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/50 dark:hover:bg-white/[0.06]'
+          }`}
+        >
+          <BarChart3 className="w-4 h-4" />
+          مراجعة الإجابات
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('global_settings')}
+          className={`px-5 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors ${
+            activeTab === 'global_settings'
+              ? 'bg-sky-600 text-white'
+              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/50 dark:hover:bg-white/[0.06]'
+          }`}
+        >
+          <Settings className="w-4 h-4" />
+          إعدادات النظام
+        </button>
+        {isAdmin && (
+          <>
+            <button
+              type="button"
+              onClick={() => setActiveTab('teachers')}
+              className={`px-5 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors ${
+                activeTab === 'teachers'
+                  ? 'bg-amber-600 text-white'
+                  : 'text-amber-600 dark:text-amber-400 hover:bg-amber-500/10'
+              }`}
+            >
+              <Crown className="w-4 h-4" />
+              المعلمون والصلاحيات
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('app_release')}
+              className={`px-5 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors ${
+                activeTab === 'app_release'
+                  ? 'bg-sky-600 text-white'
+                  : 'text-sky-600 dark:text-sky-400 hover:bg-sky-500/10'
+              }`}
+            >
+              <Smartphone className="w-4 h-4" />
+              تحديث التطبيق
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('backup')}
+              className={`px-5 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors ${
+                activeTab === 'backup'
+                  ? 'bg-teal-600 text-white'
+                  : 'text-teal-600 dark:text-teal-400 hover:bg-teal-500/10'
+              }`}
+            >
+              <Database className="w-4 h-4" />
+              النسخ الاحتياطي
+            </button>
+          </>
+        )}
+      </div>
+
+      {activeTab === 'students' && <StudentManagement />}
+      {activeTab === 'submissions' && <SubmissionManagement />}
+      {activeTab === 'global_settings' && <GlobalSettings />}
+      {activeTab === 'teachers' && isAdmin && <TeacherAccessManagement />}
+      {activeTab === 'app_release' && isAdmin && <AppReleaseManager />}
+      {activeTab === 'backup' && isAdmin && <BackupManager />}
+    </div>
+  );
+}
+
+function StudentManagement() {
+  const { teacherProfile } = useAuth();
+  const [students, setStudents] = useState<StudentAccount[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [formError, setFormError] = useState('');
+  const [newStudent, setNewStudent] = useState({
+    name: '',
+    code: '',
+    username: '',
+    contactEmail: '',
+    subjectTag: '',
+    password: '',
+  });
+
+  useEffect(() => {
+    if (teacherProfile) {
+      loadStudents();
+    }
+  }, [teacherProfile]);
+
+  async function loadStudents() {
+    if (!teacherProfile) return;
+    setLoading(true);
+    try {
+      // Strict teacher-student isolation: every teacher manages only their own students
+      const data = await fetchStudentsForTeacher(teacherProfile.uid, false);
+      setStudents(data);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleAddStudent(e: React.FormEvent) {
+    e.preventDefault();
+    if (!teacherProfile) return;
+    setFormError('');
+
+    if (newStudent.password.length < 6) {
+      setFormError('كلمة المرور يجب أن تتكون من 6 أحرف على الأقل.');
+      return;
+    }
+    if (!/^[a-zA-Z0-9_-]+$/.test(newStudent.code.trim())) {
+      setFormError('كود الطالب يجب أن يحتوي على أحرف إنجليزية أو أرقام أو شرطة فقط.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      await createStudentAccount({
+        teacherId: teacherProfile.uid,
+        name: newStudent.name,
+        code: newStudent.code,
+        username: newStudent.username,
+        contactEmail: newStudent.contactEmail,
+        subjectTag: newStudent.subjectTag,
+        password: newStudent.password,
+      });
+      setShowAddModal(false);
+      setNewStudent({ name: '', code: '', username: '', contactEmail: '', subjectTag: '', password: '' });
+      await loadStudents();
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || '';
+      const msg = (err as { message?: string })?.message || '';
+      if (code === 'auth/email-already-in-use') {
+        setFormError('اسم المستخدم أو البريد الإلكتروني مستخدم بالفعل لحساب آخر.');
+      } else if (code === 'auth/operation-not-allowed') {
+        setFormError(
+          'يرجى تفعيل مزود "Email/Password" في Firebase Console (Authentication > Sign-in method) أولاً.'
+        );
+      } else if (code === 'auth/weak-password') {
+        setFormError('كلمة المرور ضعيفة جداً، يرجى اختيار 6 أحرف أو أرقام على الأقل.');
+      } else {
+        setFormError(msg || 'تعذر إنشاء حساب الطالب.');
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDeleteStudent(id: string) {
+    if (!confirm('هل أنت متأكد من حذف ملف هذا الطالب؟')) return;
+    await deleteStudentAccount(id);
+    await loadStudents();
+  }
+
+  const filteredStudents = students.filter(
+    (s) =>
+      s.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      s.username.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      s.code.toLowerCase().includes(searchTerm.toLowerCase())
+  );
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-4">
+        <div className="relative flex-1 sm:max-w-sm">
+          <input
+            type="text"
+            placeholder="بحث بالاسم أو الكود أو اسم المستخدم..."
+            className="glass-input pr-10 pl-4 py-3 rounded-xl text-sm"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+          />
+          <Search className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 w-4 h-4" />
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setFormError('');
+            setShowAddModal(true);
+          }}
+          className="px-6 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
+        >
+          <UserPlus className="w-4 h-4" />
+          إضافة طالب جديد
+        </button>
+      </div>
+
+      {loading ? (
+        <div className="flex items-center justify-center py-16">
+          <div className="w-8 h-8 border-4 border-sky-500 border-t-transparent rounded-full animate-spin" />
+        </div>
+      ) : filteredStudents.length === 0 ? (
+        <div className="glass-panel rounded-3xl p-12 text-center text-sm text-slate-500 dark:text-slate-400">
+          لا يوجد طلاب مضافون حالياً. ابدأ بإضافة أول طالب لتمكينه من الدخول.
+        </div>
+      ) : (
+        <div className="grid gap-3">
+          {filteredStudents.map((student) => (
+            <div
+              key={student.id}
+              className="glass-panel rounded-2xl p-5 flex items-center justify-between gap-4"
+            >
+              <div className="flex items-center gap-4 min-w-0">
+                <div className="w-11 h-11 rounded-xl bg-sky-500/15 border border-sky-500/25 flex items-center justify-center text-sky-500 font-extrabold text-lg shrink-0">
+                  {student.name.charAt(0)}
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <h3 className="font-bold text-slate-900 dark:text-white truncate">{student.name}</h3>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                    <span className="font-mono tabular-nums text-sky-600 dark:text-sky-400 font-semibold">
+                      {student.code}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono">@{student.username}</span>
+                    {student.subjectTag && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-teal-600 dark:text-teal-400 font-semibold">
+                          {student.subjectTag}
+                        </span>
+                      </>
+                    )}
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono truncate">{student.email}</span>
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleDeleteStudent(student.id)}
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-400 hover:text-red-500 hover:bg-red-500/10 transition-colors shrink-0"
+                title="حذف الطالب"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {showAddModal && (
+        <div className="fixed inset-0 bg-black/65 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="glass-panel w-full max-w-md rounded-3xl p-6 sm:p-8 space-y-6 bg-white/95 dark:bg-slate-900/90">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xl font-extrabold flex items-center gap-2.5 text-slate-900 dark:text-white">
+                <UserPlus className="text-sky-500 w-5 h-5" />
+                إضافة حساب طالب جديد
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowAddModal(false)}
+                className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {formError && (
+              <div className="bg-red-500/10 border border-red-500/25 text-red-600 dark:text-red-400 p-3.5 rounded-xl flex items-start gap-2.5 text-xs font-semibold">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{formError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleAddStudent} className="space-y-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-600 dark:text-slate-300">الاسم الكامل للطالب</label>
+                <input
+                  autoFocus
+                  required
+                  type="text"
+                  placeholder="مثال: أحمد محمد علي"
+                  className="glass-input px-4 py-3 rounded-xl text-sm"
+                  value={newStudent.name}
+                  onChange={(e) => setNewStudent({ ...newStudent, name: e.target.value })}
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-600 dark:text-slate-300">كود الطالب</label>
+                  <input
+                    required
+                    type="text"
+                    placeholder="مثال: ST-101"
+                    className="glass-input px-4 py-3 rounded-xl text-sm font-mono"
+                    value={newStudent.code}
+                    onChange={(e) => setNewStudent({ ...newStudent, code: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-600 dark:text-slate-300">اسم المستخدم (أو الإيميل)</label>
+                  <input
+                    required
+                    type="text"
+                    placeholder="ahmed_101"
+                    className="glass-input px-4 py-3 rounded-xl text-sm font-mono"
+                    value={newStudent.username}
+                    onChange={(e) => setNewStudent({ ...newStudent, username: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                    البريد الشخصي (اختياري)
+                  </label>
+                  <input
+                    type="email"
+                    placeholder="student@example.com"
+                    className="glass-input px-4 py-3 rounded-xl text-sm font-mono"
+                    value={newStudent.contactEmail}
+                    onChange={(e) => setNewStudent({ ...newStudent, contactEmail: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                    المادة / المجموعة (اختياري)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="رياضيات / فيزياء..."
+                    className="glass-input px-4 py-3 rounded-xl text-sm"
+                    value={newStudent.subjectTag}
+                    onChange={(e) => setNewStudent({ ...newStudent, subjectTag: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                  كلمة المرور (6 أحرف فأكثر)
+                </label>
+                <input
+                  required
+                  minLength={6}
+                  type="password"
+                  placeholder="••••••"
+                  className="glass-input px-4 py-3 rounded-xl text-sm"
+                  value={newStudent.password}
+                  onChange={(e) => setNewStudent({ ...newStudent, password: e.target.value })}
+                />
+              </div>
+
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="flex-1 bg-sky-600 hover:bg-sky-500 text-white px-5 py-3 rounded-xl font-bold text-sm transition-colors disabled:opacity-50"
+                >
+                  {saving ? 'جاري الإنشاء...' : 'حفظ حساب الطالب'}
+                </button>
+                <button
+                  onClick={() => setShowAddModal(false)}
+                  type="button"
+                  className="px-5 py-3 rounded-xl glass-surface text-slate-600 dark:text-slate-300 font-bold text-sm"
+                >
+                  إلغاء
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function GlobalSettings() {
+  const { teacherProfile } = useAuth();
+  const [settings, setSettings] = useState({
+    defaultPreventScreenshot: true,
+    defaultPreventCopyPaste: true,
+    defaultShowResults: true,
+    defaultMaxWarnings: 3,
+    defaultAiProctoring: true,
+    defaultEntryBatchWindowSeconds: 8,
+  });
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [savedMsg, setSavedMsg] = useState('');
+
+  useEffect(() => {
+    if (teacherProfile) {
+      fetchTeacherSettings(teacherProfile.uid)
+        .then((s) =>
+          setSettings({
+            defaultPreventScreenshot: s.defaultPreventScreenshot,
+            defaultPreventCopyPaste: s.defaultPreventCopyPaste,
+            defaultShowResults: s.defaultShowResults,
+            defaultMaxWarnings: s.defaultMaxWarnings ?? 3,
+            defaultAiProctoring: s.defaultAiProctoring !== false,
+            defaultEntryBatchWindowSeconds: s.defaultEntryBatchWindowSeconds ?? 8,
+          })
+        )
+        .finally(() => setLoading(false));
+    }
+  }, [teacherProfile]);
+
+  async function handleSaveSettings() {
+    if (!teacherProfile) return;
+    setSaving(true);
+    setSavedMsg('');
+    try {
+      await saveTeacherSettings({
+        teacherId: teacherProfile.uid,
+        ...settings,
+      });
+      setSavedMsg('تم حفظ الإعدادات الافتراضية بنجاح.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center py-16">
+        <div className="w-8 h-8 border-4 border-sky-500 border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="glass-panel rounded-3xl p-6 sm:p-8 space-y-6">
+      <div className="flex items-center gap-3.5">
+        <div className="w-11 h-11 rounded-2xl bg-amber-500/15 border border-amber-500/25 flex items-center justify-center text-amber-500">
+          <Shield className="w-5 h-5" />
+        </div>
+        <div>
+          <h2 className="text-xl font-bold text-slate-900 dark:text-white">إعدادات حماية الاختبارات الافتراضية</h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            تُطبّق هذه الخيارات تلقائياً عند إنشاء أي اختبار جديد.
+          </p>
+        </div>
+      </div>
+
+      <div className="space-y-3">
+        <label className="glass-surface rounded-2xl p-4 flex items-center justify-between gap-4 cursor-pointer">
+          <div className="flex items-center gap-3">
+            <Settings className="w-5 h-5 text-sky-500 shrink-0" />
+            <div>
+              <p className="font-bold text-sm text-slate-900 dark:text-white">منع لقطات الشاشة وتغيير التبويب</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                استبعاد تلقائي عند مغادرة نافذة الاختبار أو التصوير.
+              </p>
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={settings.defaultPreventScreenshot}
+            onChange={(e) =>
+              setSettings({ ...settings, defaultPreventScreenshot: e.target.checked })
+            }
+            className="w-5 h-5 accent-sky-600 rounded"
+          />
+        </label>
+
+        <label className="glass-surface rounded-2xl p-4 flex items-center justify-between gap-4 cursor-pointer">
+          <div className="flex items-center gap-3">
+            <FileText className="w-5 h-5 text-sky-500 shrink-0" />
+            <div>
+              <p className="font-bold text-sm text-slate-900 dark:text-white">منع النسخ واللصق</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                تعطيل تحديد النصوص والقائمة السريعة أثناء الاختبار.
+              </p>
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={settings.defaultPreventCopyPaste}
+            onChange={(e) =>
+              setSettings({ ...settings, defaultPreventCopyPaste: e.target.checked })
+            }
+            className="w-5 h-5 accent-sky-600 rounded"
+          />
+        </label>
+
+        <label className="glass-surface rounded-2xl p-4 flex items-center justify-between gap-4 cursor-pointer">
+          <div className="flex items-center gap-3">
+            <BarChart3 className="w-5 h-5 text-sky-500 shrink-0" />
+            <div>
+              <p className="font-bold text-sm text-slate-900 dark:text-white">إظهار النتيجة فوراً</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                عرض الدرجة النهائية للطالب مباشرة بعد التسليم.
+              </p>
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={settings.defaultShowResults}
+            onChange={(e) =>
+              setSettings({ ...settings, defaultShowResults: e.target.checked })
+            }
+            className="w-5 h-5 accent-sky-600 rounded"
+          />
+        </label>
+
+        <label className="glass-surface rounded-2xl p-4 flex items-center justify-between gap-4 cursor-pointer">
+          <div className="flex items-center gap-3">
+            <ShieldCheck className="w-5 h-5 text-teal-500 shrink-0" />
+            <div>
+              <p className="font-bold text-sm text-slate-900 dark:text-white">
+                تفعيل المراقبة الذكية العادلة (تقدير المكالمات الواردة)
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                تمييز الانقطاع القصير بسبب المكالمات الواردة عن محاولات الغش المتعمدة.
+              </p>
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={settings.defaultAiProctoring}
+            onChange={(e) =>
+              setSettings({ ...settings, defaultAiProctoring: e.target.checked })
+            }
+            className="w-5 h-5 accent-sky-600 rounded"
+          />
+        </label>
+
+        <div className="grid sm:grid-cols-2 gap-3">
+          <div className="glass-surface rounded-2xl p-4 space-y-2">
+            <label className="text-xs font-bold text-slate-700 dark:text-slate-200 block">
+              عدد التحذيرات الافتراضي قبل الاستبعاد
+            </label>
+            <select
+              value={settings.defaultMaxWarnings}
+              onChange={(e) =>
+                setSettings({ ...settings, defaultMaxWarnings: parseInt(e.target.value, 10) || 3 })
+              }
+              className="glass-input px-3 py-2 rounded-xl text-sm font-bold"
+            >
+              <option value={1}>تحذير واحد (استبعاد من أول مخالفة)</option>
+              <option value={2}>تحذيران</option>
+              <option value={3}>3 تحذيرات</option>
+              <option value={4}>4 تحذيرات</option>
+              <option value={5}>5 تحذيرات</option>
+            </select>
+          </div>
+          <div className="glass-surface rounded-2xl p-4 space-y-2">
+            <label className="text-xs font-bold text-slate-700 dark:text-slate-200 block">
+              نافذة الدخول المتدرج الافتراضية (ثانية)
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={60}
+              value={settings.defaultEntryBatchWindowSeconds}
+              onChange={(e) =>
+                setSettings({
+                  ...settings,
+                  defaultEntryBatchWindowSeconds: Math.max(0, Math.min(60, parseInt(e.target.value, 10) || 0)),
+                })
+              }
+              className="glass-input px-3 py-2 rounded-xl text-sm font-mono tabular-nums"
+            />
+          </div>
+        </div>
+      </div>
+
+      {savedMsg && (
+        <p className="text-xs font-bold text-teal-600 dark:text-teal-400">{savedMsg}</p>
+      )}
+
+      <button
+        type="button"
+        disabled={saving}
+        onClick={handleSaveSettings}
+        className="w-full py-3.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-sm transition-colors disabled:opacity-50"
+      >
+        {saving ? 'جاري الحفظ...' : 'حفظ إعدادات النظام'}
+      </button>
+    </div>
+  );
+}
+
+function SubmissionManagement() {
+  const { teacherProfile } = useAuth();
+  const [submissions, setSubmissions] = useState<Submission[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [selectedSubmission, setSelectedSubmission] = useState<Submission | null>(null);
+  const [answers, setAnswers] = useState<StudentAnswer[]>([]);
+  const [isEditingScore, setIsEditingScore] = useState(false);
+  const [newScore, setNewScore] = useState(0);
+
+  useEffect(() => {
+    if (teacherProfile) {
+      loadSubmissions();
+    }
+  }, [teacherProfile]);
+
+  async function loadSubmissions() {
+    if (!teacherProfile) return;
+    setLoading(true);
+    try {
+      // Strict teacher-student isolation: every teacher reviews only their own students' submissions
+      const data = await fetchSubmissionsForTeacher(teacherProfile.uid, false);
+      setSubmissions(data.sort((a, b) => (b.completedAt || b.startedAt).localeCompare(a.completedAt || a.startedAt)));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleGrantExtraChance(sub: Submission) {
+    if (!confirm(`هل تريد منح الطالب "${sub.studentName}" فرصة إضافية لإعادة دخول الاختبار؟`)) return;
+    await grantExtraChance(sub);
+    setSelectedSubmission(null);
+    await loadSubmissions();
+  }
+
+  async function loadAnswers(subId: string) {
+    const data = await fetchSubmissionAnswers(subId);
+    setAnswers(data);
+  }
+
+  async function handleSaveManualScore() {
+    if (!selectedSubmission) return;
+    await updateSubmissionStatus(selectedSubmission.id, { score: newScore });
+    setIsEditingScore(false);
+    setSelectedSubmission({ ...selectedSubmission, score: newScore });
+    setSubmissions((prev) =>
+      prev.map((s) => (s.id === selectedSubmission.id ? { ...s, score: newScore } : s))
+    );
+  }
+
+  async function handleToggleAnswer(answer: StudentAnswer, newCorrect: boolean) {
+    if (!selectedSubmission) return;
+    const earned = newCorrect ? answer.points : 0;
+    const updatedAnswers = answers.map((a) =>
+      a.id === answer.id ? { ...a, isCorrect: newCorrect, pointsEarned: earned } : a
+    );
+    const totalScore = updatedAnswers.reduce((acc, a) => acc + (a.isCorrect ? a.points : 0), 0);
+
+    await updateAnswerGrading(selectedSubmission.id, answer.id, newCorrect, earned, totalScore);
+    setAnswers(updatedAnswers);
+    setSelectedSubmission({ ...selectedSubmission, score: totalScore });
+    setSubmissions((prev) =>
+      prev.map((s) => (s.id === selectedSubmission.id ? { ...s, score: totalScore } : s))
+    );
+  }
+
+  function formatDisplayValue(val?: string) {
+    if (!val) return '(بدون إجابة)';
+    try {
+      const parsed = JSON.parse(val);
+      if (Array.isArray(parsed)) return parsed.join(' ← ');
+      if (typeof parsed === 'object' && parsed !== null) {
+        return Object.entries(parsed)
+          .map(([k, v]) => `${k} : ${v}`)
+          .join(' | ');
+      }
+      return val;
+    } catch {
+      return val;
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center py-16">
+        <div className="w-8 h-8 border-4 border-sky-500 border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {submissions.length === 0 ? (
+        <div className="glass-panel rounded-3xl p-12 text-center text-sm text-slate-500 dark:text-slate-400">
+          لا توجد محاولات طلاب مسجلة بعد.
+        </div>
+      ) : (
+        <div className="grid gap-3">
+          {submissions.map((sub) => (
+            <button
+              key={sub.id}
+              type="button"
+              onClick={() => {
+                setSelectedSubmission(sub);
+                setNewScore(sub.score || 0);
+                setIsEditingScore(false);
+                loadAnswers(sub.id);
+              }}
+              className="glass-panel rounded-2xl p-5 flex items-center justify-between gap-4 text-right hover:border-sky-500/40 transition-colors"
+            >
+              <div className="space-y-1">
+                <h3 className="font-bold text-slate-900 dark:text-white">{sub.studentName}</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {sub.quizTitle} · <span className="font-mono">{sub.studentCode}</span>
+                </p>
+              </div>
+              <div className="text-left shrink-0 space-y-1">
+                <p className="font-mono tabular-nums font-extrabold text-sky-600 dark:text-sky-400">
+                  {sub.score} / {sub.totalPoints}
+                </p>
+                <p className="text-[11px] text-slate-400 tabular-nums">
+                  {sub.completedAt ? formatArabicDateTime(sub.completedAt) : 'قيد التنفيذ'}
+                </p>
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {selectedSubmission && (
+        <div className="fixed inset-0 bg-black/65 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="glass-panel bg-white/95 dark:bg-slate-900/95 w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl p-6 sm:p-8 space-y-6">
+            <div className="flex justify-between items-start gap-4">
+              <div>
+                <h2 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                  {selectedSubmission.studentName}
+                </h2>
+                <p className="text-sm font-semibold text-sky-600 dark:text-sky-400">
+                  {selectedSubmission.quizTitle}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedSubmission(null)}
+                className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="glass-surface rounded-2xl p-5 flex items-center justify-between gap-4">
+              <div>
+                <p className="text-xs font-bold text-slate-500 dark:text-slate-400">الدرجة النهائية</p>
+                {isEditingScore ? (
+                  <div className="flex items-center gap-2 mt-2">
+                    <input
+                      type="number"
+                      step="0.5"
+                      value={newScore}
+                      onChange={(e) => setNewScore(parseFloat(e.target.value) || 0)}
+                      className="glass-input w-24 px-3 py-1.5 rounded-lg text-sm font-mono tabular-nums"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSaveManualScore}
+                      className="bg-sky-600 text-white px-4 py-1.5 rounded-lg text-xs font-bold"
+                    >
+                      حفظ
+                    </button>
+                  </div>
+                ) : (
+                  <p className="text-3xl font-extrabold font-mono tabular-nums text-slate-900 dark:text-white mt-1">
+                    {selectedSubmission.score}{' '}
+                    <span className="text-sm text-slate-400">/ {selectedSubmission.totalPoints}</span>
+                  </p>
+                )}
+              </div>
+              <div className="flex flex-col items-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsEditingScore(!isEditingScore)}
+                  className="text-xs text-sky-600 dark:text-sky-400 font-bold hover:underline"
+                >
+                  تعديل الدرجة يدوياً
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleGrantExtraChance(selectedSubmission)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-400 text-xs font-bold hover:bg-amber-500/25 transition-colors"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  منح فرصة إضافية
+                </button>
+              </div>
+            </div>
+
+            {selectedSubmission.warningHistory && (
+              <div className="glass-surface rounded-2xl p-4 space-y-1.5 border border-amber-500/25">
+                <p className="text-xs font-bold text-amber-600 dark:text-amber-400">
+                  سجل التحذيرات ({selectedSubmission.warningsCount || 0})
+                </p>
+                <pre className="text-[11px] font-mono text-slate-600 dark:text-slate-300 whitespace-pre-wrap leading-relaxed">
+                  {selectedSubmission.warningHistory}
+                </pre>
+              </div>
+            )}
+
+            <div className="space-y-4">
+              <h3 className="font-bold text-sm text-slate-700 dark:text-slate-200 border-b border-slate-200/70 dark:border-white/[0.10] pb-2">
+                تفاصيل الإجابات ({answers.length})
+              </h3>
+              {answers.length === 0 ? (
+                <p className="text-xs text-slate-400 text-center py-6">لا توجد إجابات مسجلة لهذه المحاولة.</p>
+              ) : (
+                answers.map((answer, idx) => (
+                  <div
+                    key={answer.id}
+                    className={`glass-surface rounded-2xl p-4 space-y-3 border ${
+                      answer.isCorrect
+                        ? 'border-teal-500/30'
+                        : answer.answerText
+                          ? 'border-red-500/30'
+                          : 'border-amber-500/30'
+                    }`}
+                  >
+                    <div className="flex justify-between items-start gap-3">
+                      <div>
+                        <span className="text-[11px] font-bold text-slate-400 block mb-1">
+                          سؤال {idx + 1} · {answer.points} نقاط
+                        </span>
+                        <p className="font-bold text-sm text-slate-900 dark:text-white">
+                          {answer.questionText}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleAnswer(answer, true)}
+                          className={`p-1.5 rounded-lg transition-colors ${
+                            answer.isCorrect
+                              ? 'bg-teal-600 text-white'
+                              : 'text-slate-400 hover:bg-slate-200/50 dark:hover:bg-white/[0.08]'
+                          }`}
+                          title="اعتبار الإجابة صحيحة"
+                        >
+                          <CheckCircle2 className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleAnswer(answer, false)}
+                          className={`p-1.5 rounded-lg transition-colors ${
+                            !answer.isCorrect
+                              ? 'bg-red-600 text-white'
+                              : 'text-slate-400 hover:bg-slate-200/50 dark:hover:bg-white/[0.08]'
+                          }`}
+                          title="اعتبار الإجابة خاطئة"
+                        >
+                          <XCircle className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid sm:grid-cols-2 gap-3 text-xs">
+                      <div className="p-3 rounded-xl bg-slate-100/70 dark:bg-white/[0.04]">
+                        <span className="text-slate-400 block mb-1">إجابة الطالب</span>
+                        <span className="font-bold text-slate-800 dark:text-slate-200">
+                          {formatDisplayValue(answer.answerText)}
+                        </span>
+                      </div>
+                      {answer.correctAnswer && (
+                        <div className="p-3 rounded-xl bg-teal-500/10">
+                          <span className="text-teal-600 dark:text-teal-400 block mb-1">الإجابة الصحيحة</span>
+                          <span className="font-bold text-teal-700 dark:text-teal-300">
+                            {formatDisplayValue(answer.correctAnswer)}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TeacherAccessManagement() {
+  const { teacherProfile, isRootAdmin } = useAuth();
+  const [invites, setInvites] = useState<TeacherInvite[]>([]);
+  const [teachers, setTeachers] = useState<TeacherProfile[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [form, setForm] = useState<{
+    name: string;
+    email: string;
+    role: 'teacher' | 'admin';
+  }>({
+    name: '',
+    email: '',
+    role: 'teacher',
+  });
+
+  useEffect(() => {
+    loadAll();
+  }, []);
+
+  async function loadAll() {
+    setLoading(true);
+    setError('');
+    try {
+      const [inviteList, teacherList] = await Promise.all([
+        fetchApprovedTeachers(),
+        fetchAllTeachers(),
+      ]);
+      setInvites(inviteList);
+      setTeachers(teacherList);
+    } catch (err: unknown) {
+      console.error('Error loading teacher access lists:', err);
+      setError('تعذر جلب قائمة المعلمين المصرح لهم.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleAddInvite(e: React.FormEvent) {
+    e.preventDefault();
+    if (!teacherProfile) return;
+    setError('');
+    setSuccess('');
+
+    const cleanEmail = form.email.trim().toLowerCase();
+    const cleanName = form.name.trim();
+    if (!/^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$/.test(cleanEmail)) {
+      setError('يرجى إدخال بريد إلكتروني (Google) صحيح.');
+      return;
+    }
+    if (!cleanName) {
+      setError('يرجى إدخال اسم المعلم.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      await addTeacherInvite({
+        email: cleanEmail,
+        name: cleanName,
+        role: form.role,
+        addedByUid: teacherProfile.uid,
+        addedByEmail: teacherProfile.email,
+      });
+
+      // If teacher already registered before, keep their profile role & active synced
+      const existingTeacher = teachers.find((t) => t.email === cleanEmail);
+      if (existingTeacher && (cleanEmail !== ROOT_ADMIN_EMAIL || isRootAdmin)) {
+        await updateTeacherAccess(existingTeacher.uid, { role: form.role, active: true });
+      }
+
+      setForm({ name: '', email: '', role: 'teacher' });
+      setSuccess(`تمت إضافة ${cleanName} إلى قائمة المصرح لهم بنجاح.`);
+      await loadAll();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'تعذر إضافة البريد الإلكتروني.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleToggleInviteRole(invite: TeacherInvite) {
+    if (invite.email === ROOT_ADMIN_EMAIL) return;
+    const nextRole: 'teacher' | 'admin' = invite.role === 'admin' ? 'teacher' : 'admin';
+    await updateTeacherInvite(invite.email, { role: nextRole });
+    const existingTeacher = teachers.find((t) => t.email === invite.email);
+    if (existingTeacher) {
+      await updateTeacherAccess(existingTeacher.uid, { role: nextRole });
+    }
+    await loadAll();
+  }
+
+  async function handleToggleInviteActive(invite: TeacherInvite) {
+    if (invite.email === ROOT_ADMIN_EMAIL) return;
+    const nextActive = !invite.active;
+    await updateTeacherInvite(invite.email, { active: nextActive });
+    const existingTeacher = teachers.find((t) => t.email === invite.email);
+    if (existingTeacher) {
+      await updateTeacherAccess(existingTeacher.uid, { active: nextActive });
+    }
+    await loadAll();
+  }
+
+  async function handleDeleteInvite(invite: TeacherInvite) {
+    if (invite.email === ROOT_ADMIN_EMAIL) return;
+    if (!confirm(`هل أنت متأكد من حذف صلاحية الدخول للبريد ${invite.email}؟`)) return;
+    await deleteTeacherInvite(invite.email);
+    await loadAll();
+  }
+
+  async function handleToggleTeacherRole(t: TeacherProfile) {
+    if (t.email === ROOT_ADMIN_EMAIL) return;
+    const nextRole: 'teacher' | 'admin' = t.role === 'admin' ? 'teacher' : 'admin';
+    await updateTeacherAccess(t.uid, { role: nextRole });
+    const matchingInvite = invites.find((i) => i.email === t.email);
+    if (matchingInvite) {
+      await updateTeacherInvite(t.email, { role: nextRole });
+    }
+    await loadAll();
+  }
+
+  async function handleToggleTeacherActive(t: TeacherProfile) {
+    if (t.email === ROOT_ADMIN_EMAIL) return;
+    const nextActive = !t.active;
+    await updateTeacherAccess(t.uid, { active: nextActive });
+    const matchingInvite = invites.find((i) => i.email === t.email);
+    if (matchingInvite) {
+      await updateTeacherInvite(t.email, { active: nextActive });
+    }
+    await loadAll();
+  }
+
+  async function handleDeleteTeacher(t: TeacherProfile) {
+    if (t.email === ROOT_ADMIN_EMAIL) return;
+    if (!confirm(`هل أنت متأكد من إزالة حساب المعلم ${t.name} (${t.email}) من النظام؟`)) return;
+    await deleteTeacherAccount(t.uid);
+    const matchingInvite = invites.find((i) => i.email === t.email);
+    if (matchingInvite) {
+      await deleteTeacherInvite(t.email);
+    }
+    await loadAll();
+  }
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center py-16">
+        <div className="w-8 h-8 border-4 border-amber-500 border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Add Teacher Form */}
+      <form onSubmit={handleAddInvite} className="glass-panel rounded-3xl p-6 sm:p-8 space-y-5">
+        <div className="flex items-center gap-3">
+          <div className="w-11 h-11 rounded-2xl bg-amber-500/15 border border-amber-500/25 flex items-center justify-center text-amber-500 shrink-0">
+            <Crown className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="text-xl font-extrabold text-slate-900 dark:text-white">
+              إضافة معلم مصرح له وتحديد الصلاحيات
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              لا يمكن لأي حساب Google دخول لوحة المعلمين إلا بعد إضافته هنا. يمكنك منح صلاحية مسؤول أعلى (أدمن) للمعلمين الموثوقين.
+            </p>
+          </div>
+        </div>
+
+        {error && (
+          <div className="bg-red-500/10 border border-red-500/25 text-red-600 dark:text-red-400 p-3.5 rounded-xl flex items-start gap-2.5 text-xs font-semibold">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        {success && (
+          <div className="bg-teal-500/10 border border-teal-500/25 text-teal-700 dark:text-teal-300 p-3.5 rounded-xl flex items-start gap-2.5 text-xs font-semibold">
+            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{success}</span>
+          </div>
+        )}
+
+        <div className="grid sm:grid-cols-12 gap-3">
+          <input
+            type="text"
+            required
+            placeholder="اسم المعلم (مثال: أ. محمد أحمد)"
+            value={form.name}
+            onChange={(e) => setForm({ ...form, name: e.target.value })}
+            className="glass-input sm:col-span-4 px-4 py-3 rounded-xl text-sm"
+          />
+          <input
+            type="email"
+            required
+            placeholder="بريد Google (teacher@gmail.com)"
+            value={form.email}
+            onChange={(e) => setForm({ ...form, email: e.target.value })}
+            className="glass-input sm:col-span-4 px-4 py-3 rounded-xl text-sm font-mono"
+          />
+          <select
+            value={form.role}
+            onChange={(e) =>
+              setForm({ ...form, role: e.target.value === 'admin' ? 'admin' : 'teacher' })
+            }
+            className="glass-input sm:col-span-2 px-3 py-3 rounded-xl text-sm font-bold"
+          >
+            <option value="teacher">معلم عادي</option>
+            <option value="admin">مسؤول أعلى (أدمن)</option>
+          </select>
+          <button
+            type="submit"
+            disabled={saving}
+            className="sm:col-span-2 px-4 py-3 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold text-sm transition-colors disabled:opacity-50 whitespace-nowrap"
+          >
+            {saving ? 'جاري الحفظ...' : 'إضافة'}
+          </button>
+        </div>
+
+        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+          طريقة الدخول السرية للوحة الإدارة: اضغط <span className="font-bold">5 ضغطات متتالية على شعار إتقان</span> أو استخدم الاختصار <span className="font-mono font-bold">Ctrl+Shift+L</span> (أو <span className="font-mono font-bold">/#/teacher/login</span>).
+        </p>
+      </form>
+
+      {/* Registered Teachers */}
+      <div className="glass-panel rounded-3xl p-6 space-y-4">
+        <div className="flex items-center gap-2 border-b border-slate-200/70 dark:border-white/[0.10] pb-3">
+          <ShieldCheck className="w-5 h-5 text-sky-500" />
+          <h3 className="font-extrabold text-slate-900 dark:text-white">
+            الحسابات المسجلة فعلياً ({teachers.length})
+          </h3>
+        </div>
+        {teachers.length === 0 ? (
+          <p className="text-sm text-slate-500 dark:text-slate-400 text-center py-6">
+            لا توجد حسابات معلمين مسجلة بعد.
+          </p>
+        ) : (
+          <div className="grid gap-3">
+            {teachers.map((t) => {
+              const isOwner = t.email === ROOT_ADMIN_EMAIL;
+              return (
+                <div
+                  key={t.uid}
+                  className="glass-surface rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    {t.photoUrl ? (
+                      <img
+                        src={t.photoUrl}
+                        alt={t.name}
+                        referrerPolicy="no-referrer"
+                        className="w-10 h-10 rounded-xl object-cover shrink-0"
+                      />
+                    ) : (
+                      <div className="w-10 h-10 rounded-xl bg-sky-500/15 text-sky-500 flex items-center justify-center font-bold shrink-0">
+                        {t.name.charAt(0)}
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <p className="font-bold text-slate-900 dark:text-white truncate">{t.name}</p>
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                        <span className="font-mono truncate">{t.email}</span>
+                        <span aria-hidden="true">·</span>
+                        <span
+                          className={
+                            t.role === 'admin'
+                              ? 'text-amber-600 dark:text-amber-400 font-bold'
+                              : 'text-sky-600 dark:text-sky-400 font-semibold'
+                          }
+                        >
+                          {isOwner ? 'المالك الأساسي (أدمن)' : t.role === 'admin' ? 'مسؤول أعلى (أدمن)' : 'معلم'}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span
+                          className={
+                            t.active
+                              ? 'text-teal-600 dark:text-teal-400 font-semibold'
+                              : 'text-red-500 font-semibold'
+                          }
+                        >
+                          {t.active ? 'مفعّل' : 'موقوف'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {!isOwner && (
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleTeacherRole(t)}
+                        className="px-3 py-2 rounded-xl glass-surface text-xs font-bold text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 flex items-center gap-1.5"
+                      >
+                        <Crown className="w-3.5 h-3.5" />
+                        {t.role === 'admin' ? 'تحويل لمعلم' : 'ترقية لأدمن'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleTeacherActive(t)}
+                        className={`px-3 py-2 rounded-xl glass-surface text-xs font-bold flex items-center gap-1.5 ${
+                          t.active
+                            ? 'text-slate-600 dark:text-slate-300 hover:bg-amber-500/10'
+                            : 'text-teal-600 dark:text-teal-400 hover:bg-teal-500/10'
+                        }`}
+                      >
+                        {t.active ? <Ban className="w-3.5 h-3.5" /> : <Power className="w-3.5 h-3.5" />}
+                        {t.active ? 'إيقاف' : 'تفعيل'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteTeacher(t)}
+                        className="p-2 rounded-xl text-slate-400 hover:text-red-500 hover:bg-red-500/10"
+                        title="حذف المعلم"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Approved Invites Allowlist */}
+      <div className="glass-panel rounded-3xl p-6 space-y-4">
+        <div className="flex items-center gap-2 border-b border-slate-200/70 dark:border-white/[0.10] pb-3">
+          <UserPlus className="w-5 h-5 text-amber-500" />
+          <h3 className="font-extrabold text-slate-900 dark:text-white">
+            قائمة الإيميلات المصرح لها ({invites.length})
+          </h3>
+        </div>
+        {invites.length === 0 ? (
+          <p className="text-sm text-slate-500 dark:text-slate-400 text-center py-6">
+            لم تتم إضافة أي بريد معلم بعد. أضف إيميلات المعلمين من النموذج أعلاه ليتمكنوا من الدخول.
+          </p>
+        ) : (
+          <div className="grid gap-3">
+            {invites.map((inv) => {
+              const isOwner = inv.email === ROOT_ADMIN_EMAIL;
+              return (
+                <div
+                  key={inv.email}
+                  className="glass-surface rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="font-bold text-slate-900 dark:text-white truncate">{inv.name}</p>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                      <span className="font-mono truncate">{inv.email}</span>
+                      <span aria-hidden="true">·</span>
+                      <span
+                        className={
+                          inv.role === 'admin'
+                            ? 'text-amber-600 dark:text-amber-400 font-bold'
+                            : 'text-sky-600 dark:text-sky-400 font-semibold'
+                        }
+                      >
+                        {inv.role === 'admin' ? 'مسؤول أعلى (أدمن)' : 'معلم'}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span
+                        className={
+                          inv.active
+                            ? 'text-teal-600 dark:text-teal-400 font-semibold'
+                            : 'text-red-500 font-semibold'
+                        }
+                      >
+                        {inv.active ? 'مسموح بالدخول' : 'معطّل'}
+                      </span>
+                    </div>
+                  </div>
+                  {!isOwner && (
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleInviteRole(inv)}
+                        className="px-3 py-1.5 rounded-xl glass-surface text-xs font-bold text-amber-600 dark:text-amber-400 hover:bg-amber-500/10"
+                      >
+                        {inv.role === 'admin' ? 'تحويل لمعلم' : 'ترقية لأدمن'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleInviteActive(inv)}
+                        className="px-3 py-1.5 rounded-xl glass-surface text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200/50 dark:hover:bg-white/[0.08]"
+                      >
+                        {inv.active ? 'تعطيل' : 'تفعيل'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteInvite(inv)}
+                        className="p-2 rounded-xl text-slate-400 hover:text-red-500 hover:bg-red-500/10"
+                        title="حذف الدعوة"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

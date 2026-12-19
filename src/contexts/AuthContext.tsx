@@ -1,0 +1,324 @@
+import React, { createContext, useContext, useEffect, useState } from 'react';
+import {
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithEmailAndPassword,
+  signOut as firebaseSignOut,
+  User,
+} from 'firebase/auth';
+import {
+  doc,
+  getDoc,
+  setDoc,
+  updateDoc,
+  serverTimestamp,
+} from 'firebase/firestore';
+import {
+  auth,
+  db,
+  googleProvider,
+  handleFirestoreError,
+  OperationType,
+  buildStudentLoginEmail,
+} from '../lib/firebase';
+import { StudentAccount, TeacherInvite, TeacherProfile } from '../types';
+
+export type AuthRole = 'teacher' | 'student' | null;
+
+export const ROOT_ADMIN_EMAIL = 'anwaryousif800@gmail.com';
+
+interface AuthContextValue {
+  authReady: boolean;
+  user: User | null;
+  role: AuthRole;
+  teacherProfile: TeacherProfile | null;
+  studentProfile: StudentAccount | null;
+  isAdmin: boolean;
+  isRootAdmin: boolean;
+  signInTeacherWithGoogle: () => Promise<TeacherProfile>;
+  signInStudentWithCredentials: (identifier: string, password: string) => Promise<StudentAccount>;
+  signOut: () => Promise<void>;
+  refreshProfile: () => Promise<void>;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [role, setRole] = useState<AuthRole>(null);
+  const [teacherProfile, setTeacherProfile] = useState<TeacherProfile | null>(null);
+  const [studentProfile, setStudentProfile] = useState<StudentAccount | null>(null);
+
+  async function resolveGoogleTeacher(
+    firebaseUser: User,
+    throwOnUnauthorized: boolean
+  ): Promise<TeacherProfile | null> {
+    const emailLower = (firebaseUser.email || '').trim().toLowerCase();
+    const isRoot = emailLower === ROOT_ADMIN_EMAIL;
+    const teacherRef = doc(db, 'teachers', firebaseUser.uid);
+
+    let snap;
+    try {
+      snap = await getDoc(teacherRef);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.GET, `teachers/${firebaseUser.uid}`);
+    }
+
+    if (snap.exists()) {
+      const data = snap.data() as Partial<TeacherProfile>;
+      const active = isRoot ? true : data.active !== false;
+      if (!active) {
+        await firebaseSignOut(auth);
+        setRole(null);
+        setTeacherProfile(null);
+        setStudentProfile(null);
+        if (throwOnUnauthorized) {
+          throw new Error('تم إيقاف هذا الحساب مؤقتاً من قِبل الإدارة.');
+        }
+        return null;
+      }
+
+      // Ensure legacy root admin document gets active/role synced if missing
+      if (isRoot && (data.active !== true || data.role !== 'admin')) {
+        try {
+          await updateDoc(teacherRef, { role: 'admin', active: true });
+        } catch {
+          // Non-fatal if rules deny on transient state
+        }
+      }
+
+      const resolved: TeacherProfile = {
+        uid: data.uid || firebaseUser.uid,
+        email: (data.email || emailLower).toLowerCase(),
+        name: data.name || firebaseUser.displayName || 'معلم',
+        photoUrl: data.photoUrl || firebaseUser.photoURL || undefined,
+        role: isRoot ? 'admin' : data.role === 'admin' ? 'admin' : 'teacher',
+        active: true,
+        createdAt: data.createdAt,
+      };
+      setTeacherProfile(resolved);
+      setStudentProfile(null);
+      setRole('teacher');
+      return resolved;
+    }
+
+    // First-time sign-in: root admin bootstraps directly, everyone else must be on approved_teachers
+    let assignedRole: 'admin' | 'teacher' = 'teacher';
+    let inviteName = '';
+
+    if (isRoot) {
+      assignedRole = 'admin';
+    } else {
+      const inviteRef = doc(db, 'approved_teachers', emailLower);
+      let inviteSnap;
+      try {
+        inviteSnap = await getDoc(inviteRef);
+      } catch {
+        inviteSnap = null;
+      }
+
+      if (!inviteSnap || !inviteSnap.exists()) {
+        await firebaseSignOut(auth);
+        setRole(null);
+        setTeacherProfile(null);
+        setStudentProfile(null);
+        if (throwOnUnauthorized) {
+          throw new Error(
+            'عذراً، هذا الحساب غير مصرح له بالدخول إلى لوحة المعلمين. يرجى التواصل مع مسؤول المنصة لإضافة بريدك الإلكتروني.'
+          );
+        }
+        return null;
+      }
+
+      const invite = inviteSnap.data() as Partial<TeacherInvite>;
+      if (invite.active !== true) {
+        await firebaseSignOut(auth);
+        setRole(null);
+        setTeacherProfile(null);
+        setStudentProfile(null);
+        if (throwOnUnauthorized) {
+          throw new Error('تم تعطيل صلاحية هذا البريد الإلكتروني من قِبل الإدارة.');
+        }
+        return null;
+      }
+
+      assignedRole = invite.role === 'admin' ? 'admin' : 'teacher';
+      inviteName = invite.name || '';
+    }
+
+    const displayName = firebaseUser.displayName || inviteName || 'معلم';
+    const profilePayload: Record<string, unknown> = {
+      uid: firebaseUser.uid,
+      email: emailLower,
+      name: displayName,
+      role: assignedRole,
+      active: true,
+      createdAt: serverTimestamp(),
+    };
+    if (firebaseUser.photoURL) {
+      profilePayload.photoUrl = firebaseUser.photoURL;
+    }
+
+    try {
+      await setDoc(teacherRef, profilePayload);
+    } catch (err) {
+      await firebaseSignOut(auth);
+      handleFirestoreError(err, OperationType.CREATE, `teachers/${firebaseUser.uid}`);
+    }
+
+    const resolved: TeacherProfile = {
+      uid: firebaseUser.uid,
+      email: emailLower,
+      name: displayName,
+      photoUrl: firebaseUser.photoURL || undefined,
+      role: assignedRole,
+      active: true,
+    };
+    setTeacherProfile(resolved);
+    setStudentProfile(null);
+    setRole('teacher');
+    return resolved;
+  }
+
+  async function resolveUserProfile(firebaseUser: User | null) {
+    if (!firebaseUser) {
+      setRole(null);
+      setTeacherProfile(null);
+      setStudentProfile(null);
+      return;
+    }
+
+    const isGoogle = firebaseUser.providerData.some((p) => p.providerId === 'google.com');
+
+    if (isGoogle) {
+      await resolveGoogleTeacher(firebaseUser, false);
+    } else {
+      const studentRef = doc(db, 'students', firebaseUser.uid);
+      let snap;
+      try {
+        snap = await getDoc(studentRef);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.GET, `students/${firebaseUser.uid}`);
+      }
+      if (snap.exists()) {
+        const data = snap.data();
+        const student: StudentAccount = {
+          id: snap.id,
+          uid: data.uid,
+          name: data.name,
+          code: data.code,
+          username: data.username,
+          email: data.email,
+          contactEmail: data.contactEmail,
+          teacherId: data.teacherId,
+          createdAt: data.createdAt?.toDate?.()?.toISOString?.() || '',
+        };
+        setStudentProfile(student);
+        setTeacherProfile(null);
+        setRole('student');
+      } else {
+        setRole(null);
+        setStudentProfile(null);
+        setTeacherProfile(null);
+      }
+    }
+  }
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+      setUser(firebaseUser);
+      try {
+        await resolveUserProfile(firebaseUser);
+      } catch (err) {
+        console.error('Auth resolution error:', err);
+      } finally {
+        setAuthReady(true);
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  async function signInTeacherWithGoogle(): Promise<TeacherProfile> {
+    const cred = await signInWithPopup(auth, googleProvider);
+    const profile = await resolveGoogleTeacher(cred.user, true);
+    if (!profile) {
+      throw new Error('غير مصرح لهذا الحساب بالدخول إلى لوحة المعلمين.');
+    }
+    return profile;
+  }
+
+  async function signInStudentWithCredentials(
+    identifier: string,
+    password: string
+  ): Promise<StudentAccount> {
+    const email = buildStudentLoginEmail(identifier);
+    const cred = await signInWithEmailAndPassword(auth, email, password);
+    const studentRef = doc(db, 'students', cred.user.uid);
+    const snap = await getDoc(studentRef);
+    if (!snap.exists()) {
+      await firebaseSignOut(auth);
+      throw new Error('لم يتم العثور على ملف الطالب. يرجى مراجعة المعلم.');
+    }
+    const data = snap.data();
+    const student: StudentAccount = {
+      id: snap.id,
+      uid: data.uid,
+      name: data.name,
+      code: data.code,
+      username: data.username,
+      email: data.email,
+      contactEmail: data.contactEmail,
+      teacherId: data.teacherId,
+      createdAt: data.createdAt?.toDate?.()?.toISOString?.() || '',
+    };
+    setStudentProfile(student);
+    setTeacherProfile(null);
+    setRole('student');
+    return student;
+  }
+
+  async function signOut() {
+    await firebaseSignOut(auth);
+    setRole(null);
+    setTeacherProfile(null);
+    setStudentProfile(null);
+  }
+
+  async function refreshProfile() {
+    await resolveUserProfile(auth.currentUser);
+  }
+
+  const isRootAdmin =
+    role === 'teacher' &&
+    Boolean(teacherProfile?.email && teacherProfile.email.toLowerCase() === ROOT_ADMIN_EMAIL);
+  const isAdmin = role === 'teacher' && (isRootAdmin || teacherProfile?.role === 'admin');
+
+  return (
+    <AuthContext.Provider
+      value={{
+        authReady,
+        user,
+        role,
+        teacherProfile,
+        studentProfile,
+        isAdmin,
+        isRootAdmin,
+        signInTeacherWithGoogle,
+        signInStudentWithCredentials,
+        signOut,
+        refreshProfile,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+export function useAuth() {
+  const ctx = useContext(AuthContext);
+  if (!ctx) {
+    throw new Error('useAuth must be used inside AuthProvider');
+  }
+  return ctx;
+}

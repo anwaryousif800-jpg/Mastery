@@ -1,0 +1,169 @@
+export type QuestionType = 'multiple_choice' | 'true_false' | 'short_answer' | 'matching' | 'ordering';
+
+export interface MatchingPair {
+  left: string;
+  right: string;
+}
+
+export type QuestionOptions = string[] | { pairs: MatchingPair[] };
+
+export interface TeacherProfile {
+  uid: string;
+  email: string;
+  name: string;
+  photoUrl?: string;
+  role: 'teacher' | 'admin';
+  active: boolean;
+  createdAt?: unknown;
+}
+
+export interface TeacherInvite {
+  id: string;
+  email: string;
+  name: string;
+  role: 'teacher' | 'admin';
+  active: boolean;
+  addedByUid: string;
+  addedByEmail: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface StudentAccount {
+  id: string;
+  uid: string;
+  name: string;
+  code: string;
+  username: string;
+  email: string;
+  contactEmail?: string;
+  subjectTag?: string;
+  teacherId: string;
+  createdAt?: string;
+}
+
+export interface BankQuestion {
+  id: string;
+  teacherId: string;
+  questionText: string;
+  questionType: QuestionType;
+  options: QuestionOptions;
+  correctAnswer: string;
+  points: number;
+  subject: string;
+  createdAt?: string;
+}
+
+export interface Quiz {
+  id: string;
+  teacherId: string;
+  title: string;
+  subject?: string;
+  description?: string;
+  startTime: string;
+  endTime: string;
+  durationMinutes: number;
+  preventScreenshot: boolean;
+  preventCopyPaste: boolean;
+  showResultsImmediately: boolean;
+  isPrivate: boolean;
+  isRandomized: boolean;
+  maxAttempts: number;
+  maxWarnings?: number;
+  aiProctoringEnabled?: boolean;
+  entryBatchWindowSeconds?: number;
+  questionCount?: number;
+  totalPoints?: number;
+  createdAt?: string;
+}
+
+export interface QuizQuestion {
+  id: string;
+  teacherId: string;
+  sourceBankId?: string;
+  questionText: string;
+  questionType: QuestionType;
+  options: QuestionOptions;
+  correctAnswer: string;
+  points: number;
+  subject: string;
+  orderIndex: number;
+}
+
+export interface Submission {
+  id: string;
+  quizId: string;
+  quizTitle: string;
+  quizSubject?: string;
+  teacherId: string;
+  studentId: string;
+  studentName: string;
+  studentCode: string;
+  score: number;
+  totalPoints: number;
+  status: 'in_progress' | 'completed' | 'disqualified' | 'reset' | 'archived';
+  disqualificationReason?: string;
+  warningsCount?: number;
+  warningHistory?: string;
+  extraChanceCount?: number;
+  extraChanceGranted?: boolean;
+  startedAt: string;
+  completedAt?: string;
+}
+
+export interface StudentAnswer {
+  id: string;
+  submissionId: string;
+  questionId: string;
+  questionText: string;
+  questionType: QuestionType;
+  correctAnswer?: string;
+  points: number;
+  answerText: string;
+  isCorrect: boolean;
+  pointsEarned: number;
+}
+
+export interface TeacherSettings {
+  teacherId: string;
+  defaultPreventScreenshot: boolean;
+  defaultPreventCopyPaste: boolean;
+  defaultShowResults: boolean;
+  defaultMaxWarnings?: number;
+  defaultAiProctoring?: boolean;
+  defaultEntryBatchWindowSeconds?: number;
+  updatedAt?: string;
+}
+
+export interface AppNotification {
+  id: string;
+  teacherId: string;
+  senderName: string;
+  senderRole: 'teacher' | 'admin';
+  title: string;
+  body: string;
+  subject?: string;
+  priority: 'normal' | 'important' | 'urgent';
+  targetType: 'all' | 'selected';
+  targetTeacherKey?: string;
+  targetStudentIds: string[];
+  createdAt: string;
+}
+
+export interface AppRelease {
+  platform: 'android';
+  latestVersionCode: number;
+  latestVersionName: string;
+  apkDownloadUrl: string;
+  releaseNotes: string;
+  forceUpdate: boolean;
+  updatedByUid: string;
+  updatedAt?: string;
+}
+
+export interface ProctorEvaluationResult {
+  action: 'allow_call_grace' | 'warn' | 'disqualify';
+  severity: 'low' | 'medium' | 'high';
+  message: string;
+  reason: string;
+}

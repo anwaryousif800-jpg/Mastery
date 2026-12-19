@@ -1,0 +1,327 @@
+import React, { useEffect, useState } from 'react';
+import { useAuth } from '../contexts/AuthContext';
+import {
+  createAppNotification,
+  deleteAppNotification,
+  fetchNotificationsForTeacher,
+  fetchStudentsForTeacher,
+} from '../lib/firestoreService';
+import { AppNotification, StudentAccount } from '../types';
+import { formatArabicDateTime } from '../lib/utils';
+import { Bell, Send, Trash2, Users, AlertCircle, CheckCircle2 } from 'lucide-react';
+
+export function NotificationsManager() {
+  const { teacherProfile } = useAuth();
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [students, setStudents] = useState<StudentAccount[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+
+  const [title, setTitle] = useState('');
+  const [body, setBody] = useState('');
+  const [subject, setSubject] = useState('');
+  const [priority, setPriority] = useState<'normal' | 'important' | 'urgent'>('normal');
+  const [targetType, setTargetType] = useState<'all' | 'selected'>('all');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (teacherProfile) {
+      loadData();
+    }
+  }, [teacherProfile]);
+
+  async function loadData() {
+    if (!teacherProfile) return;
+    setLoading(true);
+    try {
+      // Strictly isolated to the current teacher's own students & notifications
+      const [notifList, studentList] = await Promise.all([
+        fetchNotificationsForTeacher(teacherProfile.uid),
+        fetchStudentsForTeacher(teacherProfile.uid, false),
+      ]);
+      setNotifications(notifList);
+      setStudents(studentList);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleSend(e: React.FormEvent) {
+    e.preventDefault();
+    if (!teacherProfile) return;
+    setError('');
+    setSuccess('');
+
+    if (!title.trim() || !body.trim()) {
+      setError('يرجى إدخال عنوان الإشعار ونص الرسالة.');
+      return;
+    }
+    if (targetType === 'selected' && selectedIds.length === 0) {
+      setError('يرجى اختيار طالب واحد على الأقل لإرسال الإشعار إليه.');
+      return;
+    }
+
+    setSending(true);
+    try {
+      await createAppNotification({
+        teacherId: teacherProfile.uid,
+        senderName: teacherProfile.name,
+        senderRole: teacherProfile.role,
+        title,
+        body,
+        subject: subject || undefined,
+        priority,
+        targetType,
+        targetStudentIds: targetType === 'selected' ? selectedIds : [],
+      });
+      setTitle('');
+      setBody('');
+      setSubject('');
+      setPriority('normal');
+      setTargetType('all');
+      setSelectedIds([]);
+      setSuccess('تم إرسال الإشعار بنجاح وسيصل للطلاب داخل التطبيق وعلى هواتفهم.');
+      await loadData();
+    } catch (err: unknown) {
+      setError((err as Error)?.message || 'تعذر إرسال الإشعار.');
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function handleDelete(id: string) {
+    if (!confirm('هل تريد حذف هذا الإشعار؟')) return;
+    await deleteAppNotification(id);
+    await loadData();
+  }
+
+  const subjects = Array.from(
+    new Set(students.map((s) => s.subjectTag).filter(Boolean) as string[])
+  ).sort();
+
+  return (
+    <div className="space-y-6">
+      <form onSubmit={handleSend} className="glass-panel rounded-3xl p-6 sm:p-8 space-y-5">
+        <div className="flex items-center gap-3 border-b border-slate-200/70 dark:border-white/[0.10] pb-4">
+          <div className="w-11 h-11 rounded-2xl bg-sky-500/15 border border-sky-500/25 flex items-center justify-center text-sky-500 shrink-0">
+            <Bell className="w-5 h-5" />
+          </div>
+          <div>
+            <h1 className="text-xl font-extrabold text-slate-900 dark:text-white">
+              إرسال إشعار للطلاب
+            </h1>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              يصل الإشعار فقط لطلابك المسجلين معك داخل التطبيق وكإشعار فوري على هواتف أندرويد.
+            </p>
+          </div>
+        </div>
+
+        {error && (
+          <div className="bg-red-500/10 border border-red-500/25 text-red-600 dark:text-red-400 p-3.5 rounded-xl flex items-start gap-2.5 text-xs font-semibold">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        {success && (
+          <div className="bg-teal-500/10 border border-teal-500/25 text-teal-700 dark:text-teal-300 p-3.5 rounded-xl flex items-start gap-2.5 text-xs font-semibold">
+            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{success}</span>
+          </div>
+        )}
+
+        <div className="grid sm:grid-cols-2 gap-4">
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-slate-600 dark:text-slate-300">عنوان الإشعار</label>
+            <input
+              required
+              maxLength={160}
+              placeholder="مثلاً: موعد اختبار العلوم غداً"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              className="glass-input px-4 py-3 rounded-xl text-sm"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-slate-600 dark:text-slate-300">المادة (اختياري)</label>
+              <input
+                list="notif-subjects"
+                placeholder="عام / رياضيات..."
+                value={subject}
+                onChange={(e) => setSubject(e.target.value)}
+                className="glass-input px-3 py-3 rounded-xl text-sm"
+              />
+              <datalist id="notif-subjects">
+                {subjects.map((sub) => (
+                  <option key={sub} value={sub} />
+                ))}
+              </datalist>
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-slate-600 dark:text-slate-300">الأهمية</label>
+              <select
+                value={priority}
+                onChange={(e) =>
+                  setPriority(e.target.value as 'normal' | 'important' | 'urgent')
+                }
+                className="glass-input px-3 py-3 rounded-xl text-sm font-bold"
+              >
+                <option value="normal">عادي</option>
+                <option value="important">مهم</option>
+                <option value="urgent">عاجل</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <label className="text-xs font-bold text-slate-600 dark:text-slate-300">نص الإشعار</label>
+          <textarea
+            required
+            rows={4}
+            maxLength={1500}
+            placeholder="اكتب الرسالة التي ستظهر للطلاب..."
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+            className="glass-input px-4 py-3 rounded-xl text-sm"
+          />
+        </div>
+
+        <div className="space-y-3">
+          <label className="text-xs font-bold text-slate-600 dark:text-slate-300 block">
+            المستلمون ({students.length} طالب مسجل معك)
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setTargetType('all')}
+              className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors ${
+                targetType === 'all'
+                  ? 'bg-sky-600 text-white'
+                  : 'glass-surface text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" />
+              جميع طلابي
+            </button>
+            <button
+              type="button"
+              onClick={() => setTargetType('selected')}
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+                targetType === 'selected'
+                  ? 'bg-sky-600 text-white'
+                  : 'glass-surface text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              طلاب محددون ({selectedIds.length})
+            </button>
+          </div>
+
+          {targetType === 'selected' && (
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-48 overflow-y-auto pt-2">
+              {students.map((st) => (
+                <label
+                  key={st.id}
+                  className="glass-surface rounded-xl p-2.5 flex items-center gap-2 cursor-pointer"
+                >
+                  <input
+                    type="checkbox"
+                    checked={selectedIds.includes(st.id)}
+                    onChange={(e) => {
+                      if (e.target.checked) setSelectedIds([...selectedIds, st.id]);
+                      else setSelectedIds(selectedIds.filter((id) => id !== st.id));
+                    }}
+                    className="w-4 h-4 accent-sky-600 rounded"
+                  />
+                  <span className="text-xs font-bold truncate text-slate-800 dark:text-slate-200">
+                    {st.name}
+                  </span>
+                </label>
+              ))}
+              {students.length === 0 && (
+                <p className="col-span-full text-xs text-slate-400 text-center py-4">
+                  لا يوجد طلاب مسجلون في قائمتك بعد.
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+
+        <button
+          type="submit"
+          disabled={sending}
+          className="w-full sm:w-auto px-8 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+        >
+          <Send className="w-4 h-4" />
+          {sending ? 'جاري الإرسال...' : 'إرسال الإشعار الآن'}
+        </button>
+      </form>
+
+      <div className="glass-panel rounded-3xl p-6 space-y-4">
+        <h2 className="text-base font-extrabold text-slate-900 dark:text-white border-b border-slate-200/70 dark:border-white/[0.10] pb-3">
+          سجل الإشعارات المرسلة ({notifications.length})
+        </h2>
+
+        {loading ? (
+          <div className="flex items-center justify-center py-10">
+            <div className="w-8 h-8 border-4 border-sky-500 border-t-transparent rounded-full animate-spin" />
+          </div>
+        ) : notifications.length === 0 ? (
+          <p className="text-xs text-slate-500 dark:text-slate-400 text-center py-8">
+            لم ترسل أي إشعارات بعد.
+          </p>
+        ) : (
+          <div className="space-y-3">
+            {notifications.map((n) => (
+              <div
+                key={n.id}
+                className="glass-surface rounded-2xl p-4 flex items-start justify-between gap-4"
+              >
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-bold text-sm text-slate-900 dark:text-white">{n.title}</h3>
+                    <span
+                      className={`text-[11px] font-bold ${
+                        n.priority === 'urgent'
+                          ? 'text-red-500'
+                          : n.priority === 'important'
+                            ? 'text-amber-500'
+                            : 'text-slate-400'
+                      }`}
+                    >
+                      · {n.priority === 'urgent' ? 'عاجل' : n.priority === 'important' ? 'مهم' : 'عادي'}
+                    </span>
+                    {n.subject && (
+                      <span className="text-[11px] text-sky-500 font-semibold">· {n.subject}</span>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-wrap">
+                    {n.body}
+                  </p>
+                  <p className="text-[11px] text-slate-400 tabular-nums">
+                    {n.targetType === 'all'
+                      ? 'إلى جميع الطلاب'
+                      : `إلى ${n.targetStudentIds.length} طالب`}{' '}
+                    · {formatArabicDateTime(n.createdAt)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleDelete(n.id)}
+                  className="p-2 rounded-xl text-slate-400 hover:text-red-500 hover:bg-red-500/10 shrink-0"
+                  title="حذف الإشعار"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

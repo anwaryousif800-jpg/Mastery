@@ -1,0 +1,10 @@
+{
+  "name": "ايتقان علي السريع ",
+  "description": "منصة متكاملة لإنشاء وإدارة الاختبارات الإلكترونية مع نظام مراقبة حي وبوابة للمعلمين والطلاب.",
+  "requestFramePermissions": [
+    "geolocation"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

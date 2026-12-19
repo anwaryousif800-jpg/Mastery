@@ -1,0 +1,5 @@
+# Copy to android/key.properties on your local build machine (NEVER commit android/key.properties or *.jks)
+storeFile=itqan-release.jks
+storePassword=CHANGE_ME
+keyAlias=itqan
+keyPassword=CHANGE_ME
