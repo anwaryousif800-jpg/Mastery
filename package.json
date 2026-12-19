@@ -11,7 +11,7 @@
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
     "cap:sync": "npm run build && npx cap sync android",
-    "cap:sync:staging": "npx vite build --mode staging && CAPACITOR_CONFIG=capacitor.config.staging.ts npx cap sync android",
+    "cap:sync:staging": "npx vite build --mode staging && ITQAN_APP_ENV=staging npx cap sync android",
     "cap:sync:prod": "npx vite build --mode production && npx cap sync android",
     "cap:open": "npx cap open android",
     "apk:debug": "npm run build && npx cap sync android && cd android && ./gradlew assembleDebug",

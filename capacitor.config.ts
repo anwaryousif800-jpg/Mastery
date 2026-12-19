@@ -1,8 +1,10 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
+const isStaging = process.env.ITQAN_APP_ENV === 'staging';
+
 const config: CapacitorConfig = {
-  appId: 'com.itqan.exams',
-  appName: 'إتقان',
+  appId: isStaging ? 'com.itqan.exams.staging' : 'com.itqan.exams',
+  appName: isStaging ? 'إتقان (تجريبي)' : 'إتقان',
   webDir: 'dist',
   server: {
     androidScheme: 'https',
@@ -10,12 +12,12 @@ const config: CapacitorConfig = {
   plugins: {
     SplashScreen: {
       launchShowDuration: 1500,
-      backgroundColor: '#070B14',
+      backgroundColor: isStaging ? '#0B1220' : '#070B14',
       showSpinner: false,
     },
     StatusBar: {
       style: 'DARK',
-      backgroundColor: '#070B14',
+      backgroundColor: isStaging ? '#0B1220' : '#070B14',
     },
   },
 };

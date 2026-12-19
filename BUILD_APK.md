@@ -45,3 +45,15 @@ npm run apk:staging
 - فعّل **Google** (للمعلمين) و **Email/Password** (للطلاب) من Firebase Console.
 - أضف نطاق `https://localhost` ونطاق Vercel إلى **Authorized domains**.
 - أضف بصمة **SHA-1** لمفتاح التوقيع إذا فعّلت Google Sign-In الأصلي لاحقاً.
+
+## 6. بناء وتحميل ملف APK تلقائياً من GitHub Actions
+تم إضافة سير عمل جاهز في `.github/workflows/build-android-apk.yml` يبني ملف APK مباشرة على خوادم GitHub ويرفعه في قسم **Artifacts** للتحميل لمدة 30 يوماً:
+1. ادخل إلى المستودع على GitHub ← **Actions** ← **Build Android APK** ← **Run workflow**.
+2. اختر البيئة (`staging` للنسخة التجريبية أو `production` للإطلاق)، وأدخل `versionCode` و `versionName`.
+3. بعد اكتمال البناء، حمّل ملف الـ APK من قسم **Artifacts** في أسفل صفحة التشغيل.
+4. لتوقيع نسخة **production** بمفتاح دائم واحد (لمنع رسالة «التطبيق غير مثبت» عند تحديث الطلاب)، أضف الأسرار التالية في **Settings → Secrets and variables → Actions**:
+   - `ANDROID_KEYSTORE_BASE64` (ناتج `base64 -w 0 android/app/itqan-release.jks`)
+   - `ANDROID_KEYSTORE_PASSWORD`
+   - `ANDROID_KEY_ALIAS`
+   - `ANDROID_KEY_PASSWORD`
+

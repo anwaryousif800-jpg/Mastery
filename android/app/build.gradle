@@ -6,6 +6,7 @@ if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
 }
 
+def configuredAppId = project.hasProperty('appId') ? project.property('appId').toString() : "com.itqan.exams"
 def configuredVersionCode = project.hasProperty('appVersionCode') ? project.property('appVersionCode').toInteger() : 1
 def configuredVersionName = project.hasProperty('appVersionName') ? project.property('appVersionName').toString() : "1.0.0"
 
@@ -13,7 +14,7 @@ android {
     namespace "com.itqan.exams"
     compileSdk rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.itqan.exams"
+        applicationId configuredAppId
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode configuredVersionCode
