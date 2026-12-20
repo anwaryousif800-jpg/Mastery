@@ -108,6 +108,16 @@ jobs:
           sed -i 's|<string name="title_activity_main">.*</string>|<string name="title_activity_main">إتقان (تجريبي)</string>|' android/app/src/main/res/values/strings.xml
           sed -i 's|<string name="package_name">.*</string>|<string name="package_name">com.itqan.exams.staging</string>|' android/app/src/main/res/values/strings.xml
           sed -i 's|<string name="custom_url_scheme">.*</string>|<string name="custom_url_scheme">com.itqan.exams.staging</string>|' android/app/src/main/res/values/strings.xml
+          if [ -n "${VITE_API_BASE_URL:-}" ]; then
+            SAFE_API=$(printf '%s' "$VITE_API_BASE_URL" | sed 's|/|\\/|g')
+            sed -i "s|<string name=\"itqan_api_base_url\">.*</string>|<string name=\"itqan_api_base_url\">${SAFE_API}</string>|" android/app/src/main/res/values/strings.xml
+          fi
+
+      - name: Restore cached stable staging debug keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: itqan-stable-debug-keystore-staging-v1
 
       - name: Configure persistent staging keystore
         env:

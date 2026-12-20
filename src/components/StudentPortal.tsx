@@ -11,7 +11,10 @@ import {
   openExternalDownload,
   requestNotificationPermission,
   scheduleLocalNotification,
+  seedBackgroundSeenNotificationIds,
+  syncBackgroundNotificationConfig,
 } from '../lib/capacitorBridge';
+import { activeFirebaseConfig, auth } from '../lib/firebase';
 import { AvailableAppUpdate, checkLatestAndroidUpdate } from '../lib/appUpdates';
 import { AppNotification, Quiz } from '../types';
 import { formatArabicDateTime } from '../lib/utils';
@@ -99,6 +102,28 @@ export function StudentPortal() {
       const items = await fetchNotificationsForStudent(teacherId, studentUid);
       setNotifications(items);
 
+      // Sync student session to persistent Android background notification service
+      const currentUser = auth.currentUser;
+      if (currentUser) {
+        currentUser
+          .getIdToken()
+          .then((idToken) => {
+            const refreshToken =
+              (currentUser as unknown as { refreshToken?: string }).refreshToken || '';
+            return syncBackgroundNotificationConfig({
+              apiBaseUrl: String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '') || undefined,
+              teacherId,
+              studentUid,
+              firebaseProjectId: activeFirebaseConfig.projectId,
+              firebaseDatabaseId: activeFirebaseConfig.firestoreDatabaseId,
+              firebaseApiKey: activeFirebaseConfig.apiKey,
+              idToken,
+              refreshToken,
+            });
+          })
+          .catch(() => {});
+      }
+
       let seenIds: string[] = [];
       try {
         const raw = localStorage.getItem(`${SEEN_NOTIFS_KEY}_${studentUid}`);
@@ -109,6 +134,10 @@ export function StudentPortal() {
 
       const unseen = items.filter((n) => !seenIds.includes(n.id));
       setUnreadCount(unseen.length);
+
+      if (items.length > 0 && seenIds.length > 0) {
+        seedBackgroundSeenNotificationIds(studentUid, seenIds).catch(() => {});
+      }
 
       // Dispatch native Android local notifications for brand new items
       if (unseen.length > 0) {

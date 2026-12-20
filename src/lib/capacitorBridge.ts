@@ -1,4 +1,4 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
 import { StatusBar, Style } from '@capacitor/status-bar';
@@ -6,6 +6,24 @@ import { SplashScreen } from '@capacitor/splash-screen';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { PushNotifications } from '@capacitor/push-notifications';
 import { SocialLogin } from '@capgo/capacitor-social-login';
+
+interface ItqanPrefsNativePlugin {
+  ensureServiceRunning(): Promise<void>;
+  syncConfig(options: {
+    apiBaseUrl?: string;
+    teacherId?: string;
+    studentUid?: string;
+    firebaseProjectId?: string;
+    firebaseDatabaseId?: string;
+    firebaseApiKey?: string;
+    idToken?: string;
+    refreshToken?: string;
+  }): Promise<void>;
+  seedSeenIds(options: { studentUid: string; ids: string[] }): Promise<void>;
+  clearSession(): Promise<void>;
+}
+
+const ItqanPrefs = registerPlugin<ItqanPrefsNativePlugin>('ItqanPrefs');
 
 let socialLoginInitializedFor: string | null = null;
 
@@ -308,6 +326,54 @@ export async function nativeGoogleSignOut(): Promise<void> {
     await SocialLogin.logout({ provider: 'google' });
   } catch {
     // Ignore logout errors if user wasn't signed in via native Google
+  }
+}
+
+export async function ensureBackgroundNotificationService(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    await ItqanPrefs.ensureServiceRunning();
+  } catch {
+    // Ignore on older APKs without native plugin
+  }
+}
+
+export async function syncBackgroundNotificationConfig(params: {
+  apiBaseUrl?: string;
+  teacherId?: string;
+  studentUid?: string;
+  firebaseProjectId?: string;
+  firebaseDatabaseId?: string;
+  firebaseApiKey?: string;
+  idToken?: string;
+  refreshToken?: string;
+}): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    await ItqanPrefs.syncConfig(params);
+  } catch {
+    // Ignore on older APKs without native plugin
+  }
+}
+
+export async function seedBackgroundSeenNotificationIds(
+  studentUid: string,
+  ids: string[]
+): Promise<void> {
+  if (!Capacitor.isNativePlatform() || !studentUid || ids.length === 0) return;
+  try {
+    await ItqanPrefs.seedSeenIds({ studentUid, ids });
+  } catch {
+    // Ignore on older APKs without native plugin
+  }
+}
+
+export async function clearBackgroundNotificationSession(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    await ItqanPrefs.clearSession();
+  } catch {
+    // Ignore on older APKs without native plugin
   }
 }
 

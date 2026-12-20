@@ -25,7 +25,10 @@ firebase deploy --only firestore:rules
   1. افتح GitHub > تبويب **Actions** > **`Rollback Staging (Prova) APK`**.
   2. اضغط **Run workflow** واكتب وسم النسخة السابقة السليمة (مثل `staging-v1.0.0-4`).
   3. يعيد النظام بناء تلك النسخة تلقائياً برقم `versionCode` أعلى، وبنفس مفتاح التوقيع الثابت، وينشرها في **Releases** مع إرسال إشعار FCM فوري لهواتف البروفا.
-- **التراجع عن النسخة الأصلية (Production):** ابنِ آخر كود مستقر برقم `versionCode` أعلى وموقّع بنفس `ANDROID_KEYSTORE_BASE64` عبر `Build Android APK & Publish Release`.
+- **التراجع التلقائي للنسخة الأصلية (Production Rollback):**
+  1. افتح GitHub > تبويب **Actions** > **`Rollback Production APK`**.
+  2. أدخل وسم الإصدار الأصلي المستقر السابق (مثل `v1.0.0-build.4`)، واكتب `ROLLBACK` للتأكيد.
+  3. يعيد النظام بناء تلك النسخة برقم `versionCode` أعلى وبنفس مفتاح التوقيع وينشرها كأحدث إصدار (`make_latest: true`) في **Releases**؛ فيصل إشعار التحديث تلقائياً لهواتف جميع الطلاب عبر خدمة الإشعارات الدائمة في التطبيق (وعبر FCM `itqan_updates_prod` إن كان مفعّلاً).
 
 ## 5. النسخ الاحتياطي واستعادة البيانات (Backup & Restore)
 - **تصدير نسخة احتياطية يدوية أو مجدولة من Firestore**:

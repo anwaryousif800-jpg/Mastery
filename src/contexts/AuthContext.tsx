@@ -26,6 +26,7 @@ import {
 } from '../lib/firebase';
 import { StudentAccount, TeacherInvite, TeacherProfile } from '../types';
 import {
+  clearBackgroundNotificationSession,
   isNativeMobileApp,
   nativeGoogleSignIn,
   nativeGoogleSignOut,
@@ -316,6 +317,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
 
   async function signOut() {
+    await clearBackgroundNotificationSession();
     await nativeGoogleSignOut();
     await firebaseSignOut(auth);
     setRole(null);

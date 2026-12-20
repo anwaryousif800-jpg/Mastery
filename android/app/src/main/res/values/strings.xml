@@ -4,4 +4,5 @@
     <string name="title_activity_main">إتقان</string>
     <string name="package_name">com.itqan.exams</string>
     <string name="custom_url_scheme">com.itqan.exams</string>
+    <string name="itqan_api_base_url"></string>
 </resources>

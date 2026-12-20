@@ -1,0 +1,101 @@
+package com.itqan.exams;
+
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import androidx.core.content.ContextCompat;
+import com.getcapacitor.JSArray;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import java.util.HashSet;
+import java.util.Set;
+
+@CapacitorPlugin(name = "ItqanPrefs")
+public class ItqanPrefsPlugin extends Plugin {
+    @PluginMethod
+    public void ensureServiceRunning(PluginCall call) {
+        startNotificationService(false);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void syncConfig(PluginCall call) {
+        SharedPreferences prefs = getContext().getSharedPreferences(ItqanNotificationService.PREFS_NAME, Context.MODE_PRIVATE);
+        SharedPreferences.Editor editor = prefs.edit();
+
+        String apiBaseUrl = call.getString("apiBaseUrl");
+        if (apiBaseUrl != null && !apiBaseUrl.trim().isEmpty()) {
+            editor.putString("apiBaseUrl", apiBaseUrl.trim());
+        }
+        String teacherId = call.getString("teacherId");
+        if (teacherId != null) editor.putString("teacherId", teacherId.trim());
+        String studentUid = call.getString("studentUid");
+        if (studentUid != null) editor.putString("studentUid", studentUid.trim());
+        String firebaseProjectId = call.getString("firebaseProjectId");
+        if (firebaseProjectId != null) editor.putString("firebaseProjectId", firebaseProjectId.trim());
+        String firebaseDatabaseId = call.getString("firebaseDatabaseId");
+        if (firebaseDatabaseId != null) editor.putString("firebaseDatabaseId", firebaseDatabaseId.trim());
+        String firebaseApiKey = call.getString("firebaseApiKey");
+        if (firebaseApiKey != null) editor.putString("firebaseApiKey", firebaseApiKey.trim());
+        String idToken = call.getString("idToken");
+        if (idToken != null && !idToken.trim().isEmpty()) {
+            editor.putString("idToken", idToken.trim());
+            editor.putLong("idTokenExpiryMs", System.currentTimeMillis() + 50L * 60L * 1000L);
+        }
+        String refreshToken = call.getString("refreshToken");
+        if (refreshToken != null && !refreshToken.trim().isEmpty()) {
+            editor.putString("refreshToken", refreshToken.trim());
+        }
+        editor.apply();
+
+        startNotificationService(true);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void seedSeenIds(PluginCall call) {
+        String studentUid = call.getString("studentUid", "").trim();
+        JSArray ids = call.getArray("ids");
+        if (!studentUid.isEmpty() && ids != null) {
+            SharedPreferences prefs = getContext().getSharedPreferences(ItqanNotificationService.PREFS_NAME, Context.MODE_PRIVATE);
+            String seenKey = "seen_notif_ids_" + studentUid;
+            Set<String> seen = new HashSet<>(prefs.getStringSet(seenKey, new HashSet<>()));
+            for (int i = 0; i < ids.length(); i++) {
+                try {
+                    String id = ids.getString(i);
+                    if (id != null && !id.trim().isEmpty()) seen.add(id.trim());
+                } catch (Exception ignored) {}
+            }
+            prefs.edit()
+                .putBoolean("seen_notif_init_" + studentUid, true)
+                .putStringSet(seenKey, seen)
+                .apply();
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void clearSession(PluginCall call) {
+        SharedPreferences prefs = getContext().getSharedPreferences(ItqanNotificationService.PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit()
+            .remove("teacherId")
+            .remove("studentUid")
+            .remove("idToken")
+            .remove("refreshToken")
+            .remove("idTokenExpiryMs")
+            .apply();
+        call.resolve();
+    }
+
+    private void startNotificationService(boolean checkNow) {
+        try {
+            Intent intent = new Intent(getContext(), ItqanNotificationService.class);
+            if (checkNow) intent.setAction("CHECK_NOW");
+            ContextCompat.startForegroundService(getContext(), intent);
+        } catch (Throwable ignored) {
+            // Ignore background restriction errors gracefully
+        }
+    }
+}

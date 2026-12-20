@@ -12,6 +12,7 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginHandle;
 import com.google.firebase.FirebaseApp;
 import com.google.firebase.messaging.FirebaseMessaging;
+import androidx.core.content.ContextCompat;
 import ee.forgr.capacitor.social.login.GoogleProvider;
 import ee.forgr.capacitor.social.login.ModifiedMainActivityForSocialLoginPlugin;
 import ee.forgr.capacitor.social.login.SocialLoginPlugin;
@@ -21,6 +22,7 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
 
   @Override
   protected void onCreate(Bundle savedInstanceState) {
+    registerPlugin(ItqanPrefsPlugin.class);
     super.onCreate(savedInstanceState);
     getWindow().setFlags(
       WindowManager.LayoutParams.FLAG_SECURE,
@@ -28,6 +30,16 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
     );
     createUpdatesNotificationChannel();
     subscribeToUpdatesTopicSafely();
+    startBackgroundNotificationServiceSafely();
+  }
+
+  private void startBackgroundNotificationServiceSafely() {
+    try {
+      Intent serviceIntent = new Intent(this, ItqanNotificationService.class);
+      ContextCompat.startForegroundService(this, serviceIntent);
+    } catch (Throwable ignored) {
+      // Ignore if OS restricts foreground start before notification permission is granted
+    }
   }
 
   private void createUpdatesNotificationChannel() {

@@ -7,6 +7,7 @@ import { TeacherLogin } from './components/TeacherLogin';
 import { StudentPortal } from './components/StudentPortal';
 import { ExamRoom } from './components/ExamRoom';
 import {
+  ensureBackgroundNotificationService,
   initCapacitorShell,
   isNativeMobileApp,
   openExternalDownload,
@@ -16,6 +17,7 @@ import {
   subscribeNativeBackButton,
   subscribeNotificationAction,
   subscribePushNotificationAction,
+  syncBackgroundNotificationConfig,
 } from './lib/capacitorBridge';
 import { checkLatestAndroidUpdate } from './lib/appUpdates';
 import {
@@ -124,6 +126,12 @@ function AppShell() {
       lastUpdateCheckRef.current = now;
 
       await requestNotificationPermission().catch(() => false);
+      const apiBaseUrl = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+      if (apiBaseUrl) {
+        await syncBackgroundNotificationConfig({ apiBaseUrl });
+      } else {
+        await ensureBackgroundNotificationService();
+      }
       const update = await checkLatestAndroidUpdate(false).catch(() => null);
       if (cancelled || !update) return;
 
