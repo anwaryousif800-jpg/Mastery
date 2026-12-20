@@ -208,9 +208,7 @@ export async function nativeGoogleSignIn(webClientId: string): Promise<{
 
   const res = await SocialLogin.login({
     provider: 'google',
-    options: {
-      scopes: ['email', 'profile'],
-    },
+    options: {},
   });
 
   if (res.result.responseType !== 'online' || !res.result.idToken) {
