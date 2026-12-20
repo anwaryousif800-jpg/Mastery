@@ -245,10 +245,15 @@ jobs:
             echo "APK_MODE=ephemeral-debug" >> "$GITHUB_ENV"
           fi
           echo "APK_FILE=$OUT_APK" >> "$GITHUB_ENV"
+          keytool -printcert -jarfile "$OUT_APK" > /tmp/apk_cert_info.txt 2>&1 || true
+          APK_SHA1=$(grep -m1 "SHA1:" /tmp/apk_cert_info.txt | awk '{print $2}' || true)
+          APK_SHA256=$(grep -m1 "SHA256:" /tmp/apk_cert_info.txt | awk '{print $2}' || true)
+          echo "APK_SHA1=${APK_SHA1:-${{ steps.signing.outputs.sha1 }}}" >> "$GITHUB_ENV"
+          echo "APK_SHA256=${APK_SHA256:-${{ steps.signing.outputs.sha256 }}}" >> "$GITHUB_ENV"
 
       - name: Clean temporary secret files
         if: always()
-        run: rm -f android/app/itqan-release.jks android/key.properties android/app/google-services.json /tmp/cert_info.txt
+        run: rm -f android/app/itqan-release.jks android/key.properties android/app/google-services.json /tmp/cert_info.txt /tmp/apk_cert_info.txt
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -329,8 +334,8 @@ jobs:
             echo ""
             echo "#### بصمات التوقيع لتفعيل دخول Google داخل Firebase Console"
             echo "أضف هذه البصمات داخل **Firebase Console → Project Settings → Your apps → Android (${{ steps.meta.outputs.app_id }})**:"
-            echo "- **SHA-1:** \`${{ steps.signing.outputs.sha1 }}\`"
-            echo "- **SHA-256:** \`${{ steps.signing.outputs.sha256 }}\`"
+            echo "- **SHA-1:** \`$APK_SHA1\`"
+            echo "- **SHA-256:** \`$APK_SHA256\`"
             if [ "${{ steps.signing.outputs.has_persistent_key }}" != "true" ]; then
               echo ""
               echo "> **هام جداً لمنع رسالة «التطبيق ليس مثبتاً»:** لم يتم ضبط مفتاح التوقيع الثابت (\`ANDROID_KEYSTORE_BASE64\` أو \`ANDROID_STAGING_KEYSTORE_BASE64\`)، لذلك يتولد مفتاح مؤقت مختلف في كل بناء. أضف الأسرار الأربعة في GitHub Secrets لكي تتثبت التحديثات فوق النسخة القديمة بدون حذفها ويثبت الـ SHA-1 لدخول Google."

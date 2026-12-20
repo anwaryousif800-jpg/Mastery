@@ -260,10 +260,37 @@ export async function nativeGoogleSignIn(webClientId: string): Promise<{
     socialLoginInitializedFor = webClientId;
   }
 
-  const res = await SocialLogin.login({
-    provider: 'google',
-    options: {},
-  });
+  let res;
+  try {
+    res = await SocialLogin.login({
+      provider: 'google',
+      options: {},
+    });
+  } catch (firstErr: unknown) {
+    const firstMsg = firstErr instanceof Error ? firstErr.message : String(firstErr || '');
+    const isStaleReauth =
+      firstMsg.includes('[16]') ||
+      firstMsg.toLowerCase().includes('reauth failed') ||
+      firstMsg.toLowerCase().includes('no credentials');
+    if (!isStaleReauth) {
+      throw firstErr;
+    }
+    // Clear any stale Credential Manager session and retry once with explicit account chooser
+    try {
+      await SocialLogin.logout({ provider: 'google' });
+    } catch {
+      // Ignore logout failure before retry
+    }
+    res = await SocialLogin.login({
+      provider: 'google',
+      options: {
+        style: 'bottom',
+        filterByAuthorizedAccounts: false,
+        autoSelectEnabled: false,
+        forcePrompt: true,
+      },
+    });
+  }
 
   if (res.result.responseType !== 'online' || !res.result.idToken) {
     throw new Error('تعذر الحصول على رمز التحقق من حساب Google على الهاتف.');

@@ -257,6 +257,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         firebaseUser = cred.user;
       } catch (err: unknown) {
         const raw = err instanceof Error ? err.message : String(err || '');
+        console.error('[NativeGoogleSignIn]', raw);
         if (
           raw.includes('[16]') ||
           raw.includes('reauth failed') ||
@@ -265,7 +266,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           raw.includes('code 10')
         ) {
           throw new Error(
-            'فشل التحقق من حساب Google على الهاتف: تأكد من إضافة هذا التطبيق (com.itqan.exams.staging لنسخة البروفا أو com.itqan.exams للأصلية) مع بصمة SHA-1 الثابتة لنفس مفتاح التوقيع داخل Firebase Console، ثم أعد تثبيت آخر APK.'
+            `فشل التحقق من حساب Google على الهاتف. تأكد من مطابقة بصمة SHA-1 للملف المثبت فعلياً مع بصمة Firebase Console، وأن ملف توقيع GitHub ثابت (وليس debug عشوائي). [${raw}]`
           );
         }
         throw err instanceof Error
