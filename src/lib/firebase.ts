@@ -8,9 +8,44 @@ import {
 import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-const app = getApps().find((a) => a.name === '[DEFAULT]') || initializeApp(firebaseConfig);
+const envProjectId = import.meta.env.VITE_FIREBASE_PROJECT_ID?.trim();
+const envApiKey = import.meta.env.VITE_FIREBASE_API_KEY?.trim();
+const envAuthDomain = import.meta.env.VITE_FIREBASE_AUTH_DOMAIN?.trim();
+const envStorageBucket = import.meta.env.VITE_FIREBASE_STORAGE_BUCKET?.trim();
+const envMessagingSenderId = import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID?.trim();
+const envAppId = import.meta.env.VITE_FIREBASE_APP_ID?.trim();
+const envDatabaseId = import.meta.env.VITE_FIREBASE_DATABASE_ID?.trim();
+const envOAuthClientId = import.meta.env.VITE_FIREBASE_OAUTH_CLIENT_ID?.trim();
 
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+const hasCustomProject = Boolean(envProjectId && envApiKey && envAuthDomain && envAppId);
+
+export const isStagingEnv = import.meta.env.VITE_APP_ENV === 'staging';
+
+export const activeFirebaseConfig = {
+  projectId: hasCustomProject ? envProjectId! : firebaseConfig.projectId,
+  apiKey: hasCustomProject ? envApiKey! : firebaseConfig.apiKey,
+  authDomain: hasCustomProject ? envAuthDomain! : firebaseConfig.authDomain,
+  storageBucket: hasCustomProject ? (envStorageBucket || '') : firebaseConfig.storageBucket,
+  messagingSenderId: hasCustomProject ? (envMessagingSenderId || '') : firebaseConfig.messagingSenderId,
+  appId: hasCustomProject ? envAppId! : firebaseConfig.appId,
+  firestoreDatabaseId: envDatabaseId || firebaseConfig.firestoreDatabaseId,
+  oAuthClientId: envOAuthClientId || firebaseConfig.oAuthClientId || '',
+};
+
+export const isStagingDatabaseIsolated =
+  !isStagingEnv ||
+  activeFirebaseConfig.projectId !== firebaseConfig.projectId ||
+  activeFirebaseConfig.firestoreDatabaseId !== firebaseConfig.firestoreDatabaseId;
+
+if (isStagingEnv && !isStagingDatabaseIsolated) {
+  console.warn(
+    '[Itqan Staging] Staging build is still pointing to the production Firebase database. Configure VITE_FIREBASE_PROJECT_ID / VITE_FIREBASE_DATABASE_ID for full isolation.'
+  );
+}
+
+const app = getApps().find((a) => a.name === '[DEFAULT]') || initializeApp(activeFirebaseConfig);
+
+export const db = getFirestore(app, activeFirebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -95,7 +130,7 @@ testConnection();
  */
 export async function createSecondaryAuthAccount(email: string, password: string): Promise<string> {
   const appName = `student-provision-${Date.now()}`;
-  const secondaryApp = initializeApp(firebaseConfig, appName);
+  const secondaryApp = initializeApp(activeFirebaseConfig, appName);
   const secondaryAuth = getAuth(secondaryApp);
   try {
     const cred = await createUserWithEmailAndPassword(secondaryAuth, email, password);

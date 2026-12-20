@@ -19,7 +19,6 @@ import {
   updateTeacherAccess,
   updateTeacherInvite,
 } from '../lib/firestoreService';
-import { AppReleaseManager } from './AppReleaseManager';
 import { BackupManager } from './BackupManager';
 import { StudentAccount, StudentAnswer, Submission, TeacherInvite, TeacherProfile } from '../types';
 import { formatArabicDateTime } from '../lib/utils';
@@ -40,7 +39,6 @@ import {
   Ban,
   Power,
   X,
-  Smartphone,
   RotateCcw,
   Database,
 } from 'lucide-react';
@@ -48,7 +46,7 @@ import {
 export function TeacherAdministration() {
   const { isAdmin } = useAuth();
   const [activeTab, setActiveTab] = useState<
-    'students' | 'submissions' | 'global_settings' | 'teachers' | 'app_release' | 'backup'
+    'students' | 'submissions' | 'global_settings' | 'teachers' | 'backup'
   >('students');
 
   return (
@@ -106,18 +104,6 @@ export function TeacherAdministration() {
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('app_release')}
-              className={`px-5 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors ${
-                activeTab === 'app_release'
-                  ? 'bg-sky-600 text-white'
-                  : 'text-sky-600 dark:text-sky-400 hover:bg-sky-500/10'
-              }`}
-            >
-              <Smartphone className="w-4 h-4" />
-              تحديث التطبيق
-            </button>
-            <button
-              type="button"
               onClick={() => setActiveTab('backup')}
               className={`px-5 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors ${
                 activeTab === 'backup'
@@ -136,7 +122,6 @@ export function TeacherAdministration() {
       {activeTab === 'submissions' && <SubmissionManagement />}
       {activeTab === 'global_settings' && <GlobalSettings />}
       {activeTab === 'teachers' && isAdmin && <TeacherAccessManagement />}
-      {activeTab === 'app_release' && isAdmin && <AppReleaseManager />}
       {activeTab === 'backup' && isAdmin && <BackupManager />}
     </div>
   );

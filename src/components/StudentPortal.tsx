@@ -69,15 +69,23 @@ export function StudentPortal() {
 
   async function checkForAppUpdate() {
     try {
-      const update = await checkLatestAndroidUpdate(true);
+      const update = await checkLatestAndroidUpdate(false);
       if (update) {
         setAndroidUpdate(update);
-        scheduleLocalNotification({
-          id: 99000 + update.latestVersionCode,
-          title: `تحديث جديد لتطبيق إتقان (${update.latestVersionName})`,
-          body: update.releaseNotes || 'اضغط لتحميل أحدث إصدار من التطبيق وتثبيته.',
-          extra: { type: 'app_update', downloadUrl: update.apkDownloadUrl },
-        }).catch(() => {});
+        const seenKey = `itqan_notified_apk_v_${update.channel}`;
+        const lastNotified = Number(localStorage.getItem(seenKey) || 0);
+        if (update.latestVersionCode > lastNotified) {
+          const sent = await scheduleLocalNotification({
+            id: 880000 + update.latestVersionCode,
+            title: `تحديث جديد لتطبيق إتقان (${update.latestVersionName})`,
+            body: update.releaseNotes || 'اضغط لتحميل أحدث إصدار من التطبيق وتثبيته.',
+            extra: { type: 'app_update', downloadUrl: update.apkDownloadUrl },
+            channelId: 'itqan_updates',
+          });
+          if (sent) {
+            localStorage.setItem(seenKey, String(update.latestVersionCode));
+          }
+        }
       } else {
         setAndroidUpdate(null);
       }

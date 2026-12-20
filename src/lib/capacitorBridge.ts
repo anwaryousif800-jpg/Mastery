@@ -4,6 +4,7 @@ import { Browser } from '@capacitor/browser';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { LocalNotifications } from '@capacitor/local-notifications';
+import { PushNotifications } from '@capacitor/push-notifications';
 import { SocialLogin } from '@capgo/capacitor-social-login';
 
 let socialLoginInitializedFor: string | null = null;
@@ -117,32 +118,83 @@ export function subscribeNotificationAction(
   };
 }
 
+export function subscribePushNotificationAction(
+  onAction: (data?: Record<string, unknown>) => void
+): () => void {
+  if (!Capacitor.isNativePlatform()) return () => {};
+  let removed = false;
+  const listenerPromise = PushNotifications.addListener(
+    'pushNotificationActionPerformed',
+    (event) => {
+      if (!removed) {
+        const data = (event?.notification?.data || undefined) as Record<string, unknown> | undefined;
+        onAction(data);
+      }
+    }
+  ).catch(() => null);
+
+  // Also ensure high-importance notification channel exists for incoming FCM messages
+  PushNotifications.createChannel({
+    id: 'itqan_updates',
+    name: 'تحديثات وتنبيهات إتقان',
+    description: 'إشعارات التحديث التلقائي للتطبيق والتنبيهات الهامة',
+    importance: 5,
+    visibility: 1,
+    vibration: true,
+  }).catch(() => {});
+
+  return () => {
+    removed = true;
+    listenerPromise.then((handle) => handle?.remove()).catch(() => {});
+  };
+}
+
+let updateChannelCreated = false;
+
 export async function scheduleLocalNotification(params: {
   id: number;
   title: string;
   body: string;
   extra?: Record<string, unknown>;
-}): Promise<void> {
+  channelId?: string;
+}): Promise<boolean> {
   const safeId = Math.abs(Math.floor(params.id)) % 2_000_000_000 || Math.floor(Date.now() % 1_000_000);
   if (Capacitor.isNativePlatform()) {
     try {
       const allowed = await requestNotificationPermission();
-      if (!allowed) return;
+      if (!allowed) return false;
+      const targetChannel = params.channelId || 'itqan_updates';
+      if (!updateChannelCreated) {
+        try {
+          await LocalNotifications.createChannel({
+            id: targetChannel,
+            name: 'تحديثات وتنبيهات إتقان',
+            description: 'إشعارات التحديث التلقائي للتطبيق والتنبيهات الهامة',
+            importance: 5,
+            visibility: 1,
+            vibration: true,
+          });
+          updateChannelCreated = true;
+        } catch {
+          // Ignore on platforms/versions where channel creation is unsupported
+        }
+      }
       await LocalNotifications.schedule({
         notifications: [
           {
             id: safeId,
             title: params.title,
             body: params.body,
+            channelId: targetChannel,
             extra: params.extra,
             schedule: { at: new Date(Date.now() + 250) },
           },
         ],
       });
+      return true;
     } catch {
-      // Ignore native notification failures gracefully
+      return false;
     }
-    return;
   }
 
   if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
@@ -157,10 +209,12 @@ export async function scheduleLocalNotification(params: {
           openExternalDownload(downloadUrl).catch(() => {});
         };
       }
+      return true;
     } catch {
-      // Ignore browser notification restrictions gracefully
+      return false;
     }
   }
+  return false;
 }
 
 export async function openExternalDownload(url: string): Promise<void> {

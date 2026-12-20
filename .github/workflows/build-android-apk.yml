@@ -35,7 +35,7 @@ on:
         default: '1.0.0'
         type: string
       releaseNotes:
-        description: 'ملاحظات التحديث التي ستظهر للطلاب'
+        description: 'ملاحظات التحديث التي ستظهر في الإشعار'
         required: false
         default: ''
         type: string
@@ -83,11 +83,13 @@ jobs:
             RELEASE_TAG="v${VERSION_NAME}-build.${VERSION_CODE}"
             RELEASE_NAME="إتقان ${VERSION_NAME} (إصدار ${VERSION_CODE})"
             IS_PRERELEASE="false"
+            FCM_TOPIC="itqan_updates_prod"
           else
             APP_ID="com.itqan.exams.staging"
             RELEASE_TAG="staging-v${VERSION_NAME}-${VERSION_CODE}"
             RELEASE_NAME="إتقان تجريبي / بروفا ${VERSION_NAME} (#${VERSION_CODE})"
             IS_PRERELEASE="true"
+            FCM_TOPIC="itqan_updates_staging"
           fi
 
           echo "target_env=$TARGET_ENV" >> "$GITHUB_OUTPUT"
@@ -97,6 +99,7 @@ jobs:
           echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "release_name=$RELEASE_NAME" >> "$GITHUB_OUTPUT"
           echo "is_prerelease=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "fcm_topic=$FCM_TOPIC" >> "$GITHUB_OUTPUT"
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -115,19 +118,37 @@ jobs:
 
       - name: Restore optional google-services.json
         env:
-          GOOGLE_SERVICES_B64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 }}
+          TARGET_ENV: ${{ steps.meta.outputs.target_env }}
+          PROD_GOOGLE_SERVICES_B64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 }}
+          STAGING_GOOGLE_SERVICES_B64: ${{ secrets.ANDROID_STAGING_GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
-          if [ -n "$GOOGLE_SERVICES_B64" ]; then
-            echo "$GOOGLE_SERVICES_B64" | base64 -d > android/app/google-services.json
-            echo "Restored android/app/google-services.json from secret."
+          SELECTED=""
+          if [ "$TARGET_ENV" = "staging" ] && [ -n "$STAGING_GOOGLE_SERVICES_B64" ]; then
+            SELECTED="$STAGING_GOOGLE_SERVICES_B64"
+            echo "Using isolated STAGING google-services.json"
+          elif [ -n "$PROD_GOOGLE_SERVICES_B64" ]; then
+            SELECTED="$PROD_GOOGLE_SERVICES_B64"
+            echo "Using ANDROID_GOOGLE_SERVICES_JSON_BASE64"
+          fi
+          if [ -n "$SELECTED" ]; then
+            echo "$SELECTED" | base64 -d > android/app/google-services.json
           fi
 
       - name: Build web assets & sync Capacitor
         env:
           TARGET_ENV: ${{ steps.meta.outputs.target_env }}
+          VITE_APP_ENV: ${{ steps.meta.outputs.target_env }}
           VITE_API_BASE_URL: ${{ steps.meta.outputs.target_env == 'production' && vars.VITE_API_BASE_URL_PROD || vars.VITE_API_BASE_URL_STAGING }}
           VITE_APP_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
           VITE_APP_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          VITE_FIREBASE_PROJECT_ID: ${{ steps.meta.outputs.target_env == 'staging' && vars.STAGING_FIREBASE_PROJECT_ID || vars.PROD_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_API_KEY: ${{ steps.meta.outputs.target_env == 'staging' && vars.STAGING_FIREBASE_API_KEY || vars.PROD_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ steps.meta.outputs.target_env == 'staging' && vars.STAGING_FIREBASE_AUTH_DOMAIN || vars.PROD_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ steps.meta.outputs.target_env == 'staging' && vars.STAGING_FIREBASE_STORAGE_BUCKET || vars.PROD_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ steps.meta.outputs.target_env == 'staging' && vars.STAGING_FIREBASE_MESSAGING_SENDER_ID || vars.PROD_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ steps.meta.outputs.target_env == 'staging' && vars.STAGING_FIREBASE_APP_ID || vars.PROD_FIREBASE_APP_ID }}
+          VITE_FIREBASE_DATABASE_ID: ${{ steps.meta.outputs.target_env == 'staging' && vars.STAGING_FIREBASE_DATABASE_ID || vars.PROD_FIREBASE_DATABASE_ID }}
+          VITE_FIREBASE_OAUTH_CLIENT_ID: ${{ steps.meta.outputs.target_env == 'staging' && vars.STAGING_FIREBASE_OAUTH_CLIENT_ID || vars.PROD_FIREBASE_OAUTH_CLIENT_ID }}
         run: |
           if [ "$TARGET_ENV" = "production" ]; then
             echo "Syncing Capacitor for PRODUCTION (com.itqan.exams)"
@@ -141,27 +162,51 @@ jobs:
             sed -i 's|<string name="custom_url_scheme">.*</string>|<string name="custom_url_scheme">com.itqan.exams.staging</string>|' android/app/src/main/res/values/strings.xml
           fi
 
-      - name: Configure release keystore & extract SHA-1 / SHA-256
+      - name: Configure persistent keystore & extract SHA-1 / SHA-256
         id: signing
         env:
           TARGET_ENV: ${{ steps.meta.outputs.target_env }}
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          PROD_KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PROD_KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          PROD_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          PROD_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          STAGING_KS_B64: ${{ secrets.ANDROID_STAGING_KEYSTORE_BASE64 }}
+          STAGING_KS_PASS: ${{ secrets.ANDROID_STAGING_KEYSTORE_PASSWORD }}
+          STAGING_KEY_ALIAS: ${{ secrets.ANDROID_STAGING_KEY_ALIAS }}
+          STAGING_KEY_PASS: ${{ secrets.ANDROID_STAGING_KEY_PASSWORD }}
         run: |
-          if [ "$TARGET_ENV" = "production" ] && [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/itqan-release.jks
+          KS_B64=""
+          KS_PASS=""
+          KEY_ALIAS=""
+          KEY_PASS=""
+
+          if [ "$TARGET_ENV" = "staging" ] && [ -n "$STAGING_KS_B64" ] && [ -n "$STAGING_KS_PASS" ] && [ -n "$STAGING_KEY_ALIAS" ] && [ -n "$STAGING_KEY_PASS" ]; then
+            KS_B64="$STAGING_KS_B64"
+            KS_PASS="$STAGING_KS_PASS"
+            KEY_ALIAS="$STAGING_KEY_ALIAS"
+            KEY_PASS="$STAGING_KEY_PASS"
+            echo "Using dedicated persistent STAGING keystore."
+          elif [ -n "$PROD_KS_B64" ] && [ -n "$PROD_KS_PASS" ] && [ -n "$PROD_KEY_ALIAS" ] && [ -n "$PROD_KEY_PASS" ]; then
+            KS_B64="$PROD_KS_B64"
+            KS_PASS="$PROD_KS_PASS"
+            KEY_ALIAS="$PROD_KEY_ALIAS"
+            KEY_PASS="$PROD_KEY_PASS"
+            echo "Using persistent ANDROID_KEYSTORE_BASE64 for $TARGET_ENV."
+          fi
+
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > android/app/itqan-release.jks
             cat > android/key.properties <<EOF
           storeFile=itqan-release.jks
-          storePassword=$ANDROID_KEYSTORE_PASSWORD
-          keyAlias=$ANDROID_KEY_ALIAS
-          keyPassword=$ANDROID_KEY_PASSWORD
+          storePassword=$KS_PASS
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASS
           EOF
-            echo "has_release_key=true" >> "$GITHUB_OUTPUT"
-            keytool -list -v -keystore android/app/itqan-release.jks -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" > /tmp/cert_info.txt 2>&1 || true
+            echo "has_persistent_key=true" >> "$GITHUB_OUTPUT"
+            keytool -list -v -keystore android/app/itqan-release.jks -storepass "$KS_PASS" -alias "$KEY_ALIAS" > /tmp/cert_info.txt 2>&1 || true
           else
-            echo "has_release_key=false" >> "$GITHUB_OUTPUT"
+            echo "has_persistent_key=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::No persistent keystore secret configured! Each CI run generates a different debug.keystore, which causes Android 'App not installed' when updating over an older APK and breaks SHA-1 Google Sign-In."
             DEBUG_KS="$HOME/.android/debug.keystore"
             if [ ! -f "$DEBUG_KS" ]; then
               mkdir -p "$HOME/.android"
@@ -183,16 +228,21 @@ jobs:
           APP_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
         run: |
           chmod +x android/gradlew
-          if [ "$TARGET_ENV" = "production" ] && [ "${{ steps.signing.outputs.has_release_key }}" = "true" ]; then
+          if [ "$TARGET_ENV" = "production" ] && [ "${{ steps.signing.outputs.has_persistent_key }}" = "true" ]; then
             (cd android && ./gradlew assembleRelease -PappId="$APP_ID" -PappVersionCode="$APP_VERSION_CODE" -PappVersionName="$APP_VERSION_NAME" --no-daemon)
             OUT_APK="itqan-production-v${APP_VERSION_NAME}-${APP_VERSION_CODE}.apk"
             cp android/app/build/outputs/apk/release/app-release.apk "$OUT_APK"
             echo "APK_MODE=signed-release" >> "$GITHUB_ENV"
+          elif [ "${{ steps.signing.outputs.has_persistent_key }}" = "true" ]; then
+            (cd android && ./gradlew assembleDebug -PappId="$APP_ID" -PappVersionCode="$APP_VERSION_CODE" -PappVersionName="$APP_VERSION_NAME" --no-daemon)
+            OUT_APK="itqan-${TARGET_ENV}-v${APP_VERSION_NAME}-${APP_VERSION_CODE}.apk"
+            cp android/app/build/outputs/apk/debug/app-debug.apk "$OUT_APK"
+            echo "APK_MODE=signed-persistent-debug" >> "$GITHUB_ENV"
           else
             (cd android && ./gradlew assembleDebug -PappId="$APP_ID" -PappVersionCode="$APP_VERSION_CODE" -PappVersionName="$APP_VERSION_NAME" --no-daemon)
             OUT_APK="itqan-${TARGET_ENV}-v${APP_VERSION_NAME}-${APP_VERSION_CODE}.apk"
             cp android/app/build/outputs/apk/debug/app-debug.apk "$OUT_APK"
-            echo "APK_MODE=debug" >> "$GITHUB_ENV"
+            echo "APK_MODE=ephemeral-debug" >> "$GITHUB_ENV"
           fi
           echo "APK_FILE=$OUT_APK" >> "$GITHUB_ENV"
 
@@ -228,8 +278,10 @@ jobs:
             BODY="${BODY}"$'\n'"[FORCE_UPDATE]"
           fi
           echo "$BODY" > /tmp/release_notes.txt
+          echo "clean_body=$BODY" >> "$GITHUB_OUTPUT"
 
       - name: Publish to GitHub Releases
+        id: release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.release_tag }}
@@ -238,6 +290,31 @@ jobs:
           prerelease: ${{ steps.meta.outputs.is_prerelease == 'true' }}
           files: ${{ env.APK_FILE }}
           make_latest: ${{ steps.meta.outputs.is_prerelease == 'false' }}
+
+      - name: Send real FCM background push notification
+        env:
+          TARGET_ENV: ${{ steps.meta.outputs.target_env }}
+          API_BASE: ${{ steps.meta.outputs.target_env == 'production' && vars.VITE_API_BASE_URL_PROD || vars.VITE_API_BASE_URL_STAGING }}
+          FCM_SERVICE_ACCOUNT_JSON: ${{ steps.meta.outputs.target_env == 'staging' && secrets.FIREBASE_STAGING_SERVICE_ACCOUNT_JSON || secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          FCM_TOPIC: ${{ steps.meta.outputs.fcm_topic }}
+          FCM_TITLE: "تحديث جديد لتطبيق إتقان (${{ steps.meta.outputs.version_name }})"
+          FCM_BODY: ${{ inputs.releaseNotes || 'اضغط هنا لتحميل أحدث نسخة من التطبيق وتثبيتها.' }}
+          FCM_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          FCM_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+        run: |
+          if [ -z "$FCM_SERVICE_ACCOUNT_JSON" ] || [ -z "$API_BASE" ]; then
+            echo "Skipping FCM push (configure FIREBASE_*_SERVICE_ACCOUNT_JSON and VITE_API_BASE_URL_* to send closed-app push notifications)."
+            exit 0
+          fi
+          DOWNLOAD_URL="${API_BASE%/}/api/app-update/latest?channel=${TARGET_ENV}"
+          LATEST_JSON=$(curl -sf "$DOWNLOAD_URL" || true)
+          ASSET_PATH=$(node -e "try{const d=JSON.parse(process.argv[1]);console.log(d.downloadUrl||'')}catch{}" "$LATEST_JSON")
+          if [ -n "$ASSET_PATH" ]; then
+            export FCM_DOWNLOAD_URL="${API_BASE%/}${ASSET_PATH}"
+            node scripts/send-release-push.mjs
+          else
+            echo "Could not resolve proxied APK downloadUrl from $DOWNLOAD_URL; skipped FCM push."
+          fi
 
       - name: Write build summary with SHA-1 / SHA-256
         run: |
@@ -248,13 +325,14 @@ jobs:
             echo "- **نوع التوقيع:** \`$APK_MODE\`"
             echo "- **رقم الإصدار:** \`${{ steps.meta.outputs.version_name }}\` (\`${{ steps.meta.outputs.version_code }}\`)"
             echo "- **الملف:** \`$APK_FILE\`"
+            echo "- **قناة الإشعارات (FCM Topic):** \`${{ steps.meta.outputs.fcm_topic }}\`"
             echo ""
             echo "#### بصمات التوقيع لتفعيل دخول Google داخل Firebase Console"
             echo "أضف هذه البصمات داخل **Firebase Console → Project Settings → Your apps → Android (${{ steps.meta.outputs.app_id }})**:"
             echo "- **SHA-1:** \`${{ steps.signing.outputs.sha1 }}\`"
             echo "- **SHA-256:** \`${{ steps.signing.outputs.sha256 }}\`"
-            if [ "${{ steps.meta.outputs.target_env }}" = "production" ] && [ "$APK_MODE" = "debug" ]; then
+            if [ "${{ steps.signing.outputs.has_persistent_key }}" != "true" ]; then
               echo ""
-              echo "> **تنبيه:** لتوقيع تحديثات الإنتاج بمفتاح واحد ثابت ومنع رسالة «التطبيق غير مثبت»، أضف أسرار التوقيع الأربعة في GitHub Secrets."
+              echo "> **هام جداً لمنع رسالة «التطبيق ليس مثبتاً»:** لم يتم ضبط مفتاح التوقيع الثابت (\`ANDROID_KEYSTORE_BASE64\` أو \`ANDROID_STAGING_KEYSTORE_BASE64\`)، لذلك يتولد مفتاح مؤقت مختلف في كل بناء. أضف الأسرار الأربعة في GitHub Secrets لكي تتثبت التحديثات فوق النسخة القديمة بدون حذفها ويثبت الـ SHA-1 لدخول Google."
             fi
           } >> "$GITHUB_STEP_SUMMARY"

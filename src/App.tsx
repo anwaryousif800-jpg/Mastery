@@ -12,8 +12,10 @@ import {
   openExternalDownload,
   requestNotificationPermission,
   scheduleLocalNotification,
+  subscribeNativeAppForeground,
   subscribeNativeBackButton,
   subscribeNotificationAction,
+  subscribePushNotificationAction,
 } from './lib/capacitorBridge';
 import { checkLatestAndroidUpdate } from './lib/appUpdates';
 import {
@@ -48,6 +50,7 @@ function AppShell() {
   });
   const tapCountRef = useRef(0);
   const tapTimerRef = useRef<number | null>(null);
+  const lastUpdateCheckRef = useRef(0);
   const location = useLocation();
   const navigate = useNavigate();
   const { role, teacherProfile, studentProfile } = useAuth();
@@ -96,35 +99,61 @@ function AppShell() {
     });
   }, [isExamView, location.pathname, navigate]);
 
-  // Native Android: ask notification permission once, handle tapping update notifications, and notify once per new release
+  // Native Android: real system/push notification tap-to-download & automatic update check (no in-app top banner)
   useEffect(() => {
-    const unsubscribeAction = subscribeNotificationAction((extra) => {
-      if (extra?.type === 'app_update' && typeof extra.downloadUrl === 'string') {
-        openExternalDownload(extra.downloadUrl).catch(() => {});
+    const handleNotificationData = (data?: Record<string, unknown>) => {
+      if (data?.type === 'app_update' && typeof data.downloadUrl === 'string') {
+        openExternalDownload(data.downloadUrl).catch(() => {});
       }
-    });
+    };
 
-    if (isNativeMobileApp()) {
-      requestNotificationPermission().catch(() => {});
-      checkLatestAndroidUpdate(false)
-        .then((update) => {
-          if (!update) return;
-          const seenKey = `itqan_notified_apk_v_${update.channel}`;
-          const lastNotified = Number(localStorage.getItem(seenKey) || 0);
-          if (update.latestVersionCode > lastNotified) {
-            localStorage.setItem(seenKey, String(update.latestVersionCode));
-            scheduleLocalNotification({
-              id: 880000 + update.latestVersionCode,
-              title: `تحديث جديد لتطبيق إتقان (${update.latestVersionName})`,
-              body: update.releaseNotes || 'اضغط هنا لتحميل أحدث نسخة من التطبيق وتثبيتها.',
-              extra: { type: 'app_update', downloadUrl: update.apkDownloadUrl },
-            }).catch(() => {});
-          }
-        })
-        .catch(() => {});
+    const unsubscribeLocalAction = subscribeNotificationAction(handleNotificationData);
+    const unsubscribePushAction = subscribePushNotificationAction(handleNotificationData);
+
+    if (!isNativeMobileApp()) {
+      return () => {
+        unsubscribeLocalAction();
+        unsubscribePushAction();
+      };
     }
 
-    return unsubscribeAction;
+    let cancelled = false;
+    const runUpdateCheck = async (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastUpdateCheckRef.current < 60_000) return;
+      lastUpdateCheckRef.current = now;
+
+      await requestNotificationPermission().catch(() => false);
+      const update = await checkLatestAndroidUpdate(false).catch(() => null);
+      if (cancelled || !update) return;
+
+      const seenKey = `itqan_notified_apk_v_${update.channel}`;
+      const lastNotified = Number(localStorage.getItem(seenKey) || 0);
+      if (update.latestVersionCode > lastNotified) {
+        const sent = await scheduleLocalNotification({
+          id: 880000 + update.latestVersionCode,
+          title: `تحديث جديد لتطبيق إتقان (${update.latestVersionName})`,
+          body: update.releaseNotes || 'اضغط هنا لتحميل أحدث نسخة من التطبيق وتثبيتها.',
+          extra: { type: 'app_update', downloadUrl: update.apkDownloadUrl },
+          channelId: 'itqan_updates',
+        });
+        if (sent) {
+          localStorage.setItem(seenKey, String(update.latestVersionCode));
+        }
+      }
+    };
+
+    runUpdateCheck(true);
+    const unsubscribeForeground = subscribeNativeAppForeground(() => {
+      runUpdateCheck(false);
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribeLocalAction();
+      unsubscribePushAction();
+      unsubscribeForeground();
+    };
   }, []);
 
   // Secret 5-tap trigger on brand logo opens the hidden teacher login

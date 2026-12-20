@@ -16,6 +16,7 @@ import {
   serverTimestamp,
 } from 'firebase/firestore';
 import {
+  activeFirebaseConfig,
   auth,
   db,
   googleProvider,
@@ -29,7 +30,6 @@ import {
   nativeGoogleSignIn,
   nativeGoogleSignOut,
 } from '../lib/capacitorBridge';
-import firebaseConfig from '../../firebase-applet-config.json';
 
 export type AuthRole = 'teacher' | 'student' | null;
 
@@ -251,15 +251,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     let firebaseUser: User;
     if (isNativeMobileApp()) {
       try {
-        const tokens = await nativeGoogleSignIn(firebaseConfig.oAuthClientId || '');
+        const tokens = await nativeGoogleSignIn(activeFirebaseConfig.oAuthClientId || '');
         const credential = GoogleAuthProvider.credential(tokens.idToken, tokens.accessToken);
         const cred = await signInWithCredential(auth, credential);
         firebaseUser = cred.user;
       } catch (err: unknown) {
         const raw = err instanceof Error ? err.message : String(err || '');
-        if (raw.includes('DEVELOPER_ERROR') || raw.includes('10:') || raw.includes('code 10')) {
+        if (
+          raw.includes('[16]') ||
+          raw.includes('reauth failed') ||
+          raw.includes('DEVELOPER_ERROR') ||
+          raw.includes('10:') ||
+          raw.includes('code 10')
+        ) {
           throw new Error(
-            'يلزم إضافة بصمة SHA-1 لملف توقيع التطبيق داخل إعدادات تطبيق الأندرويد في Firebase Console لتفعيل دخول Google على الهاتف.'
+            'فشل التحقق من حساب Google على الهاتف: تأكد من إضافة هذا التطبيق (com.itqan.exams.staging لنسخة البروفا أو com.itqan.exams للأصلية) مع بصمة SHA-1 الثابتة لنفس مفتاح التوقيع داخل Firebase Console، ثم أعد تثبيت آخر APK.'
           );
         }
         throw err instanceof Error

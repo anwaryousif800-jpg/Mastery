@@ -20,10 +20,12 @@ firebase deploy --only firestore:rules
 ```
 
 ## 4. التراجع عن تحديث تطبيق أندرويد (APK)
-- لا يمكن للنظام تثبيت إصدار `versionCode` أقل فوق إصدار أعلى مباشرة.
-- لذلك إذا ظهر خلل في إصدار أندرويد:
-  1. عدّل `latestVersionCode` / `latestVersionName` في تبويب **تحديث التطبيق** إلى الإصدار المستقر الجديد (مع بناء إصدار إصلاح `hotfix` برقم `versionCode` أعلى وموقّع بنفس مفتاح `itqan-release.jks`).
-  2. أوقف `forceUpdate` مؤقتاً إن لزم لمنع تعطّل الطلاب.
+- لا يسمح أندرويد بتثبيت `versionCode` أقل فوق إصدار أعلى مباشرةً.
+- **التراجع التلقائي لنسخة البروفا (Staging Rollback):**
+  1. افتح GitHub > تبويب **Actions** > **`Rollback Staging (Prova) APK`**.
+  2. اضغط **Run workflow** واكتب وسم النسخة السابقة السليمة (مثل `staging-v1.0.0-4`).
+  3. يعيد النظام بناء تلك النسخة تلقائياً برقم `versionCode` أعلى، وبنفس مفتاح التوقيع الثابت، وينشرها في **Releases** مع إرسال إشعار FCM فوري لهواتف البروفا.
+- **التراجع عن النسخة الأصلية (Production):** ابنِ آخر كود مستقر برقم `versionCode` أعلى وموقّع بنفس `ANDROID_KEYSTORE_BASE64` عبر `Build Android APK & Publish Release`.
 
 ## 5. النسخ الاحتياطي واستعادة البيانات (Backup & Restore)
 - **تصدير نسخة احتياطية يدوية أو مجدولة من Firestore**:
