@@ -322,6 +322,10 @@ jobs:
           fi
 
       - name: Write build summary with SHA-1 / SHA-256
+        env:
+          HAS_API_BASE: ${{ (steps.meta.outputs.target_env == 'production' && vars.VITE_API_BASE_URL_PROD != '') || (steps.meta.outputs.target_env == 'staging' && vars.VITE_API_BASE_URL_STAGING != '') }}
+          HAS_GS_JSON: ${{ (steps.meta.outputs.target_env == 'production' && secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 != '') || (steps.meta.outputs.target_env == 'staging' && (secrets.ANDROID_STAGING_GOOGLE_SERVICES_JSON_BASE64 != '' || secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 != '')) }}
+          HAS_FCM_SA: ${{ (steps.meta.outputs.target_env == 'production' && secrets.FIREBASE_SERVICE_ACCOUNT_JSON != '') || (steps.meta.outputs.target_env == 'staging' && secrets.FIREBASE_STAGING_SERVICE_ACCOUNT_JSON != '') }}
         run: |
           {
             echo "### تم بناء تطبيق أندرويد (APK) ونشره في GitHub Releases"
@@ -331,6 +335,12 @@ jobs:
             echo "- **رقم الإصدار:** \`${{ steps.meta.outputs.version_name }}\` (\`${{ steps.meta.outputs.version_code }}\`)"
             echo "- **الملف:** \`$APK_FILE\`"
             echo "- **قناة الإشعارات (FCM Topic):** \`${{ steps.meta.outputs.fcm_topic }}\`"
+            echo ""
+            echo "#### حالة إعدادات التحديث التلقائي والإشعارات (بدون عرض أي أسرار)"
+            if [ "${{ steps.signing.outputs.has_persistent_key }}" = "true" ]; then echo "- ✅ مفتاح التوقيع الثابت (Keystore)"; else echo "- ❌ مفتاح التوقيع الثابت (\`ANDROID_KEYSTORE_BASE64\` / \`ANDROID_STAGING_KEYSTORE_BASE64\`) — غير مضاف"; fi
+            if [ "$HAS_API_BASE" = "true" ]; then echo "- ✅ رابط الخادم (\`VITE_API_BASE_URL_*\`)"; else echo "- ❌ رابط الخادم (\`VITE_API_BASE_URL_STAGING\` / \`VITE_API_BASE_URL_PROD\`) — غير مضاف"; fi
+            if [ "$HAS_GS_JSON" = "true" ]; then echo "- ✅ ملف \`google-services.json\`"; else echo "- ❌ ملف \`google-services.json\` (\`ANDROID_*_GOOGLE_SERVICES_JSON_BASE64\`) — غير مضاف"; fi
+            if [ "$HAS_FCM_SA" = "true" ]; then echo "- ✅ إشعارات الخلفية FCM (\`FIREBASE_*_SERVICE_ACCOUNT_JSON\`)"; else echo "- ❌ إشعارات الخلفية FCM (\`FIREBASE_*_SERVICE_ACCOUNT_JSON\`) — غير مضاف"; fi
             echo ""
             echo "#### بصمات التوقيع لتفعيل دخول Google داخل Firebase Console"
             echo "أضف هذه البصمات داخل **Firebase Console → Project Settings → Your apps → Android (${{ steps.meta.outputs.app_id }})**:"

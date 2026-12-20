@@ -276,8 +276,12 @@ async function startServer() {
   // Secure Android App Update Proxy (Private GitHub Releases)
   // Streams APK directly so students never see the GitHub repo URL.
   // ============================================
+  const DEFAULT_GITHUB_RELEASES_REPO = 'anwaryousif800-jpg/Mastery';
+
   function getGitHubReleasesConfig() {
-    const repo = String(process.env.GITHUB_RELEASES_REPO || process.env.GITHUB_REPO || '')
+    const repo = String(
+      process.env.GITHUB_RELEASES_REPO || process.env.GITHUB_REPO || DEFAULT_GITHUB_RELEASES_REPO
+    )
       .trim()
       .replace(/^https?:\/\/github\.com\//i, '')
       .replace(/\/+$/, '');
