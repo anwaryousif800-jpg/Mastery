@@ -218,6 +218,11 @@ jobs:
             echo "has_persistent_key=true" >> "$GITHUB_OUTPUT"
             echo "keystore_source=github-secret" >> "$GITHUB_OUTPUT"
             keytool -list -v -keystore android/app/itqan-release.jks -storepass "$KS_PASS" -alias "$KEY_ALIAS" > /tmp/cert_info.txt 2>&1 || true
+          elif [ "$TARGET_ENV" = "staging" ] && [ -f "android/app/staging-debug.p12" ]; then
+            echo "has_persistent_key=false" >> "$GITHUB_OUTPUT"
+            echo "keystore_source=fixed-repo-staging-debug" >> "$GITHUB_OUTPUT"
+            echo "Using permanent fixed staging debug keystore: android/app/staging-debug.p12"
+            keytool -list -v -keystore android/app/staging-debug.p12 -storetype PKCS12 -storepass android -alias androiddebugkey > /tmp/cert_info.txt 2>&1 || true
           else
             echo "has_persistent_key=false" >> "$GITHUB_OUTPUT"
             echo "::warning::No persistent keystore secret configured! Using cached debug.keystore fallback (GitHub caches expire after 7 days of inactivity)."
@@ -257,6 +262,11 @@ jobs:
             OUT_APK="itqan-${TARGET_ENV}-v${APP_VERSION_NAME}-${APP_VERSION_CODE}.apk"
             cp android/app/build/outputs/apk/debug/app-debug.apk "$OUT_APK"
             echo "APK_MODE=signed-persistent-debug" >> "$GITHUB_ENV"
+          elif [ "$TARGET_ENV" = "staging" ] && [ -f "android/app/staging-debug.p12" ]; then
+            (cd android && ./gradlew assembleDebug -PappId="$APP_ID" -PappVersionCode="$APP_VERSION_CODE" -PappVersionName="$APP_VERSION_NAME" --no-daemon)
+            OUT_APK="itqan-${TARGET_ENV}-v${APP_VERSION_NAME}-${APP_VERSION_CODE}.apk"
+            cp android/app/build/outputs/apk/debug/app-debug.apk "$OUT_APK"
+            echo "APK_MODE=fixed-staging-debug" >> "$GITHUB_ENV"
           else
             (cd android && ./gradlew assembleDebug -PappId="$APP_ID" -PappVersionCode="$APP_VERSION_CODE" -PappVersionName="$APP_VERSION_NAME" --no-daemon)
             OUT_APK="itqan-${TARGET_ENV}-v${APP_VERSION_NAME}-${APP_VERSION_CODE}.apk"

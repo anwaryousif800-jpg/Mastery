@@ -251,30 +251,59 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (!isNativeMobileApp() || role !== 'student' || !studentProfile) return;
-    const syncStudentToken = (firebaseUser: User | null) => {
-      if (!firebaseUser || firebaseUser.uid !== studentProfile.uid) return;
-      firebaseUser
-        .getIdToken()
-        .then((idToken) => {
-          const refreshToken =
-            (firebaseUser as unknown as { refreshToken?: string }).refreshToken || '';
-          return syncBackgroundNotificationConfig({
-            apiBaseUrl: String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '') || undefined,
-            teacherId: studentProfile.teacherId,
-            studentUid: studentProfile.uid,
-            firebaseProjectId: activeFirebaseConfig.projectId,
-            firebaseDatabaseId: activeFirebaseConfig.firestoreDatabaseId,
-            firebaseApiKey: activeFirebaseConfig.apiKey,
-            idToken,
-            refreshToken,
-          });
-        })
-        .catch(() => {});
-    };
-    syncStudentToken(auth.currentUser);
-    return onIdTokenChanged(auth, syncStudentToken);
-  }, [role, studentProfile]);
+    if (!isNativeMobileApp()) return;
+    if (role === 'student' && studentProfile) {
+      const syncStudentToken = (firebaseUser: User | null) => {
+        if (!firebaseUser || firebaseUser.uid !== studentProfile.uid) return;
+        firebaseUser
+          .getIdToken()
+          .then((idToken) => {
+            const refreshToken =
+              (firebaseUser as unknown as { refreshToken?: string }).refreshToken || '';
+            return syncBackgroundNotificationConfig({
+              apiBaseUrl: String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '') || undefined,
+              userRole: 'student',
+              userUid: studentProfile.uid,
+              teacherId: studentProfile.teacherId,
+              studentUid: studentProfile.uid,
+              firebaseProjectId: activeFirebaseConfig.projectId,
+              firebaseDatabaseId: activeFirebaseConfig.firestoreDatabaseId,
+              firebaseApiKey: activeFirebaseConfig.apiKey,
+              idToken,
+              refreshToken,
+            });
+          })
+          .catch(() => {});
+      };
+      syncStudentToken(auth.currentUser);
+      return onIdTokenChanged(auth, syncStudentToken);
+    }
+    if (role === 'teacher' && teacherProfile) {
+      const syncTeacherToken = (firebaseUser: User | null) => {
+        if (!firebaseUser || firebaseUser.uid !== teacherProfile.uid) return;
+        firebaseUser
+          .getIdToken()
+          .then((idToken) => {
+            const refreshToken =
+              (firebaseUser as unknown as { refreshToken?: string }).refreshToken || '';
+            return syncBackgroundNotificationConfig({
+              apiBaseUrl: String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '') || undefined,
+              userRole: 'teacher',
+              userUid: teacherProfile.uid,
+              teacherId: teacherProfile.uid,
+              firebaseProjectId: activeFirebaseConfig.projectId,
+              firebaseDatabaseId: activeFirebaseConfig.firestoreDatabaseId,
+              firebaseApiKey: activeFirebaseConfig.apiKey,
+              idToken,
+              refreshToken,
+            });
+          })
+          .catch(() => {});
+      };
+      syncTeacherToken(auth.currentUser);
+      return onIdTokenChanged(auth, syncTeacherToken);
+    }
+  }, [role, studentProfile, teacherProfile]);
 
   async function signInTeacherWithGoogle(): Promise<TeacherProfile> {
     let firebaseUser: User;

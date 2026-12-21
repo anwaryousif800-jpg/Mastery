@@ -3,16 +3,31 @@ import { useAuth } from '../contexts/AuthContext';
 import {
   createAppNotification,
   deleteAppNotification,
+  fetchInboxNotificationsForTeacher,
   fetchNotificationsForTeacher,
   fetchStudentsForTeacher,
 } from '../lib/firestoreService';
+import { seedBackgroundSeenNotificationIds } from '../lib/capacitorBridge';
 import { AppNotification, StudentAccount } from '../types';
 import { formatArabicDateTime } from '../lib/utils';
-import { Bell, Send, Trash2, Users, AlertCircle, CheckCircle2 } from 'lucide-react';
+import {
+  Bell,
+  Send,
+  Trash2,
+  Users,
+  AlertCircle,
+  CheckCircle2,
+  Globe,
+  GraduationCap,
+  Inbox,
+} from 'lucide-react';
+
+export const TEACHER_SEEN_NOTIFS_KEY = 'itqan_teacher_seen_notifications';
 
 export function NotificationsManager() {
-  const { teacherProfile } = useAuth();
+  const { teacherProfile, isRootAdmin } = useAuth();
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [inbox, setInbox] = useState<AppNotification[]>([]);
   const [students, setStudents] = useState<StudentAccount[]>([]);
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
@@ -23,7 +38,7 @@ export function NotificationsManager() {
   const [body, setBody] = useState('');
   const [subject, setSubject] = useState('');
   const [priority, setPriority] = useState<'normal' | 'important' | 'urgent'>('normal');
-  const [targetType, setTargetType] = useState<'all' | 'selected'>('all');
+  const [targetType, setTargetType] = useState<AppNotification['targetType']>('all');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   useEffect(() => {
@@ -36,15 +51,44 @@ export function NotificationsManager() {
     if (!teacherProfile) return;
     setLoading(true);
     try {
-      // Strictly isolated to the current teacher's own students & notifications
-      const [notifList, studentList] = await Promise.all([
+      // Sent notifications & students are strictly isolated to the current teacher.
+      // Inbox fetches only Root Admin global broadcasts targeting teachers/everyone.
+      const [notifList, studentList, inboxList] = await Promise.all([
         fetchNotificationsForTeacher(teacherProfile.uid),
         fetchStudentsForTeacher(teacherProfile.uid, false),
+        fetchInboxNotificationsForTeacher().catch(() => [] as AppNotification[]),
       ]);
       setNotifications(notifList);
       setStudents(studentList);
+      setInbox(inboxList);
+
+      const inboxIds = inboxList.map((n) => n.id);
+      try {
+        localStorage.setItem(
+          `${TEACHER_SEEN_NOTIFS_KEY}_${teacherProfile.uid}`,
+          JSON.stringify(inboxIds)
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
+      seedBackgroundSeenNotificationIds(teacherProfile.uid, inboxIds, true).catch(() => {});
     } finally {
       setLoading(false);
+    }
+  }
+
+  function formatAudienceLabel(n: AppNotification): string {
+    switch (n.targetType) {
+      case 'global_all':
+        return 'إلى جميع مستخدمي التطبيق (الطلاب والمعلمين)';
+      case 'global_teachers':
+        return 'إلى جميع المعلمين';
+      case 'global_students':
+        return 'إلى جميع طلاب المنصة';
+      case 'selected':
+        return `إلى ${n.targetStudentIds.length} طالب محدد`;
+      default:
+        return 'إلى جميع طلابك';
     }
   }
 
@@ -58,6 +102,17 @@ export function NotificationsManager() {
       setError('يرجى إدخال عنوان الإشعار ونص الرسالة.');
       return;
     }
+
+    const isGlobal =
+      targetType === 'global_all' ||
+      targetType === 'global_teachers' ||
+      targetType === 'global_students';
+
+    if (isGlobal && !isRootAdmin) {
+      setError('إرسال الإشعارات العامة لجميع مستخدمي التطبيق متاح للمسؤول الرئيسي فقط.');
+      return;
+    }
+
     if (targetType === 'selected' && selectedIds.length === 0) {
       setError('يرجى اختيار طالب واحد على الأقل لإرسال الإشعار إليه.');
       return;
@@ -76,19 +131,31 @@ export function NotificationsManager() {
         targetType,
         targetStudentIds: targetType === 'selected' ? selectedIds : [],
       });
+
+      const sentTarget = targetType;
+      const sentCount = selectedIds.length;
+
       setTitle('');
       setBody('');
       setSubject('');
       setPriority('normal');
       setTargetType('all');
       setSelectedIds([]);
-      setSuccess(
-        students.length === 0
-          ? 'تم حفظ الإشعار في السجل، لكن لا يوجد طلاب مسجلون في قائمتك حالياً لاستلامه.'
-          : targetType === 'all'
-            ? `تم إرسال الإشعار إلى جميع طلابك (${students.length}) وسيصل كإشعار خارج التطبيق خلال ثوانٍ.`
-            : `تم إرسال الإشعار إلى (${selectedIds.length}) طالب محدد وسيصل كإشعار خارج التطبيق خلال ثوانٍ.`
-      );
+
+      if (sentTarget === 'global_all') {
+        setSuccess('تم إرسال الإشعار العام إلى جميع مستخدمي التطبيق (الطلاب والمعلمين) وسيصل خارج التطبيق خلال ثوانٍ.');
+      } else if (sentTarget === 'global_teachers') {
+        setSuccess('تم إرسال الإشعار إلى جميع المعلمين وسيصل كإشعار خارج التطبيق خلال ثوانٍ.');
+      } else if (sentTarget === 'global_students') {
+        setSuccess('تم إرسال الإشعار إلى جميع طلاب المنصة وسيصل كإشعار خارج التطبيق خلال ثوانٍ.');
+      } else if (students.length === 0) {
+        setSuccess('تم حفظ الإشعار في السجل، لكن لا يوجد طلاب مسجلون في قائمتك حالياً لاستلامه.');
+      } else if (sentTarget === 'all') {
+        setSuccess(`تم إرسال الإشعار إلى جميع طلابك (${students.length}) وسيصل كإشعار خارج التطبيق خلال ثوانٍ.`);
+      } else {
+        setSuccess(`تم إرسال الإشعار إلى (${sentCount}) طالب محدد وسيصل كإشعار خارج التطبيق خلال ثوانٍ.`);
+      }
+
       await loadData();
     } catch (err: unknown) {
       setError((err as Error)?.message || 'تعذر إرسال الإشعار.');
@@ -107,6 +174,11 @@ export function NotificationsManager() {
     new Set(students.map((s) => s.subjectTag).filter(Boolean) as string[])
   ).sort();
 
+  const isGlobalSelected =
+    targetType === 'global_all' ||
+    targetType === 'global_teachers' ||
+    targetType === 'global_students';
+
   return (
     <div className="space-y-6">
       <form onSubmit={handleSend} className="glass-panel rounded-3xl p-6 sm:p-8 space-y-5">
@@ -116,10 +188,12 @@ export function NotificationsManager() {
           </div>
           <div>
             <h1 className="text-xl font-extrabold text-slate-900 dark:text-white">
-              إرسال إشعار للطلاب
+              {isRootAdmin ? 'إرسال إشعار عام أو لطلابك' : 'إرسال إشعار لطلابك'}
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              يصل الإشعار كإشعار خارج التطبيق فقط للأجهزة المسجلة بحسابات طلابك (وليس لحساب المعلم نفسه).
+              {isRootAdmin
+                ? 'بصفتك المسؤول الرئيسي، يمكنك إرسال الإشعارات لجميع المستخدمين (الطلاب والمعلمين) أو لطلابك فقط.'
+                : 'يصل الإشعار كإشعار خارج التطبيق فقط للأجهزة المسجلة بحسابات طلابك.'}
             </p>
           </div>
         </div>
@@ -190,7 +264,11 @@ export function NotificationsManager() {
             required
             rows={4}
             maxLength={1500}
-            placeholder="اكتب الرسالة التي ستظهر للطلاب..."
+            placeholder={
+              isGlobalSelected
+                ? 'اكتب الرسالة العامة التي ستصل للمستهدفين داخل وخارج التطبيق...'
+                : 'اكتب الرسالة التي ستظهر لطلابك...'
+            }
             value={body}
             onChange={(e) => setBody(e.target.value)}
             className="glass-input px-4 py-3 rounded-xl text-sm"
@@ -199,7 +277,7 @@ export function NotificationsManager() {
 
         <div className="space-y-3">
           <label className="text-xs font-bold text-slate-600 dark:text-slate-300 block">
-            المستلمون ({students.length} طالب مسجل معك)
+            {isGlobalSelected ? 'نطاق الإشعار العام' : `المستلمون (${students.length} طالب مسجل معك)`}
           </label>
           <div className="flex flex-wrap gap-2">
             <button
@@ -225,6 +303,47 @@ export function NotificationsManager() {
             >
               طلاب محددون ({selectedIds.length})
             </button>
+
+            {isRootAdmin && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setTargetType('global_all')}
+                  className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors ${
+                    targetType === 'global_all'
+                      ? 'bg-indigo-600 text-white'
+                      : 'glass-surface text-indigo-600 dark:text-indigo-300 border border-indigo-500/25'
+                  }`}
+                >
+                  <Globe className="w-3.5 h-3.5" />
+                  جميع مستخدمي التطبيق (الطلاب والمعلمين)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTargetType('global_teachers')}
+                  className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors ${
+                    targetType === 'global_teachers'
+                      ? 'bg-teal-600 text-white'
+                      : 'glass-surface text-teal-600 dark:text-teal-300 border border-teal-500/25'
+                  }`}
+                >
+                  <GraduationCap className="w-3.5 h-3.5" />
+                  جميع المعلمين
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTargetType('global_students')}
+                  className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors ${
+                    targetType === 'global_students'
+                      ? 'bg-amber-600 text-white'
+                      : 'glass-surface text-amber-600 dark:text-amber-300 border border-amber-500/25'
+                  }`}
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  جميع طلاب المنصة
+                </button>
+              </>
+            )}
           </div>
 
           {targetType === 'selected' && (
@@ -266,6 +385,44 @@ export function NotificationsManager() {
           {sending ? 'جاري الإرسال...' : 'إرسال الإشعار الآن'}
         </button>
       </form>
+
+      {inbox.length > 0 && (
+        <div className="glass-panel rounded-3xl p-6 space-y-4">
+          <h2 className="text-base font-extrabold text-slate-900 dark:text-white border-b border-slate-200/70 dark:border-white/[0.10] pb-3 flex items-center gap-2">
+            <Inbox className="w-4 h-4 text-indigo-500" />
+            إشعارات الإدارة الرئيسية ({inbox.length})
+          </h2>
+          <div className="space-y-3">
+            {inbox.map((n) => (
+              <div
+                key={n.id}
+                className="glass-surface rounded-2xl p-4 space-y-1 border border-indigo-500/20"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="font-bold text-sm text-slate-900 dark:text-white">{n.title}</h3>
+                  <span
+                    className={`text-[11px] font-bold ${
+                      n.priority === 'urgent'
+                        ? 'text-red-500'
+                        : n.priority === 'important'
+                          ? 'text-amber-500'
+                          : 'text-slate-400'
+                    }`}
+                  >
+                    · {n.priority === 'urgent' ? 'عاجل' : n.priority === 'important' ? 'مهم' : 'عادي'}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-wrap">
+                  {n.body}
+                </p>
+                <p className="text-[11px] text-slate-400 tabular-nums">
+                  من: {n.senderName} · {formatArabicDateTime(n.createdAt)}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="glass-panel rounded-3xl p-6 space-y-4">
         <h2 className="text-base font-extrabold text-slate-900 dark:text-white border-b border-slate-200/70 dark:border-white/[0.10] pb-3">
@@ -309,20 +466,22 @@ export function NotificationsManager() {
                     {n.body}
                   </p>
                   <p className="text-[11px] text-slate-400 tabular-nums">
-                    {n.targetType === 'all'
-                      ? 'إلى جميع الطلاب'
-                      : `إلى ${n.targetStudentIds.length} طالب`}{' '}
-                    · {formatArabicDateTime(n.createdAt)}
+                    {formatAudienceLabel(n)} · {formatArabicDateTime(n.createdAt)}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleDelete(n.id)}
-                  className="p-2 rounded-xl text-slate-400 hover:text-red-500 hover:bg-red-500/10 shrink-0"
-                  title="حذف الإشعار"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                {(isRootAdmin ||
+                  (n.targetType !== 'global_all' &&
+                    n.targetType !== 'global_teachers' &&
+                    n.targetType !== 'global_students')) && (
+                  <button
+                    type="button"
+                    onClick={() => handleDelete(n.id)}
+                    className="p-2 rounded-xl text-slate-400 hover:text-red-500 hover:bg-red-500/10 shrink-0"
+                    title="حذف الإشعار"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
               </div>
             ))}
           </div>
@@ -331,3 +490,4 @@ export function NotificationsManager() {
     </div>
   );
 }
+

@@ -575,7 +575,7 @@
         },
         "targetType": {
           "type": "string",
-          "enum": ["all", "selected"]
+          "enum": ["all", "selected", "global_all", "global_teachers", "global_students"]
         },
         "targetTeacherKey": {
           "type": "string",

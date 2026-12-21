@@ -29,10 +29,26 @@ public class ItqanPrefsPlugin extends Plugin {
         if (apiBaseUrl != null && !apiBaseUrl.trim().isEmpty()) {
             editor.putString("apiBaseUrl", apiBaseUrl.trim());
         }
+        String userRole = call.getString("userRole");
+        if (userRole != null && !userRole.trim().isEmpty()) {
+            editor.putString("userRole", userRole.trim());
+        }
+        String userUid = call.getString("userUid");
+        if (userUid != null && !userUid.trim().isEmpty()) {
+            editor.putString("userUid", userUid.trim());
+        }
         String teacherId = call.getString("teacherId");
         if (teacherId != null) editor.putString("teacherId", teacherId.trim());
         String studentUid = call.getString("studentUid");
-        if (studentUid != null) editor.putString("studentUid", studentUid.trim());
+        if (studentUid != null) {
+            editor.putString("studentUid", studentUid.trim());
+            if ((userUid == null || userUid.trim().isEmpty()) && !studentUid.trim().isEmpty()) {
+                editor.putString("userUid", studentUid.trim());
+            }
+            if ((userRole == null || userRole.trim().isEmpty()) && !studentUid.trim().isEmpty()) {
+                editor.putString("userRole", "student");
+            }
+        }
         String firebaseProjectId = call.getString("firebaseProjectId");
         if (firebaseProjectId != null) editor.putString("firebaseProjectId", firebaseProjectId.trim());
         String firebaseDatabaseId = call.getString("firebaseDatabaseId");
@@ -84,6 +100,8 @@ public class ItqanPrefsPlugin extends Plugin {
     public void clearSession(PluginCall call) {
         SharedPreferences prefs = getContext().getSharedPreferences(ItqanNotificationService.PREFS_NAME, Context.MODE_PRIVATE);
         prefs.edit()
+            .remove("userRole")
+            .remove("userUid")
             .remove("teacherId")
             .remove("studentUid")
             .remove("idToken")

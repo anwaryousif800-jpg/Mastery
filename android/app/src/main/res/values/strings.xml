@@ -4,5 +4,6 @@
     <string name="title_activity_main">إتقان</string>
     <string name="package_name">com.itqan.exams</string>
     <string name="custom_url_scheme">com.itqan.exams</string>
-    <string name="itqan_api_base_url"></string>
+    <string name="itqan_api_base_url">https://ais-pre-ihujh5qr7fq23dsdeh2svz-18020495883.europe-west1.run.app</string>
+    <string name="itqan_github_releases_repo">anwaryousif800-jpg/Mastery</string>
 </resources>

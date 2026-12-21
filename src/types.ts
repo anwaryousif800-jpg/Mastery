@@ -144,7 +144,7 @@ export interface AppNotification {
   body: string;
   subject?: string;
   priority: 'normal' | 'important' | 'urgent';
-  targetType: 'all' | 'selected';
+  targetType: 'all' | 'selected' | 'global_all' | 'global_teachers' | 'global_students';
   targetTeacherKey?: string;
   targetStudentIds: string[];
   createdAt: string;

@@ -148,6 +148,8 @@ jobs:
           keyAlias=$KEY_ALIAS
           keyPassword=$KEY_PASS
           EOF
+          elif [ -f "android/app/staging-debug.p12" ]; then
+            echo "Using permanent fixed staging debug keystore: android/app/staging-debug.p12"
           else
             echo "::warning::No persistent keystore secret set; using cached debug.keystore fallback (cache-hit=${{ steps.ks_cache.outputs.cache-hit }})."
             DEBUG_KS="$HOME/.android/debug.keystore"

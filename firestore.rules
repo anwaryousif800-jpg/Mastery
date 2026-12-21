@@ -281,7 +281,7 @@ service cloud.firestore {
         && data.body is string && data.body.size() >= 1 && data.body.size() <= 1500
         && (!('subject' in data) || (data.subject is string && data.subject.size() <= 100))
         && data.priority in ['normal', 'important', 'urgent']
-        && data.targetType in ['all', 'selected']
+        && data.targetType in ['all', 'selected', 'global_all', 'global_teachers', 'global_students']
         && (!('targetTeacherKey' in data) || (data.targetTeacherKey is string && data.targetTeacherKey.size() <= 160))
         && data.targetStudentIds is list && data.targetStudentIds.size() <= 500
         && data.createdAt is timestamp;
@@ -637,6 +637,8 @@ service cloud.firestore {
     match /notifications/{notificationId} {
       allow get: if isValidId(notificationId) && (
         (isTeacher() && (existing().teacherId == request.auth.uid || isAdmin()))
+        || (isTeacher() && existing().targetTeacherKey in ['GLOBAL_ALL', 'GLOBAL_TEACHERS'])
+        || (isStudent() && existing().targetTeacherKey in ['GLOBAL_ALL', 'GLOBAL_STUDENTS'])
         || (
           isStudent()
           && existing().teacherId == studentTeacherId()
@@ -644,14 +646,10 @@ service cloud.firestore {
         )
       );
       allow list: if (isTeacher() && (isAdmin() || existing().teacherId == request.auth.uid))
-        || (
-          isStudent()
-          && existing().targetTeacherKey == (studentTeacherId() + '_all')
-        )
-        || (
-          isStudent()
-          && request.auth.uid in existing().targetStudentIds
-        );
+        || (isTeacher() && existing().targetTeacherKey in ['GLOBAL_ALL', 'GLOBAL_TEACHERS'])
+        || (isStudent() && existing().targetTeacherKey == (studentTeacherId() + '_all'))
+        || (isStudent() && existing().targetTeacherKey in ['GLOBAL_ALL', 'GLOBAL_STUDENTS'])
+        || (isStudent() && request.auth.uid in existing().targetStudentIds);
       allow create: if isTeacher()
         && isValidId(notificationId)
         && isValidNotification(incoming())
@@ -660,10 +658,17 @@ service cloud.firestore {
         && (
           (incoming().targetType == 'all' && incoming().targetTeacherKey == (incoming().teacherId + '_all'))
           || (incoming().targetType == 'selected' && !('targetTeacherKey' in incoming()) && incoming().targetStudentIds.size() > 0)
+          || (isRootAdmin() && incoming().targetType == 'global_all' && incoming().targetTeacherKey == 'GLOBAL_ALL' && incoming().targetStudentIds.size() == 0)
+          || (isRootAdmin() && incoming().targetType == 'global_teachers' && incoming().targetTeacherKey == 'GLOBAL_TEACHERS' && incoming().targetStudentIds.size() == 0)
+          || (isRootAdmin() && incoming().targetType == 'global_students' && incoming().targetTeacherKey == 'GLOBAL_STUDENTS' && incoming().targetStudentIds.size() == 0)
         );
       allow delete: if isTeacher()
         && isValidId(notificationId)
-        && (existing().teacherId == request.auth.uid || isAdmin());
+        && (
+          isRootAdmin()
+          || (existing().teacherId == request.auth.uid && existing().targetType in ['all', 'selected'])
+          || (isAdmin() && existing().targetType in ['all', 'selected'])
+        );
     }
 
     match /app_releases/{platform} {

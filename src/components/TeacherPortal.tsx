@@ -8,6 +8,7 @@ import {
   createBankQuestion,
   deleteBankQuestion,
   deleteQuiz,
+  fetchInboxNotificationsForTeacher,
   fetchQuestionBank,
   fetchQuizAssignments,
   fetchQuizById,
@@ -53,18 +54,47 @@ import {
 } from 'lucide-react';
 import { TeacherAdministration } from './TeacherAdministration';
 import { AiQuestionExtractor } from './AiQuestionExtractor';
-import { NotificationsManager } from './NotificationsManager';
+import { NotificationsManager, TEACHER_SEEN_NOTIFS_KEY } from './NotificationsManager';
 
 export function TeacherPortal() {
   const navigate = useNavigate();
   const location = useLocation();
   const { authReady, role, teacherProfile, signOut } = useAuth();
+  const [unreadInboxCount, setUnreadInboxCount] = useState(0);
 
   useEffect(() => {
     if (authReady && role !== 'teacher') {
       navigate('/teacher/login', { replace: true });
     }
   }, [authReady, role, navigate]);
+
+  useEffect(() => {
+    if (!authReady || role !== 'teacher' || !teacherProfile) {
+      setUnreadInboxCount(0);
+      return;
+    }
+    if (location.pathname.startsWith('/teacher/notifications')) {
+      setUnreadInboxCount(0);
+      return;
+    }
+    let cancelled = false;
+    fetchInboxNotificationsForTeacher()
+      .then((items) => {
+        if (cancelled) return;
+        let seenIds: string[] = [];
+        try {
+          const raw = localStorage.getItem(`${TEACHER_SEEN_NOTIFS_KEY}_${teacherProfile.uid}`);
+          if (raw) seenIds = JSON.parse(raw);
+        } catch {
+          seenIds = [];
+        }
+        setUnreadInboxCount(items.filter((n) => !seenIds.includes(n.id)).length);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, role, teacherProfile, location.pathname]);
 
   if (!authReady) {
     return (
@@ -128,6 +158,11 @@ export function TeacherPortal() {
             >
               <Icon className="w-4 h-4 shrink-0" />
               <span>{item.label}</span>
+              {item.path === '/teacher/notifications' && unreadInboxCount > 0 && (
+                <span className="font-mono tabular-nums bg-red-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full ms-auto">
+                  {unreadInboxCount}
+                </span>
+              )}
             </Link>
           );
         })}

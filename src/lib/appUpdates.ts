@@ -4,6 +4,7 @@ import { getInstalledAppVersion } from './capacitorBridge';
 import { isUpdateAvailable } from './proctoring';
 
 const API_BASE = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+const GITHUB_RELEASES_REPO = 'anwaryousif800-jpg/Mastery';
 
 export interface AvailableAppUpdate {
   latestVersionCode: number;
@@ -14,7 +15,7 @@ export interface AvailableAppUpdate {
   installedVersionName: string;
   installedVersionCode: number;
   channel: 'production' | 'staging';
-  source: 'server' | 'firestore';
+  source: 'server' | 'github' | 'firestore';
 }
 
 export interface ServerLatestReleaseResponse {
@@ -28,6 +29,18 @@ export interface ServerLatestReleaseResponse {
   reason?: string;
 }
 
+function parseReleaseVersion(tagName: string, assetName: string) {
+  const buildFromTag = tagName.match(/(?:build[.\-_]|-)(\d+)$/i);
+  const buildFromAsset = assetName.match(/-(\d+)\.apk$/i);
+  const versionFromTag = tagName.match(/v?(\d+\.\d+(?:\.\d+)?)/i);
+  const versionCode = Number(buildFromTag?.[1] || buildFromAsset?.[1] || 0);
+  const versionName = versionFromTag?.[1] || tagName.replace(/^staging-/i, '').replace(/^v/i, '');
+  return {
+    versionCode: Number.isFinite(versionCode) && versionCode > 0 ? versionCode : 1,
+    versionName: versionName.slice(0, 32) || '1.0.0',
+  };
+}
+
 export async function fetchServerLatestRelease(
   channel: 'production' | 'staging' = 'production'
 ): Promise<ServerLatestReleaseResponse | null> {
@@ -39,6 +52,59 @@ export async function fetchServerLatestRelease(
     if (!res.ok) return null;
     const data = (await res.json()) as ServerLatestReleaseResponse;
     return data;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchPublicGitHubLatestRelease(
+  channel: 'production' | 'staging' = 'production'
+): Promise<ServerLatestReleaseResponse | null> {
+  try {
+    const res = await fetch(
+      `https://api.github.com/repos/${GITHUB_RELEASES_REPO}/releases?per_page=15`,
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'application/vnd.github+json',
+        },
+      }
+    );
+    if (!res.ok) return null;
+    const releases = (await res.json()) as Array<{
+      tag_name?: string;
+      body?: string;
+      draft?: boolean;
+      prerelease?: boolean;
+      assets?: Array<{ name?: string; browser_download_url?: string }>;
+    }>;
+    if (!Array.isArray(releases)) return null;
+    const match = releases.find((rel) => {
+      if (rel.draft) return false;
+      if (channel === 'staging' ? !rel.prerelease : rel.prerelease) return false;
+      return (
+        Array.isArray(rel.assets) &&
+        rel.assets.some((a) => (a.name || '').toLowerCase().endsWith('.apk') && a.browser_download_url)
+      );
+    });
+    if (!match || !match.assets) return null;
+    const apk = match.assets.find(
+      (a) => (a.name || '').toLowerCase().endsWith('.apk') && a.browser_download_url
+    );
+    if (!apk || !apk.browser_download_url) return null;
+    const { versionCode, versionName } = parseReleaseVersion(match.tag_name || '', apk.name || '');
+    const rawNotes = String(match.body || '').trim();
+    const forceUpdate = rawNotes.includes('[FORCE_UPDATE]');
+    const cleanNotes = rawNotes.replace(/\[FORCE_UPDATE\]/g, '').trim().slice(0, 1000);
+    return {
+      available: true,
+      channel,
+      latestVersionCode: versionCode,
+      latestVersionName: versionName,
+      releaseNotes: cleanNotes || `تحديث جديد لمنصة إتقان (${versionName}).`,
+      forceUpdate,
+      downloadUrl: apk.browser_download_url,
+    };
   } catch {
     return null;
   }
@@ -59,27 +125,39 @@ export async function checkLatestAndroidUpdate(
       : Promise.resolve(null),
   ]);
 
+  let resolvedRel = serverRel;
+  let relSource: 'server' | 'github' = 'server';
+
+  // Fallback directly to GitHub Releases API (works automatically when repo is Public)
+  if (!resolvedRel?.available) {
+    const publicRel = await fetchPublicGitHubLatestRelease(channel);
+    if (publicRel?.available) {
+      resolvedRel = publicRel;
+      relSource = 'github';
+    }
+  }
+
   let best: AvailableAppUpdate | null = null;
 
   if (
-    serverRel?.available &&
-    serverRel.latestVersionCode &&
-    serverRel.downloadUrl &&
-    isUpdateAvailable(installed.versionCode, serverRel.latestVersionCode)
+    resolvedRel?.available &&
+    resolvedRel.latestVersionCode &&
+    resolvedRel.downloadUrl &&
+    isUpdateAvailable(installed.versionCode, resolvedRel.latestVersionCode)
   ) {
-    const fullUrl = serverRel.downloadUrl.startsWith('/')
-      ? `${API_BASE || window.location.origin}${serverRel.downloadUrl}`
-      : serverRel.downloadUrl;
+    const fullUrl = resolvedRel.downloadUrl.startsWith('/')
+      ? `${API_BASE || window.location.origin}${resolvedRel.downloadUrl}`
+      : resolvedRel.downloadUrl;
     best = {
-      latestVersionCode: serverRel.latestVersionCode,
-      latestVersionName: serverRel.latestVersionName || String(serverRel.latestVersionCode),
+      latestVersionCode: resolvedRel.latestVersionCode,
+      latestVersionName: resolvedRel.latestVersionName || String(resolvedRel.latestVersionCode),
       apkDownloadUrl: fullUrl,
-      releaseNotes: serverRel.releaseNotes || '',
-      forceUpdate: Boolean(serverRel.forceUpdate),
+      releaseNotes: resolvedRel.releaseNotes || '',
+      forceUpdate: Boolean(resolvedRel.forceUpdate),
       installedVersionName: installed.versionName,
       installedVersionCode: installed.versionCode,
       channel,
-      source: 'server',
+      source: relSource,
     };
   }
 

@@ -11,6 +11,8 @@ interface ItqanPrefsNativePlugin {
   ensureServiceRunning(): Promise<void>;
   syncConfig(options: {
     apiBaseUrl?: string;
+    userRole?: 'student' | 'teacher';
+    userUid?: string;
     teacherId?: string;
     studentUid?: string;
     firebaseProjectId?: string;
@@ -340,6 +342,8 @@ export async function ensureBackgroundNotificationService(): Promise<void> {
 
 export async function syncBackgroundNotificationConfig(params: {
   apiBaseUrl?: string;
+  userRole?: 'student' | 'teacher';
+  userUid?: string;
   teacherId?: string;
   studentUid?: string;
   firebaseProjectId?: string;

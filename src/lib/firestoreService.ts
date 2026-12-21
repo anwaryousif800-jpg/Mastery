@@ -966,6 +966,14 @@ export async function deleteTeacherAccount(teacherId: string): Promise<void> {
 // Notifications (Teacher/Admin -> Isolated Students)
 // ====================
 function mapNotificationDoc(id: string, data: Record<string, unknown>): AppNotification {
+  const rawTarget = String(data.targetType || 'all');
+  const targetType: AppNotification['targetType'] =
+    rawTarget === 'selected' ||
+    rawTarget === 'global_all' ||
+    rawTarget === 'global_teachers' ||
+    rawTarget === 'global_students'
+      ? rawTarget
+      : 'all';
   return {
     id,
     teacherId: String(data.teacherId || ''),
@@ -976,7 +984,7 @@ function mapNotificationDoc(id: string, data: Record<string, unknown>): AppNotif
     subject: data.subject ? String(data.subject) : undefined,
     priority:
       data.priority === 'urgent' || data.priority === 'important' ? data.priority : 'normal',
-    targetType: data.targetType === 'selected' ? 'selected' : 'all',
+    targetType,
     targetTeacherKey: data.targetTeacherKey ? String(data.targetTeacherKey) : undefined,
     targetStudentIds: Array.isArray(data.targetStudentIds)
       ? data.targetStudentIds.map((v) => String(v))
@@ -998,15 +1006,32 @@ export async function fetchNotificationsForTeacher(teacherId: string): Promise<A
   }
 }
 
+export async function fetchInboxNotificationsForTeacher(): Promise<AppNotification[]> {
+  const path = 'notifications';
+  try {
+    const q = query(
+      collection(db, path),
+      where('targetTeacherKey', 'in', ['GLOBAL_ALL', 'GLOBAL_TEACHERS']),
+      limit(50)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => mapNotificationDoc(d.id, d.data()))
+      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
 export async function fetchNotificationsForStudent(
   teacherId: string,
   studentUid: string
 ): Promise<AppNotification[]> {
   const path = 'notifications';
   try {
-    const allQuery = query(
+    const keyQuery = query(
       collection(db, path),
-      where('targetTeacherKey', '==', `${teacherId}_all`),
+      where('targetTeacherKey', 'in', [`${teacherId}_all`, 'GLOBAL_ALL', 'GLOBAL_STUDENTS']),
       limit(50)
     );
     const targetedQuery = query(
@@ -1014,9 +1039,9 @@ export async function fetchNotificationsForStudent(
       where('targetStudentIds', 'array-contains', studentUid),
       limit(50)
     );
-    const [allSnap, targetedSnap] = await Promise.all([getDocs(allQuery), getDocs(targetedQuery)]);
+    const [keySnap, targetedSnap] = await Promise.all([getDocs(keyQuery), getDocs(targetedQuery)]);
     const map = new Map<string, AppNotification>();
-    allSnap.docs.forEach((d) => map.set(d.id, mapNotificationDoc(d.id, d.data())));
+    keySnap.docs.forEach((d) => map.set(d.id, mapNotificationDoc(d.id, d.data())));
     targetedSnap.docs.forEach((d) => {
       const n = mapNotificationDoc(d.id, d.data());
       if (n.teacherId === teacherId) map.set(d.id, n);
@@ -1035,10 +1060,14 @@ export async function createAppNotification(params: {
   body: string;
   subject?: string;
   priority: 'normal' | 'important' | 'urgent';
-  targetType: 'all' | 'selected';
+  targetType: AppNotification['targetType'];
   targetStudentIds: string[];
 }): Promise<void> {
   const path = 'notifications';
+  const isGlobal =
+    params.targetType === 'global_all' ||
+    params.targetType === 'global_teachers' ||
+    params.targetType === 'global_students';
   const payload: Record<string, unknown> = {
     teacherId: params.teacherId,
     senderName: params.senderName.trim().slice(0, 120),
@@ -1047,11 +1076,18 @@ export async function createAppNotification(params: {
     body: params.body.trim().slice(0, 1500),
     priority: params.priority,
     targetType: params.targetType,
-    targetStudentIds: params.targetType === 'selected' ? params.targetStudentIds.slice(0, 500) : [],
+    targetStudentIds:
+      !isGlobal && params.targetType === 'selected' ? params.targetStudentIds.slice(0, 500) : [],
     createdAt: serverTimestamp(),
   };
   if (params.targetType === 'all') {
     payload.targetTeacherKey = `${params.teacherId}_all`;
+  } else if (params.targetType === 'global_all') {
+    payload.targetTeacherKey = 'GLOBAL_ALL';
+  } else if (params.targetType === 'global_teachers') {
+    payload.targetTeacherKey = 'GLOBAL_TEACHERS';
+  } else if (params.targetType === 'global_students') {
+    payload.targetTeacherKey = 'GLOBAL_STUDENTS';
   }
   if (params.subject && params.subject.trim()) {
     payload.subject = params.subject.trim().slice(0, 100);

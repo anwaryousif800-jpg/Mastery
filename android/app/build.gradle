@@ -9,6 +9,8 @@ if (keystorePropertiesFile.exists()) {
 def configuredAppId = project.hasProperty('appId') ? project.property('appId').toString() : "com.itqan.exams"
 def configuredVersionCode = project.hasProperty('appVersionCode') ? project.property('appVersionCode').toInteger() : 1
 def configuredVersionName = project.hasProperty('appVersionName') ? project.property('appVersionName').toString() : "1.0.0"
+def stagingDebugKeystoreFile = file('staging-debug.p12')
+def useCommittedStagingKey = !keystorePropertiesFile.exists() && configuredAppId.endsWith('.staging') && stagingDebugKeystoreFile.exists()
 
 android {
     namespace "com.itqan.exams"
@@ -37,11 +39,24 @@ android {
                 v2SigningEnabled true
             }
         }
+        if (useCommittedStagingKey) {
+            stagingDebug {
+                storeFile stagingDebugKeystoreFile
+                storeType 'PKCS12'
+                storePassword 'android'
+                keyAlias 'androiddebugkey'
+                keyPassword 'android'
+                v1SigningEnabled true
+                v2SigningEnabled true
+            }
+        }
     }
     buildTypes {
         debug {
             if (keystorePropertiesFile.exists()) {
                 signingConfig signingConfigs.release
+            } else if (useCommittedStagingKey) {
+                signingConfig signingConfigs.stagingDebug
             }
         }
         release {
