@@ -1009,15 +1009,18 @@ export async function fetchNotificationsForTeacher(teacherId: string): Promise<A
 export async function fetchInboxNotificationsForTeacher(): Promise<AppNotification[]> {
   const path = 'notifications';
   try {
-    const q = query(
-      collection(db, path),
-      where('targetTeacherKey', 'in', ['GLOBAL_ALL', 'GLOBAL_TEACHERS']),
-      limit(50)
-    );
-    const snap = await getDocs(q);
-    return snap.docs
-      .map((d) => mapNotificationDoc(d.id, d.data()))
-      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+    const [allSnap, teachersSnap] = await Promise.all([
+      getDocs(
+        query(collection(db, path), where('targetTeacherKey', '==', 'GLOBAL_ALL'), limit(100))
+      ),
+      getDocs(
+        query(collection(db, path), where('targetTeacherKey', '==', 'GLOBAL_TEACHERS'), limit(100))
+      ),
+    ]);
+    const map = new Map<string, AppNotification>();
+    allSnap.docs.forEach((d) => map.set(d.id, mapNotificationDoc(d.id, d.data())));
+    teachersSnap.docs.forEach((d) => map.set(d.id, mapNotificationDoc(d.id, d.data())));
+    return Array.from(map.values()).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
   }
@@ -1029,19 +1032,24 @@ export async function fetchNotificationsForStudent(
 ): Promise<AppNotification[]> {
   const path = 'notifications';
   try {
-    const keyQuery = query(
-      collection(db, path),
-      where('targetTeacherKey', 'in', [`${teacherId}_all`, 'GLOBAL_ALL', 'GLOBAL_STUDENTS']),
-      limit(50)
-    );
-    const targetedQuery = query(
-      collection(db, path),
-      where('targetStudentIds', 'array-contains', studentUid),
-      limit(50)
-    );
-    const [keySnap, targetedSnap] = await Promise.all([getDocs(keyQuery), getDocs(targetedQuery)]);
+    const [teacherAllSnap, globalAllSnap, globalStudentsSnap, targetedSnap] = await Promise.all([
+      getDocs(
+        query(collection(db, path), where('targetTeacherKey', '==', `${teacherId}_all`), limit(100))
+      ),
+      getDocs(
+        query(collection(db, path), where('targetTeacherKey', '==', 'GLOBAL_ALL'), limit(100))
+      ),
+      getDocs(
+        query(collection(db, path), where('targetTeacherKey', '==', 'GLOBAL_STUDENTS'), limit(100))
+      ),
+      getDocs(
+        query(collection(db, path), where('targetStudentIds', 'array-contains', studentUid), limit(100))
+      ),
+    ]);
     const map = new Map<string, AppNotification>();
-    keySnap.docs.forEach((d) => map.set(d.id, mapNotificationDoc(d.id, d.data())));
+    teacherAllSnap.docs.forEach((d) => map.set(d.id, mapNotificationDoc(d.id, d.data())));
+    globalAllSnap.docs.forEach((d) => map.set(d.id, mapNotificationDoc(d.id, d.data())));
+    globalStudentsSnap.docs.forEach((d) => map.set(d.id, mapNotificationDoc(d.id, d.data())));
     targetedSnap.docs.forEach((d) => {
       const n = mapNotificationDoc(d.id, d.data());
       if (n.teacherId === teacherId) map.set(d.id, n);

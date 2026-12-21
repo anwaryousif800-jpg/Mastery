@@ -322,7 +322,7 @@ async function startServer() {
         };
         if (token) headers.Authorization = `Bearer ${token}`;
 
-        const ghRes = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=15`, {
+        const ghRes = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=30`, {
           headers,
         });
         if (!ghRes.ok) {
@@ -340,19 +340,29 @@ async function startServer() {
           assets?: Array<{ id: number; name: string; size?: number }>;
         }>;
 
-        const match = releases.find((rel) => {
-          if (rel.draft) return false;
-          if (channel === 'staging' ? !rel.prerelease : rel.prerelease) return false;
-          return Array.isArray(rel.assets) && rel.assets.some((a) => a.name.toLowerCase().endsWith('.apk'));
-        });
+        let match: (typeof releases)[number] | null = null;
+        let matchApk: { id: number; name: string; size?: number } | null = null;
+        let matchVersionCode = 0;
+        let matchVersionName = '';
+        for (const rel of releases) {
+          if (rel.draft) continue;
+          if (channel === 'staging' ? !rel.prerelease : rel.prerelease) continue;
+          const apk = rel.assets?.find((a) => a.name.toLowerCase().endsWith('.apk'));
+          if (!apk) continue;
+          const parsed = parseReleaseVersion(rel.tag_name, apk.name);
+          if (!match || parsed.versionCode > matchVersionCode) {
+            match = rel;
+            matchApk = apk;
+            matchVersionCode = parsed.versionCode;
+            matchVersionName = parsed.versionName;
+          }
+        }
 
-        if (!match) {
+        if (!match || !matchApk) {
           res.json({ available: false, reason: 'no_matching_release', channel });
           return;
         }
 
-        const apkAsset = match.assets!.find((a) => a.name.toLowerCase().endsWith('.apk'))!;
-        const { versionCode, versionName } = parseReleaseVersion(match.tag_name, apkAsset.name);
         const rawNotes = String(match.body || '').trim();
         const forceUpdate = rawNotes.includes('[FORCE_UPDATE]');
         const cleanNotes = rawNotes.replace(/\[FORCE_UPDATE\]/g, '').trim().slice(0, 1000);
@@ -360,11 +370,11 @@ async function startServer() {
         res.json({
           available: true,
           channel,
-          latestVersionCode: versionCode,
-          latestVersionName: versionName,
-          releaseNotes: cleanNotes || `تحديث جديد لمنصة إتقان (${versionName}).`,
+          latestVersionCode: matchVersionCode,
+          latestVersionName: matchVersionName,
+          releaseNotes: cleanNotes || `تحديث جديد لمنصة إتقان (${matchVersionName}).`,
           forceUpdate,
-          downloadUrl: `/api/app-update/download?assetId=${encodeURIComponent(String(apkAsset.id))}`,
+          downloadUrl: `/api/app-update/download?assetId=${encodeURIComponent(String(matchApk.id))}`,
         });
       } catch (err) {
         logEvent('error', 'app_update_latest_error', { type: err instanceof Error ? err.name : 'Error' });

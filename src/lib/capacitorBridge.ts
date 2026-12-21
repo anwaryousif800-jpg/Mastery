@@ -9,6 +9,7 @@ import { SocialLogin } from '@capgo/capacitor-social-login';
 
 interface ItqanPrefsNativePlugin {
   ensureServiceRunning(): Promise<void>;
+  checkNow(): Promise<void>;
   syncConfig(options: {
     apiBaseUrl?: string;
     userRole?: 'student' | 'teacher';
@@ -335,6 +336,15 @@ export async function ensureBackgroundNotificationService(): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
   try {
     await ItqanPrefs.ensureServiceRunning();
+  } catch {
+    // Ignore on older APKs without native plugin
+  }
+}
+
+export async function triggerBackgroundNotificationCheckNow(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    await ItqanPrefs.checkNow();
   } catch {
     // Ignore on older APKs without native plugin
   }

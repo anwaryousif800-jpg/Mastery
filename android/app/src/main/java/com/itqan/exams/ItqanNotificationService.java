@@ -50,7 +50,7 @@ public class ItqanNotificationService extends Service {
     private static final int STATUS_NOTIFICATION_ID = 77001;
     private static final long TEACHER_POLL_INTERVAL_SECONDS = 20L;
     private static final long APP_UPDATE_MIN_INTERVAL_MS = 60_000L;
-    private static final long RECENT_UNINIT_GRACE_MS = 120_000L;
+    private static final long RECENT_UNINIT_GRACE_MS = 15L * 60_000L;
 
     private ScheduledExecutorService scheduler;
     private final AtomicLong lastAppUpdateCheckMs = new AtomicLong(0L);
@@ -76,6 +76,17 @@ public class ItqanNotificationService extends Service {
             scheduler.execute(() -> runChecksSafely(true));
         }
         return START_STICKY;
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        super.onTaskRemoved(rootIntent);
+        try {
+            Intent restartIntent = new Intent(getApplicationContext(), ItqanNotificationService.class);
+            androidx.core.content.ContextCompat.startForegroundService(getApplicationContext(), restartIntent);
+        } catch (Throwable ignored) {
+            // Best-effort restart when task is swiped from Recents
+        }
     }
 
     @Override
@@ -264,61 +275,69 @@ public class ItqanNotificationService extends Service {
         String notes = "";
         String fullDownloadUrl = "";
 
-        // 1) Try server proxy first (supports Private repo when GITHUB_RELEASES_TOKEN is set on server)
-        if (!apiBase.isEmpty() && (apiBase.startsWith("https://") || apiBase.startsWith("http://"))) {
-            String response = httpGet(apiBase + "/api/app-update/latest?channel=" + channel);
-            if (response != null && !response.isEmpty()) {
+        // 1) Try public GitHub Releases API directly FIRST (zero proxy dependency; always send User-Agent)
+        String repo = getGitHubReleasesRepo();
+        if (!repo.isEmpty()) {
+            Map<String, String> ghHeaders = new LinkedHashMap<>();
+            ghHeaders.put("Accept", "application/vnd.github+json");
+            ghHeaders.put("User-Agent", "itqan-android-app");
+            ghHeaders.put("X-GitHub-Api-Version", "2022-11-28");
+            String ghResp = httpGetWithHeaders(
+                "https://api.github.com/repos/" + repo + "/releases?per_page=30",
+                ghHeaders
+            );
+            if (ghResp != null && !ghResp.isEmpty()) {
                 try {
-                    JSONObject json = new JSONObject(response);
-                    if (json.optBoolean("available", false)) {
-                        remoteVersionCode = json.optLong("latestVersionCode", 0);
-                        versionName = json.optString("latestVersionName", String.valueOf(remoteVersionCode));
-                        notes = json.optString("releaseNotes", "");
-                        String downloadUrl = json.optString("downloadUrl", "");
-                        if (!downloadUrl.isEmpty()) {
-                            fullDownloadUrl = downloadUrl.startsWith("/") ? apiBase + downloadUrl : downloadUrl;
+                    JSONArray releases = new JSONArray(ghResp);
+                    for (int i = 0; i < releases.length(); i++) {
+                        JSONObject rel = releases.optJSONObject(i);
+                        if (rel == null || rel.optBoolean("draft", false)) continue;
+                        boolean prerelease = rel.optBoolean("prerelease", false);
+                        if (isStaging != prerelease) continue;
+                        JSONArray assets = rel.optJSONArray("assets");
+                        if (assets == null) continue;
+                        for (int j = 0; j < assets.length(); j++) {
+                            JSONObject asset = assets.optJSONObject(j);
+                            if (asset == null) continue;
+                            String assetName = asset.optString("name", "");
+                            String browserUrl = asset.optString("browser_download_url", "");
+                            if (assetName.toLowerCase(Locale.US).endsWith(".apk") && !browserUrl.isEmpty()) {
+                                String tag = rel.optString("tag_name", "");
+                                long candidateCode = parseVersionCode(tag, assetName);
+                                if (candidateCode > remoteVersionCode) {
+                                    remoteVersionCode = candidateCode;
+                                    versionName = parseVersionName(tag);
+                                    notes = rel.optString("body", "").replace("[FORCE_UPDATE]", "").trim();
+                                    fullDownloadUrl = browserUrl;
+                                }
+                                break;
+                            }
                         }
                     }
                 } catch (Throwable t) {
-                    Log.w(TAG, "Failed parsing proxy update response: " + t.getMessage());
+                    Log.w(TAG, "Failed parsing GitHub Releases response: " + t.getMessage());
                 }
             }
         }
 
-        // 2) Fallback directly to public GitHub Releases API (works automatically once repo is Public)
+        // 2) Fallback to server proxy (useful if repo is switched back to Private with GITHUB_RELEASES_TOKEN)
         if (remoteVersionCode <= 0 || fullDownloadUrl.isEmpty()) {
-            String repo = getGitHubReleasesRepo();
-            if (!repo.isEmpty()) {
-                String ghResp = httpGet("https://api.github.com/repos/" + repo + "/releases?per_page=15");
-                if (ghResp != null && !ghResp.isEmpty()) {
+            if (!apiBase.isEmpty() && (apiBase.startsWith("https://") || apiBase.startsWith("http://"))) {
+                String response = httpGet(apiBase + "/api/app-update/latest?channel=" + channel);
+                if (response != null && !response.isEmpty()) {
                     try {
-                        JSONArray releases = new JSONArray(ghResp);
-                        for (int i = 0; i < releases.length(); i++) {
-                            JSONObject rel = releases.optJSONObject(i);
-                            if (rel == null || rel.optBoolean("draft", false)) continue;
-                            boolean prerelease = rel.optBoolean("prerelease", false);
-                            if (isStaging != prerelease) continue;
-                            JSONArray assets = rel.optJSONArray("assets");
-                            if (assets == null) continue;
-                            for (int j = 0; j < assets.length(); j++) {
-                                JSONObject asset = assets.optJSONObject(j);
-                                if (asset == null) continue;
-                                String assetName = asset.optString("name", "");
-                                String browserUrl = asset.optString("browser_download_url", "");
-                                if (assetName.toLowerCase(Locale.US).endsWith(".apk") && !browserUrl.isEmpty()) {
-                                    String tag = rel.optString("tag_name", "");
-                                    remoteVersionCode = parseVersionCode(tag, assetName);
-                                    versionName = parseVersionName(tag);
-                                    String rawBody = rel.optString("body", "").replace("[FORCE_UPDATE]", "").trim();
-                                    notes = rawBody;
-                                    fullDownloadUrl = browserUrl;
-                                    break;
-                                }
+                        JSONObject json = new JSONObject(response);
+                        if (json.optBoolean("available", false)) {
+                            remoteVersionCode = json.optLong("latestVersionCode", 0);
+                            versionName = json.optString("latestVersionName", String.valueOf(remoteVersionCode));
+                            notes = json.optString("releaseNotes", "");
+                            String downloadUrl = json.optString("downloadUrl", "");
+                            if (!downloadUrl.isEmpty()) {
+                                fullDownloadUrl = downloadUrl.startsWith("/") ? apiBase + downloadUrl : downloadUrl;
                             }
-                            if (remoteVersionCode > 0 && !fullDownloadUrl.isEmpty()) break;
                         }
                     } catch (Throwable t) {
-                        Log.w(TAG, "Failed parsing GitHub Releases response: " + t.getMessage());
+                        Log.w(TAG, "Failed parsing proxy update response: " + t.getMessage());
                     }
                 }
             }
@@ -339,8 +358,15 @@ public class ItqanNotificationService extends Service {
             ? "تحديث جديد لنسخة البروفا (" + versionName + ")"
             : "تحديث جديد لتطبيق إتقان (" + versionName + ")";
 
-        showUpdateNotification((int) (880000 + (remoteVersionCode % 100000)), title, notes, fullDownloadUrl);
-        prefs.edit().putLong("last_notified_version_" + channel, remoteVersionCode).apply();
+        boolean posted = showUpdateNotification(
+            (int) (880000 + (remoteVersionCode % 100000)),
+            title,
+            notes,
+            fullDownloadUrl
+        );
+        if (posted) {
+            prefs.edit().putLong("last_notified_version_" + channel, remoteVersionCode).apply();
+        }
     }
 
     private long parseVersionCode(String tagName, String assetName) {
@@ -361,12 +387,12 @@ public class ItqanNotificationService extends Service {
         return tagName.replaceFirst("^staging-", "").replaceFirst("^v", "");
     }
 
-    private void showUpdateNotification(int id, String title, String body, String downloadUrl) {
+    private boolean showUpdateNotification(int id, String title, String body, String downloadUrl) {
         NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-        if (manager == null) return;
+        if (manager == null) return false;
         if (!NotificationManagerCompat.from(this).areNotificationsEnabled()) {
             Log.w(TAG, "Notifications are disabled at OS level; cannot display update alert.");
-            return;
+            return false;
         }
 
         Intent downloadIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl));
@@ -392,6 +418,8 @@ public class ItqanNotificationService extends Service {
             .build();
 
         manager.notify(id, notification);
+        Log.i(TAG, "Displayed update notification id=" + id + " url=" + downloadUrl);
+        return true;
     }
 
     private String ensureFreshIdToken(SharedPreferences prefs, boolean forceRefresh) {
@@ -449,7 +477,7 @@ public class ItqanNotificationService extends Service {
         JSONObject structuredQuery = new JSONObject()
             .put("from", from)
             .put("where", where)
-            .put("limit", 30);
+            .put("limit", 200);
         return new JSONObject().put("structuredQuery", structuredQuery);
     }
 
@@ -467,29 +495,6 @@ public class ItqanNotificationService extends Service {
             }
         }
         return res;
-    }
-
-    private JSONObject buildInQueryPayload(String fieldPath, String[] valuesList) throws Exception {
-        JSONArray values = new JSONArray();
-        for (String v : valuesList) {
-            if (v != null && !v.isEmpty()) {
-                values.put(new JSONObject().put("stringValue", v));
-            }
-        }
-        JSONObject arrayValue = new JSONObject().put("values", values);
-        JSONObject filterField = new JSONObject().put("fieldPath", fieldPath);
-        JSONObject filterValue = new JSONObject().put("arrayValue", arrayValue);
-        JSONObject fieldFilter = new JSONObject()
-            .put("field", filterField)
-            .put("op", "IN")
-            .put("value", filterValue);
-        JSONObject where = new JSONObject().put("fieldFilter", fieldFilter);
-        JSONArray from = new JSONArray().put(new JSONObject().put("collectionId", "notifications"));
-        JSONObject structuredQuery = new JSONObject()
-            .put("from", from)
-            .put("where", where)
-            .put("limit", 30);
-        return new JSONObject().put("structuredQuery", structuredQuery);
     }
 
     private void collectDocs(String responseBody, @Nullable String expectedTeacherId, boolean allowGlobalKeys, Map<String, JSONObject> out) {
@@ -551,36 +556,36 @@ public class ItqanNotificationService extends Service {
             boolean anyOk = false;
 
             if (isTeacherUser) {
-                // Teachers receive global Root Admin broadcasts (all users or all teachers)
-                JSONObject globalPayload = buildInQueryPayload(
-                    "targetTeacherKey",
-                    new String[] { "GLOBAL_ALL", "GLOBAL_TEACHERS" }
-                );
-                HttpResult globalRes = runNotificationsQuery(endpoint, globalPayload, prefs, idToken);
-                if (globalRes.ok()) {
-                    anyOk = true;
-                    collectDocs(globalRes.body, null, true, merged);
-                } else {
-                    Log.w(TAG, "Teacher global notifications query failed HTTP " + globalRes.statusCode + ": " + globalRes.errorSnippet());
+                // Separate simple EQUAL queries avoid Firestore Rules IN-query evaluation quirks
+                String[] teacherKeys = new String[] { "GLOBAL_ALL", "GLOBAL_TEACHERS" };
+                for (String key : teacherKeys) {
+                    JSONObject q = buildRunQueryPayload("targetTeacherKey", "EQUAL", key);
+                    String activeToken = prefs.getString("idToken", idToken);
+                    HttpResult res = runNotificationsQuery(endpoint, q, prefs, activeToken);
+                    if (res.ok()) {
+                        anyOk = true;
+                        collectDocs(res.body, null, true, merged);
+                    } else {
+                        Log.w(TAG, "Teacher notification query (" + key + ") HTTP " + res.statusCode + ": " + res.errorSnippet());
+                    }
                 }
             } else {
-                // Students receive teacher's own broadcasts + Root Admin global broadcasts + targeted alerts
-                JSONObject keyPayload = buildInQueryPayload(
-                    "targetTeacherKey",
-                    new String[] { teacherId + "_all", "GLOBAL_ALL", "GLOBAL_STUDENTS" }
-                );
-                JSONObject targetedPayload = buildRunQueryPayload("targetStudentIds", "ARRAY_CONTAINS", studentUid);
+                String[] studentKeys = new String[] { teacherId + "_all", "GLOBAL_ALL", "GLOBAL_STUDENTS" };
+                for (String key : studentKeys) {
+                    JSONObject q = buildRunQueryPayload("targetTeacherKey", "EQUAL", key);
+                    String activeToken = prefs.getString("idToken", idToken);
+                    HttpResult res = runNotificationsQuery(endpoint, q, prefs, activeToken);
+                    if (res.ok()) {
+                        anyOk = true;
+                        collectDocs(res.body, teacherId, true, merged);
+                    } else {
+                        Log.w(TAG, "Student notification query (" + key + ") HTTP " + res.statusCode + ": " + res.errorSnippet());
+                    }
+                }
 
-                HttpResult keyRes = runNotificationsQuery(endpoint, keyPayload, prefs, idToken);
+                JSONObject targetedPayload = buildRunQueryPayload("targetStudentIds", "ARRAY_CONTAINS", studentUid);
                 String activeToken = prefs.getString("idToken", idToken);
                 HttpResult targetedRes = runNotificationsQuery(endpoint, targetedPayload, prefs, activeToken);
-
-                if (keyRes.ok()) {
-                    anyOk = true;
-                    collectDocs(keyRes.body, teacherId, true, merged);
-                } else {
-                    Log.w(TAG, "Notifications (key) query failed HTTP " + keyRes.statusCode + ": " + keyRes.errorSnippet());
-                }
                 if (targetedRes.ok()) {
                     anyOk = true;
                     collectDocs(targetedRes.body, teacherId, false, merged);
@@ -618,13 +623,17 @@ public class ItqanNotificationService extends Service {
                 if (shouldNotify) {
                     String title = readStringField(fields, "title", "إشعار جديد من منصة إتقان");
                     String body = readStringField(fields, "body", "");
-                    int notifId = Math.abs(docId.hashCode());
-                    if (notifId == STATUS_NOTIFICATION_ID) notifId += 1;
-                    showTeacherNotification(notifId, title, body);
+                    int notifId = (docId.hashCode() & 0x7fffffff);
+                    if (notifId == 0 || notifId == STATUS_NOTIFICATION_ID) notifId += 1;
+                    boolean posted = showTeacherNotification(notifId, title, body);
+                    if (posted) {
+                        seenIds.add(docId);
+                        changed = true;
+                    }
+                } else {
+                    seenIds.add(docId);
+                    changed = true;
                 }
-
-                seenIds.add(docId);
-                changed = true;
             }
 
             if (!initialized || changed) {
@@ -645,7 +654,6 @@ public class ItqanNotificationService extends Service {
         String iso = f.optString("timestampValue", "");
         if (iso.isEmpty()) return 0L;
         try {
-            // Normalize fractional seconds to milliseconds for SimpleDateFormat
             String normalized = iso.replaceAll("(\\.\\d{3})\\d+", "$1");
             String pattern = normalized.contains(".")
                 ? "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"
@@ -690,12 +698,12 @@ public class ItqanNotificationService extends Service {
         return v.isEmpty() ? fallback : v;
     }
 
-    private void showTeacherNotification(int id, String title, String body) {
+    private boolean showTeacherNotification(int id, String title, String body) {
         NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-        if (manager == null) return;
+        if (manager == null) return false;
         if (!NotificationManagerCompat.from(this).areNotificationsEnabled()) {
             Log.w(TAG, "Notifications are disabled at OS level; cannot display teacher alert.");
-            return;
+            return false;
         }
 
         Intent openIntent = new Intent(this, MainActivity.class);
@@ -714,7 +722,6 @@ public class ItqanNotificationService extends Service {
             .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setGroup("itqan_teacher_notifications")
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setAutoCancel(true)
@@ -723,9 +730,14 @@ public class ItqanNotificationService extends Service {
 
         manager.notify(id, notification);
         Log.i(TAG, "Displayed teacher notification id=" + id);
+        return true;
     }
 
     private String httpGet(String urlStr) {
+        return httpGetWithHeaders(urlStr, null);
+    }
+
+    private String httpGetWithHeaders(String urlStr, @Nullable Map<String, String> headers) {
         HttpURLConnection conn = null;
         try {
             URL url = new URL(urlStr);
@@ -734,6 +746,12 @@ public class ItqanNotificationService extends Service {
             conn.setConnectTimeout(8000);
             conn.setReadTimeout(8000);
             conn.setRequestProperty("Accept", "application/json");
+            conn.setRequestProperty("User-Agent", "itqan-android-app");
+            if (headers != null) {
+                for (Map.Entry<String, String> e : headers.entrySet()) {
+                    conn.setRequestProperty(e.getKey(), e.getValue());
+                }
+            }
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) {
                 Log.w(TAG, "GET " + urlStr + " returned HTTP " + code);

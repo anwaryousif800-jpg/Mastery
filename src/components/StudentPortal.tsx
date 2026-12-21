@@ -117,6 +117,8 @@ export function StudentPortal() {
               (currentUser as unknown as { refreshToken?: string }).refreshToken || '';
             return syncBackgroundNotificationConfig({
               apiBaseUrl: String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '') || undefined,
+              userRole: 'student',
+              userUid: studentUid,
               teacherId,
               studentUid,
               firebaseProjectId: activeFirebaseConfig.projectId,

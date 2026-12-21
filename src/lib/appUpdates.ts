@@ -62,7 +62,7 @@ export async function fetchPublicGitHubLatestRelease(
 ): Promise<ServerLatestReleaseResponse | null> {
   try {
     const res = await fetch(
-      `https://api.github.com/repos/${GITHUB_RELEASES_REPO}/releases?per_page=15`,
+      `https://api.github.com/repos/${GITHUB_RELEASES_REPO}/releases?per_page=30`,
       {
         method: 'GET',
         headers: {
@@ -79,32 +79,32 @@ export async function fetchPublicGitHubLatestRelease(
       assets?: Array<{ name?: string; browser_download_url?: string }>;
     }>;
     if (!Array.isArray(releases)) return null;
-    const match = releases.find((rel) => {
-      if (rel.draft) return false;
-      if (channel === 'staging' ? !rel.prerelease : rel.prerelease) return false;
-      return (
-        Array.isArray(rel.assets) &&
-        rel.assets.some((a) => (a.name || '').toLowerCase().endsWith('.apk') && a.browser_download_url)
+
+    let bestRelease: ServerLatestReleaseResponse | null = null;
+    for (const rel of releases) {
+      if (rel.draft) continue;
+      if (channel === 'staging' ? !rel.prerelease : rel.prerelease) continue;
+      const apk = rel.assets?.find(
+        (a) => (a.name || '').toLowerCase().endsWith('.apk') && a.browser_download_url
       );
-    });
-    if (!match || !match.assets) return null;
-    const apk = match.assets.find(
-      (a) => (a.name || '').toLowerCase().endsWith('.apk') && a.browser_download_url
-    );
-    if (!apk || !apk.browser_download_url) return null;
-    const { versionCode, versionName } = parseReleaseVersion(match.tag_name || '', apk.name || '');
-    const rawNotes = String(match.body || '').trim();
-    const forceUpdate = rawNotes.includes('[FORCE_UPDATE]');
-    const cleanNotes = rawNotes.replace(/\[FORCE_UPDATE\]/g, '').trim().slice(0, 1000);
-    return {
-      available: true,
-      channel,
-      latestVersionCode: versionCode,
-      latestVersionName: versionName,
-      releaseNotes: cleanNotes || `تحديث جديد لمنصة إتقان (${versionName}).`,
-      forceUpdate,
-      downloadUrl: apk.browser_download_url,
-    };
+      if (!apk || !apk.browser_download_url) continue;
+      const { versionCode, versionName } = parseReleaseVersion(rel.tag_name || '', apk.name || '');
+      if (!bestRelease || versionCode > (bestRelease.latestVersionCode || 0)) {
+        const rawNotes = String(rel.body || '').trim();
+        const forceUpdate = rawNotes.includes('[FORCE_UPDATE]');
+        const cleanNotes = rawNotes.replace(/\[FORCE_UPDATE\]/g, '').trim().slice(0, 1000);
+        bestRelease = {
+          available: true,
+          channel,
+          latestVersionCode: versionCode,
+          latestVersionName: versionName,
+          releaseNotes: cleanNotes || `تحديث جديد لمنصة إتقان (${versionName}).`,
+          forceUpdate,
+          downloadUrl: apk.browser_download_url,
+        };
+      }
+    }
+    return bestRelease;
   } catch {
     return null;
   }
@@ -118,22 +118,22 @@ export async function checkLatestAndroidUpdate(
     ? 'staging'
     : 'production';
 
-  const [serverRel, firestoreRel] = await Promise.all([
-    fetchServerLatestRelease(channel),
+  const [publicRel, firestoreRel] = await Promise.all([
+    fetchPublicGitHubLatestRelease(channel),
     includeFirestore && channel === 'production'
       ? fetchAndroidRelease().catch(() => null as AppRelease | null)
       : Promise.resolve(null),
   ]);
 
-  let resolvedRel = serverRel;
-  let relSource: 'server' | 'github' = 'server';
+  let resolvedRel = publicRel;
+  let relSource: 'server' | 'github' = 'github';
 
-  // Fallback directly to GitHub Releases API (works automatically when repo is Public)
+  // Fallback to server proxy when direct GitHub fetch is unavailable (e.g., private repo with token)
   if (!resolvedRel?.available) {
-    const publicRel = await fetchPublicGitHubLatestRelease(channel);
-    if (publicRel?.available) {
-      resolvedRel = publicRel;
-      relSource = 'github';
+    const serverRel = await fetchServerLatestRelease(channel);
+    if (serverRel?.available) {
+      resolvedRel = serverRel;
+      relSource = 'server';
     }
   }
 

@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Routes, Route, Link, useNavigate, useParams, useLocation } from 'react-router-dom';
+import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { useAuth } from '../contexts/AuthContext';
+import { db } from '../lib/firebase';
+import { scheduleLocalNotification, seedBackgroundSeenNotificationIds } from '../lib/capacitorBridge';
 import {
   batchResetSubmissions,
   bulkImportBankQuestions,
@@ -8,7 +11,6 @@ import {
   createBankQuestion,
   deleteBankQuestion,
   deleteQuiz,
-  fetchInboxNotificationsForTeacher,
   fetchQuestionBank,
   fetchQuizAssignments,
   fetchQuizById,
@@ -73,28 +75,117 @@ export function TeacherPortal() {
       setUnreadInboxCount(0);
       return;
     }
+
+    const uid = teacherProfile.uid;
+    const seenKey = `${TEACHER_SEEN_NOTIFS_KEY}_${uid}`;
+    const notifiedKey = `itqan_teacher_notified_${uid}`;
+
+    const readIdSet = (key: string): Set<string> => {
+      try {
+        const raw = localStorage.getItem(key);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return new Set(Array.isArray(parsed) ? parsed.map(String) : []);
+      } catch {
+        return new Set();
+      }
+    };
+
+    const writeIdSet = (key: string, set: Set<string>) => {
+      try {
+        localStorage.setItem(key, JSON.stringify(Array.from(set).slice(-300)));
+      } catch {
+        // Ignore storage quota errors
+      }
+    };
+
+    const itemsByKey = new Map<string, { id: string; title: string; body: string }>();
+    const initializedStreams = { all: false, teachers: false };
+    const alertedIds = readIdSet(notifiedKey);
+
+    const handleDocs = (
+      stream: 'all' | 'teachers',
+      docs: Array<{ id: string; data: () => Record<string, unknown> }>
+    ) => {
+      const wasReady = initializedStreams[stream];
+      initializedStreams[stream] = true;
+
+      for (const d of docs) {
+        const data = d.data();
+        const title = String(data.title || 'إشعار جديد من منصة إتقان');
+        const body = String(data.body || '');
+        itemsByKey.set(d.id, { id: d.id, title, body });
+
+        if (wasReady && !alertedIds.has(d.id)) {
+          alertedIds.add(d.id);
+          writeIdSet(notifiedKey, alertedIds);
+          const numericId = Math.abs(
+            d.id.split('').reduce((acc, ch) => (acc * 31 + ch.charCodeAt(0)) | 0, 7)
+          );
+          scheduleLocalNotification({
+            id: numericId || 900001,
+            title,
+            body,
+            channelId: 'itqan_updates',
+          })
+            .then((sent) => {
+              if (sent) {
+                seedBackgroundSeenNotificationIds(uid, [d.id], true).catch(() => {});
+              }
+            })
+            .catch(() => {});
+        }
+      }
+
+      if (!wasReady) {
+        docs.forEach((d) => alertedIds.add(d.id));
+        writeIdSet(notifiedKey, alertedIds);
+      }
+
+      if (window.location.hash.includes('/teacher/notifications')) {
+        setUnreadInboxCount(0);
+        return;
+      }
+      const seenSet = readIdSet(seenKey);
+      let unread = 0;
+      itemsByKey.forEach((_v, id) => {
+        if (!seenSet.has(id)) unread += 1;
+      });
+      setUnreadInboxCount(unread);
+    };
+
+    const qAll = query(
+      collection(db, 'notifications'),
+      where('targetTeacherKey', '==', 'GLOBAL_ALL'),
+      limit(100)
+    );
+    const qTeachers = query(
+      collection(db, 'notifications'),
+      where('targetTeacherKey', '==', 'GLOBAL_TEACHERS'),
+      limit(100)
+    );
+
+    const unsubAll = onSnapshot(
+      qAll,
+      (snap) => handleDocs('all', snap.docs),
+      () => {}
+    );
+    const unsubTeachers = onSnapshot(
+      qTeachers,
+      (snap) => handleDocs('teachers', snap.docs),
+      () => {}
+    );
+
+    return () => {
+      unsubAll();
+      unsubTeachers();
+    };
+  }, [authReady, role, teacherProfile?.uid]);
+
+  useEffect(() => {
     if (location.pathname.startsWith('/teacher/notifications')) {
       setUnreadInboxCount(0);
-      return;
     }
-    let cancelled = false;
-    fetchInboxNotificationsForTeacher()
-      .then((items) => {
-        if (cancelled) return;
-        let seenIds: string[] = [];
-        try {
-          const raw = localStorage.getItem(`${TEACHER_SEEN_NOTIFS_KEY}_${teacherProfile.uid}`);
-          if (raw) seenIds = JSON.parse(raw);
-        } catch {
-          seenIds = [];
-        }
-        setUnreadInboxCount(items.filter((n) => !seenIds.includes(n.id)).length);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [authReady, role, teacherProfile, location.pathname]);
+  }, [location.pathname]);
 
   if (!authReady) {
     return (

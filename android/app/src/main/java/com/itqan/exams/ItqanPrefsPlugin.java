@@ -21,6 +21,12 @@ public class ItqanPrefsPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void checkNow(PluginCall call) {
+        startNotificationService(true);
+        call.resolve();
+    }
+
+    @PluginMethod
     public void syncConfig(PluginCall call) {
         SharedPreferences prefs = getContext().getSharedPreferences(ItqanNotificationService.PREFS_NAME, Context.MODE_PRIVATE);
         SharedPreferences.Editor editor = prefs.edit();
@@ -31,7 +37,11 @@ public class ItqanPrefsPlugin extends Plugin {
         }
         String userRole = call.getString("userRole");
         if (userRole != null && !userRole.trim().isEmpty()) {
-            editor.putString("userRole", userRole.trim());
+            String normalizedRole = userRole.trim();
+            editor.putString("userRole", normalizedRole);
+            if ("teacher".equalsIgnoreCase(normalizedRole)) {
+                editor.remove("studentUid");
+            }
         }
         String userUid = call.getString("userUid");
         if (userUid != null && !userUid.trim().isEmpty()) {

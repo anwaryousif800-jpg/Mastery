@@ -7,7 +7,10 @@ import {
   fetchNotificationsForTeacher,
   fetchStudentsForTeacher,
 } from '../lib/firestoreService';
-import { seedBackgroundSeenNotificationIds } from '../lib/capacitorBridge';
+import {
+  seedBackgroundSeenNotificationIds,
+  triggerBackgroundNotificationCheckNow,
+} from '../lib/capacitorBridge';
 import { AppNotification, StudentAccount } from '../types';
 import { formatArabicDateTime } from '../lib/utils';
 import {
@@ -47,7 +50,7 @@ export function NotificationsManager() {
     }
   }, [teacherProfile]);
 
-  async function loadData() {
+  async function loadData(skipSeedInbox = false) {
     if (!teacherProfile) return;
     setLoading(true);
     try {
@@ -62,16 +65,18 @@ export function NotificationsManager() {
       setStudents(studentList);
       setInbox(inboxList);
 
-      const inboxIds = inboxList.map((n) => n.id);
-      try {
-        localStorage.setItem(
-          `${TEACHER_SEEN_NOTIFS_KEY}_${teacherProfile.uid}`,
-          JSON.stringify(inboxIds)
-        );
-      } catch {
-        // Ignore storage quota errors
+      if (!skipSeedInbox) {
+        const inboxIds = inboxList.map((n) => n.id);
+        try {
+          localStorage.setItem(
+            `${TEACHER_SEEN_NOTIFS_KEY}_${teacherProfile.uid}`,
+            JSON.stringify(inboxIds)
+          );
+        } catch {
+          // Ignore storage quota errors
+        }
+        seedBackgroundSeenNotificationIds(teacherProfile.uid, inboxIds, true).catch(() => {});
       }
-      seedBackgroundSeenNotificationIds(teacherProfile.uid, inboxIds, true).catch(() => {});
     } finally {
       setLoading(false);
     }
@@ -156,7 +161,11 @@ export function NotificationsManager() {
         setSuccess(`تم إرسال الإشعار إلى (${sentCount}) طالب محدد وسيصل كإشعار خارج التطبيق خلال ثوانٍ.`);
       }
 
-      await loadData();
+      if (isGlobal) {
+        triggerBackgroundNotificationCheckNow().catch(() => {});
+      }
+
+      await loadData(isGlobal);
     } catch (err: unknown) {
       setError((err as Error)?.message || 'تعذر إرسال الإشعار.');
     } finally {
