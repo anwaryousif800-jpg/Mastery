@@ -43,6 +43,7 @@ export function StudentAiHelper({
       text: 'مرحباً بك! أنا المساعد الذكي لمنصة إتقان. إذا واجهتك أي مشكلة في تسجيل الدخول أو الوصول إلى اختبارك، اكتبها هنا وسأساعدك بخطوات واضحة فوراً.',
     },
   ]);
+  const [showGuide, setShowGuide] = useState(false);
   const endRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -55,16 +56,22 @@ export function StudentAiHelper({
     const trimmed = text.trim();
     if (!trimmed || loading) return;
 
-    const historySnapshot = messages.slice(-8);
+    const historySnapshot = messages
+      .filter((_m, idx) => idx > 0)
+      .slice(-8);
     setMessages((prev) => [...prev, { role: 'user', text: trimmed }]);
     setInput('');
     setError('');
     setLoading(true);
 
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 30_000);
+
     try {
       const res = await fetch(apiUrl('/api/ai/student-help'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           message: trimmed,
           history: historySnapshot,
@@ -75,19 +82,40 @@ export function StudentAiHelper({
         }),
       });
 
-      const data = (await res.json().catch(() => ({}))) as {
-        reply?: string;
-        error?: string;
-      };
+      const contentType = res.headers.get('content-type') || '';
+      const isJson = contentType.includes('application/json');
+      const data = isJson
+        ? ((await res.json().catch(() => ({}))) as { reply?: string; error?: string })
+        : {};
 
-      if (!res.ok || !data.reply) {
-        throw new Error(data.error || 'تعذر الحصول على رد من المساعد الآن.');
+      if (!res.ok) {
+        if (res.status === 404 || res.status === 405 || !isJson) {
+          throw new Error(
+            `خادم المساعد الذكي غير متصل بهذا الرابط حالياً (${res.status}). يرجى التأكد من ربط الخادم أو استخدام دليل الحلول السريع أدناه.`
+          );
+        }
+        throw new Error(data.error || `تعذر الحصول على رد من المساعد الآن (${res.status}).`);
+      }
+
+      if (!data.reply) {
+        throw new Error(
+          data.error || 'وصل رد فارغ من خادم المساعد. يرجى إعادة المحاولة أو مراجعة إعدادات الخادم.'
+        );
       }
 
       setMessages((prev) => [...prev, { role: 'assistant', text: data.reply! }]);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'حدث خطأ أثناء الاتصال بالمساعد.');
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        setError('انتهت مهلة انتظار رد المساعد. تحقق من الاتصال بالإنترنت وحاول مجدداً.');
+      } else if (err instanceof TypeError) {
+        setError(
+          'تعذر الاتصال بخادم المساعد الذكي. تحقق من الإنترنت أو من ضبط رابط الخادم في نسخة التطبيق.'
+        );
+      } else {
+        setError(err instanceof Error ? err.message : 'حدث خطأ أثناء الاتصال بالمساعد.');
+      }
     } finally {
+      clearTimeout(timeoutId);
       setLoading(false);
     }
   }
@@ -211,9 +239,26 @@ export function StudentAiHelper({
           )}
 
           {error && (
-            <div className="mx-4 mb-3 bg-red-500/10 border border-red-500/25 text-red-600 dark:text-red-400 p-3 rounded-xl flex items-start gap-2 text-xs font-semibold">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{error}</span>
+            <div className="mx-4 mb-3 bg-red-500/10 border border-red-500/25 text-red-600 dark:text-red-400 p-3 rounded-xl space-y-2 text-xs font-semibold">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{error}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowGuide((prev) => !prev)}
+                className="underline text-sky-600 dark:text-sky-400 font-bold"
+              >
+                {showGuide ? 'إخفاء دليل حلول الدخول السريع' : 'عرض دليل حلول الدخول السريع (ثابت)'}
+              </button>
+              {showGuide && (
+                <div className="glass-surface rounded-xl p-3 text-slate-700 dark:text-slate-200 font-normal leading-relaxed space-y-1.5">
+                  <p>1. اكتب <strong>اسم المستخدم بالإنجليزية</strong> بدون مسافات (وليس اسمك بالعربية أو كود الطالب مثل ST-101).</p>
+                  <p>2. تأكد من تحويل لوحة المفاتيح للإنجليزية وإغلاق Caps Lock.</p>
+                  <p>3. إذا ظهر «الاختبار خاص» أو «لا توجد اختبارات»، تواصل مع معلمك لإضافتك للاختبار أو التأكد من ربط حسابك.</p>
+                  <p>4. إذا تم استبعادك أو نسيت كلمة المرور، اطلب من المعلم إعادة ضبطها أو منحك فرصة إضافية.</p>
+                </div>
+              )}
             </div>
           )}
 

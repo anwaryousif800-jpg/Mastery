@@ -559,8 +559,10 @@ async function startServer() {
           const t = turn as { role?: unknown; text?: unknown };
           const text = typeof t.text === 'string' ? t.text.trim().slice(0, 1200) : '';
           if (!text) continue;
+          const type = t.role === 'assistant' ? 'model_output' : 'user_input';
+          if (inputItems.length === 0 && type === 'model_output') continue;
           inputItems.push({
-            type: t.role === 'assistant' ? 'model_output' : 'user_input',
+            type,
             content: [{ type: 'text', text }],
           });
         }
