@@ -460,6 +460,7 @@ export async function restoreBackupData(
         'defaultShowResults',
         'defaultMaxWarnings',
         'defaultAiProctoring',
+        'defaultCameraMicProctoring',
         'defaultEntryBatchWindowSeconds',
       ]),
       teacherId: e.id,
@@ -475,6 +476,7 @@ export async function restoreBackupData(
         'defaultShowResults',
         'defaultMaxWarnings',
         'defaultAiProctoring',
+        'defaultCameraMicProctoring',
         'defaultEntryBatchWindowSeconds',
       ]),
       updatedAt: serverTimestamp(),
@@ -516,7 +518,7 @@ export async function restoreBackupData(
         'teacherId', 'title', 'subject', 'description', 'startTime', 'endTime', 'durationMinutes',
         'preventScreenshot', 'preventCopyPaste', 'showResultsImmediately',
         'isPrivate', 'isRandomized', 'maxAttempts', 'maxWarnings', 'aiProctoringEnabled',
-        'entryBatchWindowSeconds', 'questionCount', 'totalPoints',
+        'cameraMicProctoringEnabled', 'entryBatchWindowSeconds', 'questionCount', 'totalPoints',
       ]),
       createdAt: serverTimestamp(),
     }),
@@ -525,7 +527,7 @@ export async function restoreBackupData(
         'title', 'subject', 'description', 'startTime', 'endTime', 'durationMinutes',
         'preventScreenshot', 'preventCopyPaste', 'showResultsImmediately',
         'isPrivate', 'isRandomized', 'maxAttempts', 'maxWarnings', 'aiProctoringEnabled',
-        'entryBatchWindowSeconds', 'questionCount', 'totalPoints',
+        'cameraMicProctoringEnabled', 'entryBatchWindowSeconds', 'questionCount', 'totalPoints',
       ])
   );
 

@@ -24,7 +24,7 @@ import {
   evaluateProctorPolicy,
   ProctorEventType,
 } from '../lib/proctoring';
-import { ProctorEvaluationResult, Quiz, QuizQuestion, StudentAnswer } from '../types';
+import { MediaProctorResult, ProctorEvaluationResult, Quiz, QuizQuestion, StudentAnswer } from '../types';
 import { seededShuffle } from '../lib/utils';
 import {
   Timer,
@@ -33,6 +33,8 @@ import {
   ShieldCheck,
   PhoneIncoming,
   Sparkles,
+  Camera,
+  Mic,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -80,6 +82,11 @@ export function ExamRoom() {
   const [warningsUsed, setWarningsUsed] = useState(0);
   const [warningModal, setWarningModal] = useState<ActiveWarningModal | null>(null);
   const [evaluatingViolation, setEvaluatingViolation] = useState(false);
+  const [mediaConsentRequired, setMediaConsentRequired] = useState(false);
+  const [mediaReady, setMediaReady] = useState(false);
+  const [mediaError, setMediaError] = useState('');
+  const [mediaRequesting, setMediaRequesting] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
 
   const isDisqualifiedRef = useRef(false);
   const isSubmittedRef = useRef(false);
@@ -91,6 +98,15 @@ export function ExamRoom() {
   const awayStartedAtRef = useRef<number | null>(null);
   const handlingEventRef = useRef(false);
   const quizRef = useRef<Quiz | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const previewVideoRef = useRef<HTMLVideoElement | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const micIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const snapshotIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const loudStreakMsRef = useRef(0);
+  const lastMediaCheckAtRef = useRef(0);
+  const mediaCheckInFlightRef = useRef(false);
+  const micLevelRef = useRef(0);
 
   useEffect(() => {
     isDisqualifiedRef.current = isDisqualified;
@@ -112,6 +128,7 @@ export function ExamRoom() {
 
     return () => {
       cleanupAntiCheating();
+      stopMediaProctoring();
     };
   }, [authReady, role, studentProfile, quizId]);
 
@@ -217,35 +234,14 @@ export function ExamRoom() {
       setQuestions(finalQuestions);
       setTimeLeft(quizData.durationMinutes * 60);
 
+      if (quizData.cameraMicProctoringEnabled && !mediaStreamRef.current) {
+        setMediaConsentRequired(true);
+        setLoading(false);
+        return;
+      }
+
       if (!submissionIdRef.current) {
-        setIsPreparing(true);
-        const batchWindow = quizData.entryBatchWindowSeconds ?? 8;
-        const totalWaitSeconds = computeStaggeredEntryDelay(studentProfile.code, batchWindow);
-        for (let i = totalWaitSeconds; i > 0; i--) {
-          setQueueTime(i);
-          await new Promise((res) => setTimeout(res, 1000));
-        }
-        setQueueTime(0);
-
-        const totalPts = normalized.reduce((acc, q) => acc + (Number(q.points) || 1), 0);
-        const newSubId = await retryWithBackoff(
-          () =>
-            createSubmission({
-              quizId,
-              quizTitle: quizData.title,
-              quizSubject: quizData.subject,
-              teacherId: quizData.teacherId,
-              studentId: studentProfile.uid,
-              studentName: studentProfile.name,
-              studentCode: studentProfile.code,
-              totalPoints: totalPts,
-            }),
-          3
-        );
-
-        setSubmissionId(newSubId);
-        submissionIdRef.current = newSubId;
-        sessionStorage.setItem(`active_sub_${quizId}`, newSubId);
+        await finalizeExamStart(quizData, normalized);
       }
     } catch (err: unknown) {
       setError((err as Error)?.message || 'حدث خطأ أثناء تحميل الاختبار.');
@@ -255,9 +251,248 @@ export function ExamRoom() {
     }
   }
 
+  async function finalizeExamStart(quizData: Quiz, normalizedQuestions: QuizQuestion[]) {
+    if (!studentProfile || !quizId || submissionIdRef.current) return;
+    setIsPreparing(true);
+    const batchWindow = quizData.entryBatchWindowSeconds ?? 8;
+    const totalWaitSeconds = computeStaggeredEntryDelay(studentProfile.code, batchWindow);
+    for (let i = totalWaitSeconds; i > 0; i--) {
+      setQueueTime(i);
+      await new Promise((res) => setTimeout(res, 1000));
+    }
+    setQueueTime(0);
+
+    const totalPts = normalizedQuestions.reduce((acc, q) => acc + (Number(q.points) || 1), 0);
+    const newSubId = await retryWithBackoff(
+      () =>
+        createSubmission({
+          quizId,
+          quizTitle: quizData.title,
+          quizSubject: quizData.subject,
+          teacherId: quizData.teacherId,
+          studentId: studentProfile.uid,
+          studentName: studentProfile.name,
+          studentCode: studentProfile.code,
+          totalPoints: totalPts,
+        }),
+      3
+    );
+
+    setSubmissionId(newSubId);
+    submissionIdRef.current = newSubId;
+    sessionStorage.setItem(`active_sub_${quizId}`, newSubId);
+    setIsPreparing(false);
+  }
+
+  function stopMediaProctoring() {
+    if (micIntervalRef.current) {
+      clearInterval(micIntervalRef.current);
+      micIntervalRef.current = null;
+    }
+    if (snapshotIntervalRef.current) {
+      clearInterval(snapshotIntervalRef.current);
+      snapshotIntervalRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
+    }
+    if (previewVideoRef.current) {
+      previewVideoRef.current.srcObject = null;
+    }
+    loudStreakMsRef.current = 0;
+    setMediaReady(false);
+    setMicLevel(0);
+  }
+
+  async function requestCameraMicAndStart() {
+    if (!quizRef.current || mediaRequesting) return;
+    setMediaError('');
+    setMediaRequesting(true);
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error('المتصفح أو الجهاز لا يدعم تشغيل الكاميرا والميكروفون.');
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 320 }, height: { ideal: 240 } },
+        audio: { echoCancellation: true, noiseSuppression: true },
+      });
+      mediaStreamRef.current = stream;
+      setMediaReady(true);
+      setMediaConsentRequired(false);
+      setLoading(true);
+
+      // Attach local audio analyser (zero server cost while quiet)
+      try {
+        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (AudioCtx) {
+          const ctx = new AudioCtx();
+          audioCtxRef.current = ctx;
+          const src = ctx.createMediaStreamSource(stream);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 256;
+          src.connect(analyser);
+          const buffer = new Uint8Array(analyser.frequencyBinCount);
+
+          micIntervalRef.current = setInterval(() => {
+            if (isSubmittedRef.current || isDisqualifiedRef.current) return;
+            analyser.getByteTimeDomainData(buffer);
+            let sumSq = 0;
+            for (let i = 0; i < buffer.length; i++) {
+              const v = (buffer[i] - 128) / 128;
+              sumSq += v * v;
+            }
+            const rms = Math.sqrt(sumSq / buffer.length);
+            const scaled = Math.min(100, Math.round(rms * 260));
+            micLevelRef.current = scaled;
+            setMicLevel(scaled);
+
+            if (scaled >= 32) {
+              loudStreakMsRef.current += 350;
+              if (loudStreakMsRef.current >= 2200) {
+                loudStreakMsRef.current = 0;
+                void runMediaProctorCheck(true);
+              }
+            } else {
+              loudStreakMsRef.current = Math.max(0, loudStreakMsRef.current - 250);
+            }
+          }, 350);
+        }
+      } catch {
+        // Keep camera active even if Web Audio API analyser is unavailable
+      }
+
+      if (!submissionIdRef.current) {
+        await finalizeExamStart(quizRef.current, questions);
+      }
+
+      // Start periodic AI camera snapshot inspection every 25s
+      if (snapshotIntervalRef.current) clearInterval(snapshotIntervalRef.current);
+      snapshotIntervalRef.current = setInterval(() => {
+        void runMediaProctorCheck(false);
+      }, 25_000);
+      setTimeout(() => {
+        void runMediaProctorCheck(false);
+      }, 8_000);
+    } catch (err: unknown) {
+      stopMediaProctoring();
+      const errName = err instanceof Error ? err.name : '';
+      if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+        setMediaError('تم رفض صلاحية الكاميرا أو الميكروفون. يجب السماح بهما لدخول هذا الاختبار.');
+      } else if (errName === 'NotFoundError') {
+        setMediaError('لم يتم العثور على كاميرا أو ميكروفون على هذا الجهاز.');
+      } else {
+        setMediaError((err as Error)?.message || 'تعذر تشغيل الكاميرا والميكروفون. حاول مجدداً.');
+      }
+    } finally {
+      setLoading(false);
+      setMediaRequesting(false);
+      setIsPreparing(false);
+    }
+  }
+
+  useEffect(() => {
+    if (mediaReady && mediaStreamRef.current && previewVideoRef.current) {
+      previewVideoRef.current.srcObject = mediaStreamRef.current;
+      previewVideoRef.current.play().catch(() => {});
+    }
+  }, [mediaReady, mediaConsentRequired, loading]);
+
+  async function runMediaProctorCheck(micSpeechDetected: boolean) {
+    const q = quizRef.current;
+    if (!q?.cameraMicProctoringEnabled) return;
+    if (!mediaStreamRef.current || !auth.currentUser) return;
+    if (isSubmittedRef.current || isDisqualifiedRef.current) return;
+    if (mediaCheckInFlightRef.current) return;
+    const now = Date.now();
+    if (now - lastMediaCheckAtRef.current < 12_000) return;
+
+    const video = previewVideoRef.current;
+    let imageBase64 = '';
+    if (video && video.readyState >= 2 && video.videoWidth > 0) {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = 320;
+        canvas.height = Math.max(180, Math.round((video.videoHeight / video.videoWidth) * 320));
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          imageBase64 = canvas.toDataURL('image/jpeg', 0.55);
+        }
+      } catch {
+        // Ignore transient canvas capture failures
+      }
+    }
+
+    if (!imageBase64 && !micSpeechDetected) return;
+
+    mediaCheckInFlightRef.current = true;
+    lastMediaCheckAtRef.current = now;
+    try {
+      const token = await auth.currentUser.getIdToken();
+      const resp = await fetch(apiUrl('/api/ai/media-proctor-check'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          imageBase64,
+          mimeType: 'image/jpeg',
+          micSpeechDetected,
+          micLevel: micLevelRef.current,
+          warningsUsed: warningsUsedRef.current,
+          maxWarnings: Math.max(1, Math.min(10, Math.round(q.maxWarnings ?? 3))),
+        }),
+      });
+      if (!resp.ok) return;
+      const result = (await resp.json()) as MediaProctorResult;
+      if (!result.violationDetected || result.action === 'ok') return;
+      if (isSubmittedRef.current || isDisqualifiedRef.current) return;
+
+      const maxWarnings = Math.max(1, Math.min(10, Math.round(q.maxWarnings ?? 3)));
+      const nextCount = warningsUsedRef.current + 1;
+      const isFinal = result.action === 'disqualify' || nextCount >= maxWarnings;
+      const updatedHistory = appendWarningHistory(warningHistoryRef.current, {
+        reason: result.reason || 'مخالفة كاميرا/ميكروفون',
+        action: isFinal ? 'disqualify' : 'warn',
+      });
+      warningHistoryRef.current = updatedHistory;
+      warningsUsedRef.current = nextCount;
+      setWarningsUsed(nextCount);
+
+      if (isFinal) {
+        setWarningModal(null);
+        await disqualify(result.reason || 'مخالفة مراقبة الكاميرا أو الميكروفون', nextCount, updatedHistory);
+      } else {
+        setWarningModal({
+          action: 'warn',
+          message:
+            result.message ||
+            `تحذير مراقبة (${nextCount}/${maxWarnings}): ${result.reason || 'يرجى الالتزام بقواعد الاختبار.'}`,
+          reason: result.reason || 'مراقبة الكاميرا والميكروفون',
+          warningsUsed: nextCount,
+          maxWarnings,
+        });
+        const subId = submissionIdRef.current;
+        if (subId) {
+          recordSubmissionWarning(subId, nextCount, updatedHistory).catch(() => {});
+        }
+      }
+    } catch {
+      // Transient network error — never falsely punish student
+    } finally {
+      mediaCheckInFlightRef.current = false;
+    }
+  }
+
   // Anti-cheating & AI proctoring listeners (web + Capacitor native background/foreground)
   useEffect(() => {
-    if (!quiz) return;
+    if (!quiz || mediaConsentRequired) return;
     startTimeRef.current = Date.now();
     setupAntiCheating(quiz);
 
@@ -533,6 +768,7 @@ export function ExamRoom() {
     setDisqualificationReason(reason);
 
     const subId = submissionIdRef.current;
+    stopMediaProctoring();
     if (subId && quizId) {
       sessionStorage.removeItem(`active_sub_${quizId}`);
       await disqualifySubmission(subId, reason, count, history);
@@ -540,7 +776,7 @@ export function ExamRoom() {
   }
 
   useEffect(() => {
-    if (timeLeft <= 0 || isSubmitted || isDisqualified) return;
+    if (timeLeft <= 0 || isSubmitted || isDisqualified || mediaConsentRequired) return;
     const timer = setInterval(() => {
       setTimeLeft((prev) => {
         if (prev <= 1) {
@@ -607,6 +843,7 @@ export function ExamRoom() {
     setFinalScore(score);
     setIsSubmitted(true);
     setWarningModal(null);
+    stopMediaProctoring();
     if (quizId) sessionStorage.removeItem(`active_sub_${quizId}`);
 
     if (activeSubId) {
@@ -683,6 +920,55 @@ export function ExamRoom() {
           >
             العودة إلى بوابة الطالب
           </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (mediaConsentRequired && quiz) {
+    return (
+      <div className="max-w-lg mx-auto py-12 px-4">
+        <div className="glass-panel rounded-3xl p-8 text-center space-y-6">
+          <div className="w-16 h-16 rounded-2xl bg-sky-500/15 border border-sky-500/25 flex items-center justify-center mx-auto text-sky-500 gap-1">
+            <Camera className="w-6 h-6" />
+            <Mic className="w-5 h-5" />
+          </div>
+          <div className="space-y-2">
+            <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white">
+              تفعيل المراقبة الذكية للاختبار
+            </h1>
+            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              يتطلب هذا الاختبار ({quiz.title}) تشغيل الكاميرا الأمامية والميكروفون للتحقق الدوري من نزاهة الامتحان عبر الذكاء الاصطناعي.
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              خصوصيتك محفوظة: لا يتم تسجيل الفيديو أو حفظ الصوت إطلاقاً، بل تُفحص لقطة لحظية فقط عند الحاجة ثم تُحذف فوراً.
+            </p>
+          </div>
+          {mediaError && (
+            <div className="bg-red-500/10 border border-red-500/25 text-red-600 dark:text-red-400 p-3 rounded-xl text-xs font-bold">
+              {mediaError}
+            </div>
+          )}
+          <div className="flex flex-col sm:flex-row gap-3 justify-center">
+            <button
+              type="button"
+              disabled={mediaRequesting}
+              onClick={() => void requestCameraMicAndStart()}
+              className="px-6 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-sm disabled:opacity-50"
+            >
+              {mediaRequesting ? 'جاري طلب الصلاحية...' : 'السماح وبدء الاختبار'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                stopMediaProctoring();
+                navigate('/student');
+              }}
+              className="px-6 py-3 rounded-xl glass-surface text-slate-700 dark:text-slate-200 font-bold text-sm"
+            >
+              إلغاء والعودة
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -804,6 +1090,42 @@ export function ExamRoom() {
         <div className="glass-surface rounded-2xl p-3 flex items-center justify-center gap-2 text-xs font-bold text-sky-600 dark:text-sky-400">
           <Sparkles className="w-4 h-4 animate-pulse" />
           جاري مراجعة الحدث عبر المراقب الذكي...
+        </div>
+      )}
+
+      {quiz?.cameraMicProctoringEnabled && mediaReady && (
+        <div className="glass-surface rounded-2xl p-2.5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-16 h-12 rounded-xl overflow-hidden bg-slate-900 shrink-0 border border-slate-300/40 dark:border-white/10">
+              <video
+                ref={previewVideoRef}
+                muted
+                playsInline
+                autoPlay
+                className="w-full h-full object-cover scale-x-[-1]"
+              />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                <Camera className="w-3.5 h-3.5 text-teal-500 shrink-0" />
+                <span>المراقبة الذكية نشطة</span>
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                فحص لحظي دون حفظ الفيديو أو الصوت
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0 pl-1">
+            <Mic className={`w-4 h-4 ${micLevel >= 32 ? 'text-amber-500' : 'text-teal-500'}`} />
+            <div className="w-14 h-2 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+              <div
+                className={`h-full transition-all duration-150 ${
+                  micLevel >= 32 ? 'bg-amber-500' : 'bg-teal-500'
+                }`}
+                style={{ width: `${Math.max(4, micLevel)}%` }}
+              />
+            </div>
+          </div>
         </div>
       )}
 

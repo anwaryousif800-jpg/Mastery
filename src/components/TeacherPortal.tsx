@@ -853,6 +853,7 @@ function QuizForm() {
   const [maxAttempts, setMaxAttempts] = useState(1);
   const [maxWarnings, setMaxWarnings] = useState(3);
   const [aiProctoringEnabled, setAiProctoringEnabled] = useState(true);
+  const [cameraMicProctoringEnabled, setCameraMicProctoringEnabled] = useState(false);
   const [entryBatchWindowSeconds, setEntryBatchWindowSeconds] = useState(8);
   const [isPrivate, setIsPrivate] = useState(false);
   const [assignedStudentIds, setAssignedStudentIds] = useState<string[]>([]);
@@ -916,6 +917,7 @@ function QuizForm() {
           setMaxAttempts(quiz.maxAttempts);
           setMaxWarnings(quiz.maxWarnings ?? 3);
           setAiProctoringEnabled(quiz.aiProctoringEnabled !== false);
+          setCameraMicProctoringEnabled(Boolean(quiz.cameraMicProctoringEnabled));
           setEntryBatchWindowSeconds(quiz.entryBatchWindowSeconds ?? 8);
           setIsPrivate(quiz.isPrivate);
           setAssignedStudentIds(assignments);
@@ -938,6 +940,7 @@ function QuizForm() {
         setShowResultsImmediately(settings.defaultShowResults);
         setMaxWarnings(settings.defaultMaxWarnings ?? 3);
         setAiProctoringEnabled(settings.defaultAiProctoring !== false);
+        setCameraMicProctoringEnabled(Boolean(settings.defaultCameraMicProctoring));
         setEntryBatchWindowSeconds(settings.defaultEntryBatchWindowSeconds ?? 8);
       }
     } finally {
@@ -1008,6 +1011,7 @@ function QuizForm() {
         maxAttempts,
         maxWarnings,
         aiProctoringEnabled,
+        cameraMicProctoringEnabled,
         entryBatchWindowSeconds,
         questions,
         assignedStudentIds,
@@ -1236,6 +1240,19 @@ function QuizForm() {
                   type="checkbox"
                   checked={aiProctoringEnabled}
                   onChange={(e) => setAiProctoringEnabled(e.target.checked)}
+                  className="w-5 h-5 accent-sky-600 rounded"
+                />
+              </label>
+
+              <label className="glass-surface rounded-2xl p-4 flex items-center justify-between gap-3 cursor-pointer">
+                <div>
+                  <span className="text-xs font-bold text-slate-800 dark:text-slate-200 block">مراقبة الكاميرا والميكروفون</span>
+                  <span className="text-[11px] text-slate-400">فحص ذكي دوري دون تخزين الفيديو</span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={cameraMicProctoringEnabled}
+                  onChange={(e) => setCameraMicProctoringEnabled(e.target.checked)}
                   className="w-5 h-5 accent-sky-600 rounded"
                 />
               </label>

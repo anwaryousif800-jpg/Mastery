@@ -270,6 +270,7 @@ function mapQuizDoc(id: string, data: Record<string, unknown>): Quiz {
     maxAttempts: Number(data.maxAttempts ?? 1),
     maxWarnings: Number(data.maxWarnings ?? 3),
     aiProctoringEnabled: data.aiProctoringEnabled !== false,
+    cameraMicProctoringEnabled: Boolean(data.cameraMicProctoringEnabled),
     entryBatchWindowSeconds: Number(data.entryBatchWindowSeconds ?? 8),
     questionCount: Number(data.questionCount ?? 0),
     totalPoints: Number(data.totalPoints ?? 0),
@@ -376,6 +377,7 @@ export async function saveQuizWithDetails(params: {
   maxAttempts: number;
   maxWarnings?: number;
   aiProctoringEnabled?: boolean;
+  cameraMicProctoringEnabled?: boolean;
   entryBatchWindowSeconds?: number;
   questions: BankQuestion[];
   assignedStudentIds: string[];
@@ -384,6 +386,7 @@ export async function saveQuizWithDetails(params: {
   const safeSubject = (params.subject || 'عام').trim().slice(0, 100);
   const safeMaxWarnings = Math.max(1, Math.min(10, Math.round(params.maxWarnings ?? 3)));
   const safeAiProctoring = params.aiProctoringEnabled !== false;
+  const safeCameraMicProctoring = Boolean(params.cameraMicProctoringEnabled);
   const safeEntryWindow = Math.max(0, Math.min(60, Math.round(params.entryBatchWindowSeconds ?? 8)));
 
   let targetQuizId = params.quizId;
@@ -405,6 +408,7 @@ export async function saveQuizWithDetails(params: {
         maxAttempts: params.maxAttempts,
         maxWarnings: safeMaxWarnings,
         aiProctoringEnabled: safeAiProctoring,
+        cameraMicProctoringEnabled: safeCameraMicProctoring,
         entryBatchWindowSeconds: safeEntryWindow,
         questionCount: params.questions.length,
         totalPoints,
@@ -431,6 +435,7 @@ export async function saveQuizWithDetails(params: {
         maxAttempts: params.maxAttempts,
         maxWarnings: safeMaxWarnings,
         aiProctoringEnabled: safeAiProctoring,
+        cameraMicProctoringEnabled: safeCameraMicProctoring,
         entryBatchWindowSeconds: safeEntryWindow,
         questionCount: params.questions.length,
         totalPoints,
@@ -804,6 +809,7 @@ export async function fetchTeacherSettings(teacherId: string): Promise<TeacherSe
         defaultShowResults: true,
         defaultMaxWarnings: 3,
         defaultAiProctoring: true,
+        defaultCameraMicProctoring: false,
         defaultEntryBatchWindowSeconds: 8,
       };
     }
@@ -815,6 +821,7 @@ export async function fetchTeacherSettings(teacherId: string): Promise<TeacherSe
       defaultShowResults: Boolean(data.defaultShowResults),
       defaultMaxWarnings: Number(data.defaultMaxWarnings ?? 3),
       defaultAiProctoring: data.defaultAiProctoring !== false,
+      defaultCameraMicProctoring: Boolean(data.defaultCameraMicProctoring),
       defaultEntryBatchWindowSeconds: Number(data.defaultEntryBatchWindowSeconds ?? 8),
       updatedAt: toIso(data.updatedAt),
     };
@@ -833,6 +840,7 @@ export async function saveTeacherSettings(settings: Omit<TeacherSettings, 'updat
       defaultShowResults: settings.defaultShowResults,
       defaultMaxWarnings: Math.max(1, Math.min(10, Math.round(settings.defaultMaxWarnings ?? 3))),
       defaultAiProctoring: settings.defaultAiProctoring !== false,
+      defaultCameraMicProctoring: Boolean(settings.defaultCameraMicProctoring),
       defaultEntryBatchWindowSeconds: Math.max(0, Math.min(60, Math.round(settings.defaultEntryBatchWindowSeconds ?? 8))),
       updatedAt: serverTimestamp(),
     });

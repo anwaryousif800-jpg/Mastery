@@ -58,8 +58,72 @@ function getGeminiClient(): GoogleGenAI {
   }
   return new GoogleGenAI({
     apiKey,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    httpOptions: {
+      headers: { 'User-Agent': 'aistudio-build' },
+      timeout: 25_000,
+    },
   });
+}
+
+type ThinkingLevel = 'minimal' | 'low' | 'medium' | 'high';
+
+async function createInteractionWithFallback(
+  params: {
+    input: unknown;
+    system_instruction?: string;
+    thinking_level?: ThinkingLevel;
+    response_format?: Record<string, unknown>;
+  },
+  aiClient?: GoogleGenAI
+) {
+  const ai = aiClient ?? getGeminiClient();
+  const candidates: Array<{ model: string; thinkingLevel: ThinkingLevel }> = [
+    { model: 'gemini-helium', thinkingLevel: params.thinking_level ?? 'low' },
+    { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal' },
+  ];
+
+  let lastError: unknown;
+  for (const candidate of candidates) {
+    try {
+      const payload: Record<string, unknown> = {
+        model: candidate.model,
+        input: params.input,
+        generation_config: { thinking_level: candidate.thinkingLevel },
+        store: false,
+      };
+      if (params.system_instruction) {
+        payload.system_instruction = params.system_instruction;
+      }
+      if (params.response_format) {
+        payload.response_format = params.response_format;
+      }
+      const interaction = await ai.interactions.create(
+        payload as Parameters<typeof ai.interactions.create>[0]
+      );
+      return interaction as { output_text?: string };
+    } catch (err: unknown) {
+      lastError = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      const isRetryable =
+        msg.includes('503') ||
+        msg.includes('429') ||
+        msg.includes('UNAVAILABLE') ||
+        msg.includes('RESOURCE_EXHAUSTED') ||
+        msg.includes('high demand') ||
+        msg.includes('timeout') ||
+        msg.includes('ETIMEDOUT') ||
+        msg.includes('AbortError');
+      logEvent('warn', 'gemini_model_attempt_failed', {
+        model: candidate.model,
+        retryable: isRetryable,
+        message: msg.slice(0, 180),
+      });
+      if (!isRetryable) {
+        throw err;
+      }
+    }
+  }
+  throw lastError ?? new Error('ALL_GEMINI_MODELS_FAILED');
 }
 
 // Per-IP sliding window rate limiter with periodic cleanup
@@ -516,13 +580,10 @@ async function startServer() {
           content: [{ type: 'text', text: enrichedMessage }],
         });
 
-        const ai = getGeminiClient();
-        const interaction = await ai.interactions.create({
-          model: 'gemini-4-hydrogen',
+        const interaction = await createInteractionWithFallback({
           system_instruction: systemInstruction,
           input: inputItems,
-          generation_config: { thinking_level: 'low' },
-          store: false,
+          thinking_level: 'low',
         });
 
         const reply = interaction.output_text?.trim();
@@ -640,13 +701,11 @@ async function startServer() {
 4. اكتب message قصيرة ومهنية بالعربية للطالب توضح القرار ورقم التحذير إن وجد.
 5. اكتب reason مختصراً جداً بالعربية لتسجيله للمعلم.`;
 
-        const interaction = await ai.interactions.create({
-          model: 'gemini-4-hydrogen',
+        const interaction = await createInteractionWithFallback({
           system_instruction:
             'أنت نظام مراقبة اختبارات عادل ودقيق يفرّق بين المكالمات الواردة العارضة ومخالفات الغش المتعمدة ويعيد JSON مطابق للمخطط.',
           input: prompt,
-          generation_config: { thinking_level: 'low' },
-          store: false,
+          thinking_level: 'low',
           response_format: {
             type: 'text',
             mime_type: 'application/json',
@@ -898,14 +957,11 @@ ${extraInstructions ? `تعليمات إضافية من المعلم: ${extraIns
 
         multimodalBlocks.push({ type: 'text', text: prompt });
 
-        const ai = getGeminiClient();
-        const interaction = await ai.interactions.create({
-          model: 'gemini-4-hydrogen',
+        const interaction = await createInteractionWithFallback({
           system_instruction:
             'أنت خبير تربوي متخصص في استخراج وتفريغ الأسئلة التعليمية من المذكرات والصور وملفات PDF والمستندات بدقة تامة وتنسيقها في بنية JSON صالحة لبنك الأسئلة.',
           input: multimodalBlocks,
-          generation_config: { thinking_level: 'medium' },
-          store: false,
+          thinking_level: 'medium',
           response_format: {
             type: 'text',
             mime_type: 'application/json',
@@ -1076,6 +1132,222 @@ ${extraInstructions ? `تعليمات إضافية من المعلم: ${extraIns
           return;
         }
         res.status(500).json({ error: 'تعذر تفريغ الملف بالذكاء الاصطناعي. تأكد من وضوح المحتوى.' });
+      }
+    }
+  );
+
+  // ============================================
+  // AI Endpoint 4: Camera & Microphone Proctoring Check (Student Authenticated)
+  // Transient snapshot inspection only — never stores video or audio on server.
+  // ============================================
+  app.post(
+    '/api/ai/media-proctor-check',
+    createRateLimiter('ai_media_proctor', 20),
+    requireSignedInUser,
+    async (req: Request, res: Response) => {
+      try {
+        const body = req.body as {
+          imageBase64?: unknown;
+          mimeType?: unknown;
+          micSpeechDetected?: unknown;
+          micLevel?: unknown;
+          warningsUsed?: unknown;
+          maxWarnings?: unknown;
+        };
+
+        const rawImage = typeof body?.imageBase64 === 'string' ? body.imageBase64.trim() : '';
+        const cleanBase64 = rawImage.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
+        const mimeType =
+          body?.mimeType === 'image/png' || body?.mimeType === 'image/webp'
+            ? body.mimeType
+            : 'image/jpeg';
+        const micSpeechDetected = Boolean(body?.micSpeechDetected);
+        const micLevel =
+          typeof body?.micLevel === 'number' && Number.isFinite(body.micLevel)
+            ? Math.max(0, Math.min(100, Math.round(body.micLevel)))
+            : 0;
+        const warningsUsed =
+          typeof body?.warningsUsed === 'number' && Number.isFinite(body.warningsUsed)
+            ? Math.max(0, Math.min(20, Math.round(body.warningsUsed)))
+            : 0;
+        const maxWarnings =
+          typeof body?.maxWarnings === 'number' && Number.isFinite(body.maxWarnings)
+            ? Math.max(1, Math.min(10, Math.round(body.maxWarnings)))
+            : 3;
+
+        if (!cleanBase64 && !micSpeechDetected) {
+          res.json({
+            violationDetected: false,
+            violationType: 'ok',
+            action: 'ok',
+            severity: 'low',
+            message: '',
+            reason: '',
+          });
+          return;
+        }
+
+        if (cleanBase64 && cleanBase64.length > 600_000) {
+          res.status(413).json({ error: 'حجم لقطة الكاميرا كبير جداً.' });
+          return;
+        }
+
+        const blocks: Array<
+          | { type: 'image'; mime_type: 'image/jpeg' | 'image/png' | 'image/webp'; data: string }
+          | { type: 'text'; text: string }
+        > = [];
+
+        if (cleanBase64) {
+          blocks.push({
+            type: 'image',
+            mime_type: mimeType,
+            data: cleanBase64,
+          });
+        }
+
+        blocks.push({
+          type: 'text',
+          text: `أنت مراقب امتحانات ذكي وعادل في منصة "إتقان". افحص لقطة الكاميرا الحالية للطالب (إن وُجدت) وبيانات الميكروفون ثم أعد JSON فقط.
+
+بيانات الميكروفون الحالية:
+- هل رُصد صوت كلام/ضوضاء مستمرة من الميكروفون؟ ${micSpeechDetected ? 'نعم' : 'لا'}
+- مستوى الصوت النسبي (0-100): ${micLevel}
+- التحذيرات المستخدمة حالياً: ${warningsUsed} / ${maxWarnings}
+
+معايير الفحص العادل:
+1. إذا كان وجه الطالب ظاهراً وحده بوضوح، ولا يوجد هاتف أو كتاب مفتوح أو شخص آخر، ولم يُرصد صوت كلام مستمر => violationDetected = false و violationType = "ok" و action = "ok".
+2. لا تعتبر ضعف الإضاءة الطفيف أو انحناءة بسيطة أو نظرة تفكير عابرة مخالفة.
+3. سجّل مخالفة فقط إذا كان هناك دليل واضح:
+   - "camera_blocked": الكاميرا مغطاة تماماً أو سوداء بالكامل.
+   - "no_face": لا يوجد أي وجه أو الطالب غادر مكانه تماماً.
+   - "multiple_faces": أكثر من شخص واضح في الكادر بجانب الطالب.
+   - "phone_or_notes": هاتف محمول أو أوراق/كتاب غش واضح بيد الطالب.
+   - "voice_detected": صوت كلام مستمر واضح من الميكروفون (خاصة إذا كان الطالب ينظر جانباً أو يتحدث).
+4. عند وجود مخالفة: إذا كانت (${warningsUsed} + 1) >= ${maxWarnings} اجعل action = "disqualify" و severity = "high"، وإلا اجعل action = "warn" و severity = "medium".
+5. اكتب message قصيرة ومهنية بالعربية للطالب و reason مختصراً جداً بالعربية للمعلم.`,
+        });
+
+        const interaction = await createInteractionWithFallback({
+          system_instruction:
+            'أنت نظام مراقبة بصرية وصوتية عادل للامتحانات الإلكترونية. لا تُبلّغ عن مخالفات إلا بدليل واضح وتُعيد JSON مطابقاً للمخطط فقط.',
+          input: blocks,
+          thinking_level: 'low',
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                violationDetected: { type: 'boolean' },
+                violationType: {
+                  type: 'string',
+                  enum: [
+                    'ok',
+                    'camera_blocked',
+                    'no_face',
+                    'multiple_faces',
+                    'phone_or_notes',
+                    'voice_detected',
+                  ],
+                },
+                action: {
+                  type: 'string',
+                  enum: ['ok', 'warn', 'disqualify'],
+                },
+                severity: {
+                  type: 'string',
+                  enum: ['low', 'medium', 'high'],
+                },
+                message: { type: 'string' },
+                reason: { type: 'string' },
+              },
+              required: ['violationDetected', 'violationType', 'action', 'severity', 'message', 'reason'],
+            },
+          },
+        });
+
+        const rawJson = interaction.output_text?.trim();
+        if (!rawJson) {
+          res.json({
+            violationDetected: false,
+            violationType: 'ok',
+            action: 'ok',
+            severity: 'low',
+            message: '',
+            reason: '',
+          });
+          return;
+        }
+
+        const parsed = JSON.parse(rawJson) as {
+          violationDetected?: boolean;
+          violationType?: string;
+          action?: string;
+          severity?: string;
+          message?: string;
+          reason?: string;
+        };
+
+        const allowedTypes = new Set([
+          'ok',
+          'camera_blocked',
+          'no_face',
+          'multiple_faces',
+          'phone_or_notes',
+          'voice_detected',
+        ]);
+        const violationType = allowedTypes.has(parsed.violationType || '')
+          ? parsed.violationType!
+          : 'ok';
+        const hasViolation = Boolean(parsed.violationDetected) && violationType !== 'ok';
+
+        if (!hasViolation) {
+          res.json({
+            violationDetected: false,
+            violationType: 'ok',
+            action: 'ok',
+            severity: 'low',
+            message: '',
+            reason: '',
+          });
+          return;
+        }
+
+        const enforcedAction = warningsUsed + 1 >= maxWarnings ? 'disqualify' : 'warn';
+        const fallbackReasons: Record<string, string> = {
+          camera_blocked: 'تغطية أو حجب الكاميرا أثناء الاختبار',
+          no_face: 'عدم ظهور الطالب أمام الكاميرا',
+          multiple_faces: 'ظهور أكثر من شخص في نطاق الكاميرا',
+          phone_or_notes: 'رصد هاتف أو ملاحظات غير مسموح بها',
+          voice_detected: 'رصد صوت كلام مستمر أثناء الاختبار',
+        };
+        const reason =
+          typeof parsed.reason === 'string' && parsed.reason.trim()
+            ? parsed.reason.trim().slice(0, 160)
+            : fallbackReasons[violationType] || 'مخالفة مراقبة الكاميرا أو الميكروفون';
+        const message =
+          typeof parsed.message === 'string' && parsed.message.trim()
+            ? parsed.message.trim().slice(0, 300)
+            : enforcedAction === 'disqualify'
+              ? `تم استبعادك بعد استنفاد التحذيرات (${maxWarnings}/${maxWarnings}): ${reason}.`
+              : `تحذير مراقبة (${warningsUsed + 1}/${maxWarnings}): ${reason}.`;
+
+        res.json({
+          violationDetected: true,
+          violationType,
+          action: enforcedAction,
+          severity: enforcedAction === 'disqualify' ? 'high' : 'medium',
+          message,
+          reason,
+        });
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'unknown_error';
+        logEvent('warn', 'ai_media_proctor_failed', {
+          reason: msg === 'GEMINI_API_KEY_MISSING' ? 'missing_key' : 'provider_error',
+        });
+        res.status(503).json({
+          error: 'تعذر فحص لقطة المراقبة مؤقتاً.',
+        });
       }
     }
   );

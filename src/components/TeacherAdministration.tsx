@@ -438,6 +438,7 @@ function GlobalSettings() {
     defaultShowResults: true,
     defaultMaxWarnings: 3,
     defaultAiProctoring: true,
+    defaultCameraMicProctoring: false,
     defaultEntryBatchWindowSeconds: 8,
   });
   const [loading, setLoading] = useState(true);
@@ -454,6 +455,7 @@ function GlobalSettings() {
             defaultShowResults: s.defaultShowResults,
             defaultMaxWarnings: s.defaultMaxWarnings ?? 3,
             defaultAiProctoring: s.defaultAiProctoring !== false,
+            defaultCameraMicProctoring: Boolean(s.defaultCameraMicProctoring),
             defaultEntryBatchWindowSeconds: s.defaultEntryBatchWindowSeconds ?? 8,
           })
         )
@@ -576,6 +578,28 @@ function GlobalSettings() {
             checked={settings.defaultAiProctoring}
             onChange={(e) =>
               setSettings({ ...settings, defaultAiProctoring: e.target.checked })
+            }
+            className="w-5 h-5 accent-sky-600 rounded"
+          />
+        </label>
+
+        <label className="glass-surface rounded-2xl p-4 flex items-center justify-between gap-4 cursor-pointer">
+          <div className="flex items-center gap-3">
+            <ShieldCheck className="w-5 h-5 text-sky-500 shrink-0" />
+            <div>
+              <p className="font-bold text-sm text-slate-900 dark:text-white">
+                مراقبة الكاميرا والميكروفون بالذكاء الاصطناعي (افتراضياً)
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                يطلب موافقة الطالب ويحلّل لقطات دورية ومستوى الصوت لرصد الغش دون تسجيل أو حفظ الفيديو.
+              </p>
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={settings.defaultCameraMicProctoring}
+            onChange={(e) =>
+              setSettings({ ...settings, defaultCameraMicProctoring: e.target.checked })
             }
             className="w-5 h-5 accent-sky-600 rounded"
           />

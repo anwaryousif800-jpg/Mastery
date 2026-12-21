@@ -71,6 +71,7 @@ export interface Quiz {
   maxAttempts: number;
   maxWarnings?: number;
   aiProctoringEnabled?: boolean;
+  cameraMicProctoringEnabled?: boolean;
   entryBatchWindowSeconds?: number;
   questionCount?: number;
   totalPoints?: number;
@@ -131,6 +132,7 @@ export interface TeacherSettings {
   defaultShowResults: boolean;
   defaultMaxWarnings?: number;
   defaultAiProctoring?: boolean;
+  defaultCameraMicProctoring?: boolean;
   defaultEntryBatchWindowSeconds?: number;
   updatedAt?: string;
 }
@@ -163,6 +165,21 @@ export interface AppRelease {
 
 export interface ProctorEvaluationResult {
   action: 'allow_call_grace' | 'warn' | 'disqualify';
+  severity: 'low' | 'medium' | 'high';
+  message: string;
+  reason: string;
+}
+
+export interface MediaProctorResult {
+  violationDetected: boolean;
+  violationType:
+    | 'ok'
+    | 'camera_blocked'
+    | 'no_face'
+    | 'multiple_faces'
+    | 'phone_or_notes'
+    | 'voice_detected';
+  action: 'ok' | 'warn' | 'disqualify';
   severity: 'low' | 'medium' | 'high';
   message: string;
   reason: string;

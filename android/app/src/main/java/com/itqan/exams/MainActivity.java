@@ -1,13 +1,18 @@
 package com.itqan.exams;
 
+import android.Manifest;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.WindowManager;
+import android.webkit.PermissionRequest;
+import androidx.core.app.ActivityCompat;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebChromeClient;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginHandle;
 import com.google.firebase.FirebaseApp;
@@ -16,9 +21,13 @@ import androidx.core.content.ContextCompat;
 import ee.forgr.capacitor.social.login.GoogleProvider;
 import ee.forgr.capacitor.social.login.ModifiedMainActivityForSocialLoginPlugin;
 import ee.forgr.capacitor.social.login.SocialLoginPlugin;
+import java.util.ArrayList;
+import java.util.List;
 
 public class MainActivity extends BridgeActivity implements ModifiedMainActivityForSocialLoginPlugin {
   private static final String UPDATES_CHANNEL_ID = "itqan_updates";
+  private static final int REQ_MEDIA_PERMS = 9042;
+  private PermissionRequest pendingWebPermissionRequest = null;
 
   @Override
   protected void onCreate(Bundle savedInstanceState) {
@@ -28,9 +37,80 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
       WindowManager.LayoutParams.FLAG_SECURE,
       WindowManager.LayoutParams.FLAG_SECURE
     );
+    setupWebViewMediaPermissions();
     createUpdatesNotificationChannel();
     subscribeToUpdatesTopicSafely();
     startBackgroundNotificationServiceSafely();
+  }
+
+  private void setupWebViewMediaPermissions() {
+    try {
+      if (getBridge() == null || getBridge().getWebView() == null) return;
+      getBridge().getWebView().setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
+        @Override
+        public void onPermissionRequest(final PermissionRequest request) {
+          runOnUiThread(() -> {
+            String[] resources = request.getResources();
+            List<String> neededAndroid = new ArrayList<>();
+            boolean wantsCamera = false;
+            boolean wantsMic = false;
+            for (String res : resources) {
+              if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(res)) {
+                wantsCamera = true;
+                if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.CAMERA)
+                    != PackageManager.PERMISSION_GRANTED) {
+                  neededAndroid.add(Manifest.permission.CAMERA);
+                }
+              }
+              if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res)) {
+                wantsMic = true;
+                if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO)
+                    != PackageManager.PERMISSION_GRANTED) {
+                  neededAndroid.add(Manifest.permission.RECORD_AUDIO);
+                }
+              }
+            }
+            if (!wantsCamera && !wantsMic) {
+              super.onPermissionRequest(request);
+              return;
+            }
+            if (neededAndroid.isEmpty()) {
+              request.grant(resources);
+            } else {
+              pendingWebPermissionRequest = request;
+              ActivityCompat.requestPermissions(
+                MainActivity.this,
+                neededAndroid.toArray(new String[0]),
+                REQ_MEDIA_PERMS
+              );
+            }
+          });
+        }
+      });
+    } catch (Throwable ignored) {
+      // Ignore WebChromeClient customization failures on restricted WebViews
+    }
+  }
+
+  @Override
+  public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+    super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+    if (requestCode == REQ_MEDIA_PERMS && pendingWebPermissionRequest != null) {
+      PermissionRequest req = pendingWebPermissionRequest;
+      pendingWebPermissionRequest = null;
+      boolean allGranted = grantResults.length > 0;
+      for (int res : grantResults) {
+        if (res != PackageManager.PERMISSION_GRANTED) {
+          allGranted = false;
+          break;
+        }
+      }
+      if (allGranted) {
+        req.grant(req.getResources());
+      } else {
+        req.deny();
+      }
+    }
   }
 
   @Override

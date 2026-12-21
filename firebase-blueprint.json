@@ -243,6 +243,9 @@
         "aiProctoringEnabled": {
           "type": "boolean"
         },
+        "cameraMicProctoringEnabled": {
+          "type": "boolean"
+        },
         "entryBatchWindowSeconds": {
           "type": "number"
         },
@@ -517,6 +520,9 @@
           "type": "number"
         },
         "defaultAiProctoring": {
+          "type": "boolean"
+        },
+        "defaultCameraMicProctoring": {
           "type": "boolean"
         },
         "defaultEntryBatchWindowSeconds": {

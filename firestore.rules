@@ -149,7 +149,7 @@ service cloud.firestore {
           'teacherId', 'title', 'subject', 'description', 'startTime', 'endTime', 'durationMinutes',
           'preventScreenshot', 'preventCopyPaste', 'showResultsImmediately',
           'isPrivate', 'isRandomized', 'maxAttempts', 'maxWarnings', 'aiProctoringEnabled',
-          'entryBatchWindowSeconds', 'questionCount', 'totalPoints', 'createdAt'
+          'cameraMicProctoringEnabled', 'entryBatchWindowSeconds', 'questionCount', 'totalPoints', 'createdAt'
         ])
         && isValidId(data.teacherId)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
@@ -166,6 +166,7 @@ service cloud.firestore {
         && data.maxAttempts is number && data.maxAttempts >= 0 && data.maxAttempts <= 100
         && (!('maxWarnings' in data) || (data.maxWarnings is number && data.maxWarnings >= 1 && data.maxWarnings <= 10))
         && (!('aiProctoringEnabled' in data) || data.aiProctoringEnabled is bool)
+        && (!('cameraMicProctoringEnabled' in data) || data.cameraMicProctoringEnabled is bool)
         && (!('entryBatchWindowSeconds' in data) || (data.entryBatchWindowSeconds is number && data.entryBatchWindowSeconds >= 0 && data.entryBatchWindowSeconds <= 60))
         && (!('questionCount' in data) || (data.questionCount is number && data.questionCount >= 0 && data.questionCount <= 1000))
         && (!('totalPoints' in data) || (data.totalPoints is number && data.totalPoints >= 0 && data.totalPoints <= 100000))
@@ -253,7 +254,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'teacherId', 'defaultPreventScreenshot', 'defaultPreventCopyPaste',
           'defaultShowResults', 'defaultMaxWarnings', 'defaultAiProctoring',
-          'defaultEntryBatchWindowSeconds', 'updatedAt'
+          'defaultCameraMicProctoring', 'defaultEntryBatchWindowSeconds', 'updatedAt'
         ])
         && isValidId(data.teacherId)
         && data.defaultPreventScreenshot is bool
@@ -261,6 +262,7 @@ service cloud.firestore {
         && data.defaultShowResults is bool
         && (!('defaultMaxWarnings' in data) || (data.defaultMaxWarnings is number && data.defaultMaxWarnings >= 1 && data.defaultMaxWarnings <= 10))
         && (!('defaultAiProctoring' in data) || data.defaultAiProctoring is bool)
+        && (!('defaultCameraMicProctoring' in data) || data.defaultCameraMicProctoring is bool)
         && (!('defaultEntryBatchWindowSeconds' in data) || (data.defaultEntryBatchWindowSeconds is number && data.defaultEntryBatchWindowSeconds >= 0 && data.defaultEntryBatchWindowSeconds <= 60))
         && data.updatedAt is timestamp;
     }
@@ -459,7 +461,7 @@ service cloud.firestore {
           'title', 'subject', 'description', 'startTime', 'endTime', 'durationMinutes',
           'preventScreenshot', 'preventCopyPaste', 'showResultsImmediately',
           'isPrivate', 'isRandomized', 'maxAttempts', 'maxWarnings', 'aiProctoringEnabled',
-          'entryBatchWindowSeconds', 'questionCount', 'totalPoints'
+          'cameraMicProctoringEnabled', 'entryBatchWindowSeconds', 'questionCount', 'totalPoints'
         ]);
       allow delete: if isTeacher()
         && isValidId(quizId)
