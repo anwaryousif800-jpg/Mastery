@@ -19,7 +19,7 @@ interface ItqanPrefsNativePlugin {
     idToken?: string;
     refreshToken?: string;
   }): Promise<void>;
-  seedSeenIds(options: { studentUid: string; ids: string[] }): Promise<void>;
+  seedSeenIds(options: { studentUid: string; ids: string[]; markInitialized?: boolean }): Promise<void>;
   clearSession(): Promise<void>;
 }
 
@@ -358,11 +358,12 @@ export async function syncBackgroundNotificationConfig(params: {
 
 export async function seedBackgroundSeenNotificationIds(
   studentUid: string,
-  ids: string[]
+  ids: string[],
+  markInitialized = true
 ): Promise<void> {
-  if (!Capacitor.isNativePlatform() || !studentUid || ids.length === 0) return;
+  if (!Capacitor.isNativePlatform() || !studentUid) return;
   try {
-    await ItqanPrefs.seedSeenIds({ studentUid, ids });
+    await ItqanPrefs.seedSeenIds({ studentUid, ids, markInitialized });
   } catch {
     // Ignore on older APKs without native plugin
   }

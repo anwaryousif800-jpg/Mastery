@@ -14,9 +14,11 @@ import android.content.pm.ServiceInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.PowerManager;
 import android.util.Log;
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
+import androidx.core.app.NotificationManagerCompat;
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -25,11 +27,18 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.TimeZone;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -39,12 +48,18 @@ public class ItqanNotificationService extends Service {
     public static final String STATUS_CHANNEL_ID = "itqan_service_status";
     public static final String UPDATES_CHANNEL_ID = "itqan_updates";
     private static final int STATUS_NOTIFICATION_ID = 77001;
+    private static final long TEACHER_POLL_INTERVAL_SECONDS = 20L;
+    private static final long APP_UPDATE_MIN_INTERVAL_MS = 60_000L;
+    private static final long RECENT_UNINIT_GRACE_MS = 120_000L;
 
     private ScheduledExecutorService scheduler;
+    private final AtomicLong lastAppUpdateCheckMs = new AtomicLong(0L);
+    private volatile long serviceCreatedAtMs = 0L;
 
     @Override
     public void onCreate() {
         super.onCreate();
+        serviceCreatedAtMs = System.currentTimeMillis();
         ensureChannels();
         startInForegroundSafely();
         startPollingLoop();
@@ -54,8 +69,11 @@ public class ItqanNotificationService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         ensureChannels();
         startInForegroundSafely();
+        if (scheduler == null || scheduler.isShutdown()) {
+            startPollingLoop();
+        }
         if (intent != null && "CHECK_NOW".equals(intent.getAction()) && scheduler != null && !scheduler.isShutdown()) {
-            scheduler.execute(this::runChecksSafely);
+            scheduler.execute(() -> runChecksSafely(true));
         }
         return START_STICKY;
     }
@@ -137,10 +155,10 @@ public class ItqanNotificationService extends Service {
         );
 
         boolean isStaging = getPackageName().endsWith(".staging");
-        String title = isStaging ? "إتقان (بروفا)" : "إتقان";
+        String title = isStaging ? "إتقان (تجريبي)" : "إتقان";
 
         return new NotificationCompat.Builder(this, STATUS_CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
             .setContentTitle(title)
             .setContentText("استقبال الإشعارات الفورية مفعّل")
             .setContentIntent(pendingIntent)
@@ -154,19 +172,48 @@ public class ItqanNotificationService extends Service {
     private void startPollingLoop() {
         if (scheduler != null && !scheduler.isShutdown()) return;
         scheduler = Executors.newSingleThreadScheduledExecutor();
-        scheduler.scheduleWithFixedDelay(this::runChecksSafely, 8, 60, TimeUnit.SECONDS);
+        scheduler.scheduleWithFixedDelay(
+            () -> runChecksSafely(false),
+            3,
+            TEACHER_POLL_INTERVAL_SECONDS,
+            TimeUnit.SECONDS
+        );
     }
 
-    private void runChecksSafely() {
+    private void runChecksSafely(boolean forceUpdateCheck) {
+        PowerManager.WakeLock wakeLock = null;
         try {
-            checkAppUpdates();
-        } catch (Throwable t) {
-            Log.w(TAG, "Update check error: " + t.getMessage());
-        }
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "itqan:notif_poll");
+                wakeLock.setReferenceCounted(false);
+                wakeLock.acquire(10_000L);
+            }
+        } catch (Throwable ignored) {}
+
         try {
-            checkTeacherNotifications();
-        } catch (Throwable t) {
-            Log.w(TAG, "Teacher notification check error: " + t.getMessage());
+            long now = System.currentTimeMillis();
+            long lastUpd = lastAppUpdateCheckMs.get();
+            if (forceUpdateCheck || (now - lastUpd >= APP_UPDATE_MIN_INTERVAL_MS)) {
+                lastAppUpdateCheckMs.set(now);
+                try {
+                    checkAppUpdates();
+                } catch (Throwable t) {
+                    Log.w(TAG, "Update check error: " + t.getMessage());
+                }
+            }
+
+            try {
+                checkTeacherNotifications();
+            } catch (Throwable t) {
+                Log.w(TAG, "Teacher notification check error: " + t.getMessage());
+            }
+        } finally {
+            if (wakeLock != null && wakeLock.isHeld()) {
+                try {
+                    wakeLock.release();
+                } catch (Throwable ignored) {}
+            }
         }
     }
 
@@ -239,6 +286,10 @@ public class ItqanNotificationService extends Service {
     private void showUpdateNotification(int id, String title, String body, String downloadUrl) {
         NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (manager == null) return;
+        if (!NotificationManagerCompat.from(this).areNotificationsEnabled()) {
+            Log.w(TAG, "Notifications are disabled at OS level; cannot display update alert.");
+            return;
+        }
 
         Intent downloadIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl));
         downloadIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -250,11 +301,12 @@ public class ItqanNotificationService extends Service {
         );
 
         Notification notification = new NotificationCompat.Builder(this, UPDATES_CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setAutoCancel(true)
@@ -264,13 +316,13 @@ public class ItqanNotificationService extends Service {
         manager.notify(id, notification);
     }
 
-    private String ensureFreshIdToken(SharedPreferences prefs) {
+    private String ensureFreshIdToken(SharedPreferences prefs, boolean forceRefresh) {
         String apiKey = prefs.getString("firebaseApiKey", "").trim();
         String idToken = prefs.getString("idToken", "").trim();
         String refreshToken = prefs.getString("refreshToken", "").trim();
         long expiresAtMs = prefs.getLong("idTokenExpiryMs", 0L);
 
-        if (!idToken.isEmpty() && System.currentTimeMillis() < expiresAtMs - 120_000L) {
+        if (!forceRefresh && !idToken.isEmpty() && System.currentTimeMillis() < expiresAtMs - 120_000L) {
             return idToken;
         }
         if (apiKey.isEmpty() || refreshToken.isEmpty()) {
@@ -279,14 +331,17 @@ public class ItqanNotificationService extends Service {
 
         try {
             String form = "grant_type=refresh_token&refresh_token=" + URLEncoder.encode(refreshToken, "UTF-8");
-            String body = httpPost(
+            HttpResult res = httpPost(
                 "https://securetoken.googleapis.com/v1/token?key=" + URLEncoder.encode(apiKey, "UTF-8"),
                 form,
                 "application/x-www-form-urlencoded",
                 null
             );
-            if (body == null) return idToken;
-            JSONObject obj = new JSONObject(body);
+            if (!res.ok() || res.body == null) {
+                Log.w(TAG, "Token refresh HTTP " + res.statusCode);
+                return idToken;
+            }
+            JSONObject obj = new JSONObject(res.body);
             String newIdToken = obj.optString("id_token", "");
             String newRefresh = obj.optString("refresh_token", refreshToken);
             long expiresInSec = obj.optLong("expires_in", 3600L);
@@ -304,15 +359,72 @@ public class ItqanNotificationService extends Service {
         return idToken;
     }
 
+    private JSONObject buildRunQueryPayload(String fieldPath, String op, String stringValue) throws Exception {
+        JSONObject filterField = new JSONObject().put("fieldPath", fieldPath);
+        JSONObject filterValue = new JSONObject().put("stringValue", stringValue);
+        JSONObject fieldFilter = new JSONObject()
+            .put("field", filterField)
+            .put("op", op)
+            .put("value", filterValue);
+        JSONObject where = new JSONObject().put("fieldFilter", fieldFilter);
+        JSONArray from = new JSONArray().put(new JSONObject().put("collectionId", "notifications"));
+        JSONObject structuredQuery = new JSONObject()
+            .put("from", from)
+            .put("where", where)
+            .put("limit", 30);
+        return new JSONObject().put("structuredQuery", structuredQuery);
+    }
+
+    private HttpResult runNotificationsQuery(
+        String endpoint,
+        JSONObject payload,
+        SharedPreferences prefs,
+        String initialToken
+    ) {
+        HttpResult res = httpPost(endpoint, payload.toString(), "application/json", initialToken);
+        if (res.statusCode == 401) {
+            String refreshed = ensureFreshIdToken(prefs, true);
+            if (!refreshed.isEmpty() && !refreshed.equals(initialToken)) {
+                res = httpPost(endpoint, payload.toString(), "application/json", refreshed);
+            }
+        }
+        return res;
+    }
+
+    private void collectDocs(String responseBody, String expectedTeacherId, Map<String, JSONObject> out) {
+        if (responseBody == null || responseBody.isEmpty()) return;
+        try {
+            JSONArray results = new JSONArray(responseBody);
+            for (int i = 0; i < results.length(); i++) {
+                JSONObject row = results.optJSONObject(i);
+                if (row == null || !row.has("document")) continue;
+                JSONObject doc = row.getJSONObject("document");
+                String fullName = doc.optString("name", "");
+                int lastSlash = fullName.lastIndexOf('/');
+                if (lastSlash < 0 || lastSlash >= fullName.length() - 1) continue;
+                String docId = fullName.substring(lastSlash + 1);
+                JSONObject fields = doc.optJSONObject("fields");
+                if (fields == null) continue;
+                // Strictly isolate to the student's assigned teacher
+                String docTeacherId = readStringField(fields, "teacherId", "");
+                if (!expectedTeacherId.equals(docTeacherId)) continue;
+                out.put(docId, fields);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed parsing Firestore notification rows: " + t.getMessage());
+        }
+    }
+
     private void checkTeacherNotifications() {
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         String teacherId = prefs.getString("teacherId", "").trim();
         String studentUid = prefs.getString("studentUid", "").trim();
         String projectId = prefs.getString("firebaseProjectId", "").trim();
         String dbId = prefs.getString("firebaseDatabaseId", "(default)").trim();
+        if (dbId.isEmpty()) dbId = "(default)";
         if (teacherId.isEmpty() || studentUid.isEmpty() || projectId.isEmpty()) return;
 
-        String idToken = ensureFreshIdToken(prefs);
+        String idToken = ensureFreshIdToken(prefs, false);
         if (idToken.isEmpty()) return;
 
         try {
@@ -322,51 +434,58 @@ public class ItqanNotificationService extends Service {
                 + URLEncoder.encode(dbId, "UTF-8")
                 + "/documents:runQuery";
 
-            JSONObject filterField = new JSONObject().put("fieldPath", "teacherId");
-            JSONObject filterValue = new JSONObject().put("stringValue", teacherId);
-            JSONObject fieldFilter = new JSONObject()
-                .put("field", filterField)
-                .put("op", "EQUAL")
-                .put("value", filterValue);
-            JSONObject where = new JSONObject().put("fieldFilter", fieldFilter);
-            JSONArray from = new JSONArray().put(new JSONObject().put("collectionId", "notifications"));
-            JSONObject structuredQuery = new JSONObject()
-                .put("from", from)
-                .put("where", where)
-                .put("limit", 25);
-            JSONObject payload = new JSONObject().put("structuredQuery", structuredQuery);
+            // Query 1 & 2 MUST match firestore.rules exactly:
+            //   1) targetTeacherKey == teacherId + "_all"
+            //   2) targetStudentIds array-contains studentUid
+            // Querying by teacherId alone is rejected by Firestore rules with HTTP 403 for students.
+            JSONObject allPayload = buildRunQueryPayload("targetTeacherKey", "EQUAL", teacherId + "_all");
+            JSONObject targetedPayload = buildRunQueryPayload("targetStudentIds", "ARRAY_CONTAINS", studentUid);
 
-            String resp = httpPost(endpoint, payload.toString(), "application/json", idToken);
-            if (resp == null || resp.isEmpty()) return;
+            HttpResult allRes = runNotificationsQuery(endpoint, allPayload, prefs, idToken);
+            String activeToken = prefs.getString("idToken", idToken);
+            HttpResult targetedRes = runNotificationsQuery(endpoint, targetedPayload, prefs, activeToken);
 
-            JSONArray results = new JSONArray(resp);
+            if (!allRes.ok()) {
+                Log.w(TAG, "Notifications (all) query failed HTTP " + allRes.statusCode + ": " + allRes.errorSnippet());
+            }
+            if (!targetedRes.ok()) {
+                Log.w(TAG, "Notifications (targeted) query failed HTTP " + targetedRes.statusCode + ": " + targetedRes.errorSnippet());
+            }
+            if (!allRes.ok() && !targetedRes.ok()) {
+                return;
+            }
+
+            Map<String, JSONObject> merged = new LinkedHashMap<>();
+            if (allRes.ok()) collectDocs(allRes.body, teacherId, merged);
+            if (targetedRes.ok()) collectDocs(targetedRes.body, teacherId, merged);
+
             String seenKey = "seen_notif_ids_" + studentUid;
             boolean initialized = prefs.getBoolean("seen_notif_init_" + studentUid, false);
             Set<String> seenIds = new HashSet<>(prefs.getStringSet(seenKey, new HashSet<>()));
             boolean changed = false;
 
-            for (int i = 0; i < results.length(); i++) {
-                JSONObject row = results.optJSONObject(i);
-                if (row == null || !row.has("document")) continue;
-                JSONObject doc = row.getJSONObject("document");
-                String fullName = doc.optString("name", "");
-                int lastSlash = fullName.lastIndexOf('/');
-                if (lastSlash < 0 || lastSlash >= fullName.length() - 1) continue;
-                String docId = fullName.substring(lastSlash + 1);
+            for (Map.Entry<String, JSONObject> entry : merged.entrySet()) {
+                String docId = entry.getKey();
                 if (seenIds.contains(docId)) continue;
 
-                JSONObject fields = doc.optJSONObject("fields");
-                if (fields == null) continue;
+                JSONObject fields = entry.getValue();
                 if (!matchesStudent(fields, studentUid)) {
                     seenIds.add(docId);
                     changed = true;
                     continue;
                 }
 
-                String title = readStringField(fields, "title", "إشعار جديد من المعلم");
-                String body = readStringField(fields, "body", "");
+                boolean shouldNotify = initialized;
+                if (!shouldNotify) {
+                    long createdMs = parseTimestampMs(fields, "createdAt");
+                    if (createdMs > 0 && createdMs >= (serviceCreatedAtMs - RECENT_UNINIT_GRACE_MS)) {
+                        shouldNotify = true;
+                    }
+                }
 
-                if (initialized) {
+                if (shouldNotify) {
+                    String title = readStringField(fields, "title", "إشعار جديد من المعلم");
+                    String body = readStringField(fields, "body", "");
                     int notifId = Math.abs(docId.hashCode());
                     if (notifId == STATUS_NOTIFICATION_ID) notifId += 1;
                     showTeacherNotification(notifId, title, body);
@@ -380,6 +499,7 @@ public class ItqanNotificationService extends Service {
                 prefs.edit()
                     .putBoolean("seen_notif_init_" + studentUid, true)
                     .putStringSet(seenKey, seenIds)
+                    .putLong("last_notif_ok_ms", System.currentTimeMillis())
                     .apply();
             }
         } catch (Throwable t) {
@@ -387,9 +507,29 @@ public class ItqanNotificationService extends Service {
         }
     }
 
+    private long parseTimestampMs(JSONObject fields, String key) {
+        JSONObject f = fields.optJSONObject(key);
+        if (f == null) return 0L;
+        String iso = f.optString("timestampValue", "");
+        if (iso.isEmpty()) return 0L;
+        try {
+            // Normalize fractional seconds to milliseconds for SimpleDateFormat
+            String normalized = iso.replaceAll("(\\.\\d{3})\\d+", "$1");
+            String pattern = normalized.contains(".")
+                ? "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"
+                : "yyyy-MM-dd'T'HH:mm:ss'Z'";
+            SimpleDateFormat sdf = new SimpleDateFormat(pattern, Locale.US);
+            sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
+            Date parsed = sdf.parse(normalized);
+            return parsed != null ? parsed.getTime() : 0L;
+        } catch (Throwable ignored) {
+            return 0L;
+        }
+    }
+
     private boolean matchesStudent(JSONObject fields, String studentUid) {
-        String targetType = readStringField(fields, "targetType", "ALL");
-        if ("ALL".equalsIgnoreCase(targetType) || "all".equalsIgnoreCase(targetType)) return true;
+        String targetType = readStringField(fields, "targetType", "all");
+        if ("all".equalsIgnoreCase(targetType)) return true;
         JSONObject arrField = fields.optJSONObject("targetStudentIds");
         if (arrField == null) return false;
         JSONObject arrayValue = arrField.optJSONObject("arrayValue");
@@ -415,6 +555,10 @@ public class ItqanNotificationService extends Service {
     private void showTeacherNotification(int id, String title, String body) {
         NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (manager == null) return;
+        if (!NotificationManagerCompat.from(this).areNotificationsEnabled()) {
+            Log.w(TAG, "Notifications are disabled at OS level; cannot display teacher alert.");
+            return;
+        }
 
         Intent openIntent = new Intent(this, MainActivity.class);
         openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -426,11 +570,13 @@ public class ItqanNotificationService extends Service {
         );
 
         Notification notification = new NotificationCompat.Builder(this, UPDATES_CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(android.R.drawable.ic_popup_reminder)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setGroup("itqan_teacher_notifications")
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setAutoCancel(true)
@@ -438,6 +584,7 @@ public class ItqanNotificationService extends Service {
             .build();
 
         manager.notify(id, notification);
+        Log.i(TAG, "Displayed teacher notification id=" + id);
     }
 
     private String httpGet(String urlStr) {
@@ -450,16 +597,20 @@ public class ItqanNotificationService extends Service {
             conn.setReadTimeout(8000);
             conn.setRequestProperty("Accept", "application/json");
             int code = conn.getResponseCode();
-            if (code < 200 || code >= 300) return null;
+            if (code < 200 || code >= 300) {
+                Log.w(TAG, "GET " + urlStr + " returned HTTP " + code);
+                return null;
+            }
             return readStream(conn.getInputStream());
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            Log.w(TAG, "GET error: " + t.getMessage());
             return null;
         } finally {
             if (conn != null) conn.disconnect();
         }
     }
 
-    private String httpPost(String urlStr, String body, String contentType, @Nullable String bearerToken) {
+    private HttpResult httpPost(String urlStr, String body, String contentType, @Nullable String bearerToken) {
         HttpURLConnection conn = null;
         try {
             URL url = new URL(urlStr);
@@ -479,10 +630,18 @@ public class ItqanNotificationService extends Service {
                 os.write(bytes);
             }
             int code = conn.getResponseCode();
-            if (code < 200 || code >= 300) return null;
-            return readStream(conn.getInputStream());
-        } catch (Throwable ignored) {
-            return null;
+            if (code >= 200 && code < 300) {
+                return new HttpResult(code, readStream(conn.getInputStream()), null);
+            }
+            String err = null;
+            try {
+                InputStream es = conn.getErrorStream();
+                if (es != null) err = readStream(es);
+            } catch (Throwable ignored) {}
+            return new HttpResult(code, null, err);
+        } catch (Throwable t) {
+            Log.w(TAG, "POST error: " + t.getMessage());
+            return new HttpResult(0, null, t.getMessage());
         } finally {
             if (conn != null) conn.disconnect();
         }
@@ -496,6 +655,28 @@ public class ItqanNotificationService extends Service {
                 sb.append(line);
             }
             return sb.toString();
+        }
+    }
+
+    private static class HttpResult {
+        final int statusCode;
+        @Nullable final String body;
+        @Nullable final String error;
+
+        HttpResult(int statusCode, @Nullable String body, @Nullable String error) {
+            this.statusCode = statusCode;
+            this.body = body;
+            this.error = error;
+        }
+
+        boolean ok() {
+            return statusCode >= 200 && statusCode < 300;
+        }
+
+        String errorSnippet() {
+            if (error == null) return "";
+            String clean = error.replace('\n', ' ').trim();
+            return clean.length() > 180 ? clean.substring(0, 180) : clean;
         }
     }
 }

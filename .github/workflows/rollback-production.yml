@@ -124,10 +124,13 @@ jobs:
           fi
 
       - name: Restore cached stable production debug keystore (fallback when no secret is set)
+        id: ks_cache
         uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
           key: itqan-stable-debug-keystore-production-v1
+          restore-keys: |
+            itqan-stable-debug-keystore-production-
 
       - name: Configure persistent production keystore
         id: signing
@@ -148,7 +151,12 @@ jobs:
             echo "has_persistent_key=true" >> "$GITHUB_OUTPUT"
           else
             echo "has_persistent_key=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set; using cached debug keystore fallback."
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set; using cached debug keystore fallback (cache-hit=${{ steps.ks_cache.outputs.cache-hit }})."
+            DEBUG_KS="$HOME/.android/debug.keystore"
+            if [ ! -f "$DEBUG_KS" ]; then
+              mkdir -p "$HOME/.android"
+              keytool -genkey -v -keystore "$DEBUG_KS" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1 || true
+            fi
           fi
 
       - name: Build rollback production APK
@@ -167,9 +175,18 @@ jobs:
             cp android/app/build/outputs/apk/debug/app-debug.apk "$OUT_APK"
           fi
           echo "APK_FILE=$OUT_APK" >> "$GITHUB_ENV"
-          keytool -printcert -jarfile "$OUT_APK" > /tmp/apk_cert_info.txt 2>&1 || true
-          APK_SHA1=$(grep -m1 "SHA1:" /tmp/apk_cert_info.txt | awk '{print $2}' || true)
-          APK_SHA256=$(grep -m1 "SHA256:" /tmp/apk_cert_info.txt | awk '{print $2}' || true)
+          APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n1 || true)
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs "$OUT_APK" > /tmp/apk_cert_info.txt
+            RAW_SHA1=$(grep -m1 "SHA-1 digest:" /tmp/apk_cert_info.txt | awk '{print $NF}' || true)
+            RAW_SHA256=$(grep -m1 "SHA-256 digest:" /tmp/apk_cert_info.txt | awk '{print $NF}' || true)
+            APK_SHA1=$(echo "$RAW_SHA1" | sed 's/../&:/g; s/:$//' | tr '[:lower:]' '[:upper:]')
+            APK_SHA256=$(echo "$RAW_SHA256" | sed 's/../&:/g; s/:$//' | tr '[:lower:]' '[:upper:]')
+          else
+            keytool -printcert -jarfile "$OUT_APK" > /tmp/apk_cert_info.txt 2>&1 || true
+            APK_SHA1=$(grep -m1 "SHA1:" /tmp/apk_cert_info.txt | awk '{print $2}' || true)
+            APK_SHA256=$(grep -m1 "SHA256:" /tmp/apk_cert_info.txt | awk '{print $2}' || true)
+          fi
           echo "APK_SHA1=$APK_SHA1" >> "$GITHUB_ENV"
           echo "APK_SHA256=$APK_SHA256" >> "$GITHUB_ENV"
 

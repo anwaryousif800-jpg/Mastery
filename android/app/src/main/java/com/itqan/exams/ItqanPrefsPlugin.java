@@ -58,20 +58,24 @@ public class ItqanPrefsPlugin extends Plugin {
     public void seedSeenIds(PluginCall call) {
         String studentUid = call.getString("studentUid", "").trim();
         JSArray ids = call.getArray("ids");
-        if (!studentUid.isEmpty() && ids != null) {
+        boolean markInitialized = call.getBoolean("markInitialized", true);
+        if (!studentUid.isEmpty()) {
             SharedPreferences prefs = getContext().getSharedPreferences(ItqanNotificationService.PREFS_NAME, Context.MODE_PRIVATE);
             String seenKey = "seen_notif_ids_" + studentUid;
             Set<String> seen = new HashSet<>(prefs.getStringSet(seenKey, new HashSet<>()));
-            for (int i = 0; i < ids.length(); i++) {
-                try {
-                    String id = ids.getString(i);
-                    if (id != null && !id.trim().isEmpty()) seen.add(id.trim());
-                } catch (Exception ignored) {}
+            if (ids != null) {
+                for (int i = 0; i < ids.length(); i++) {
+                    try {
+                        String id = ids.getString(i);
+                        if (id != null && !id.trim().isEmpty()) seen.add(id.trim());
+                    } catch (Exception ignored) {}
+                }
             }
-            prefs.edit()
-                .putBoolean("seen_notif_init_" + studentUid, true)
-                .putStringSet(seenKey, seen)
-                .apply();
+            SharedPreferences.Editor editor = prefs.edit().putStringSet(seenKey, seen);
+            if (markInitialized) {
+                editor.putBoolean("seen_notif_init_" + studentUid, true);
+            }
+            editor.apply();
         }
         call.resolve();
     }

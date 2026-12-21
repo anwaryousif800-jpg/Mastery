@@ -12,6 +12,7 @@ import {
   requestNotificationPermission,
   scheduleLocalNotification,
   seedBackgroundSeenNotificationIds,
+  subscribeNativeAppForeground,
   syncBackgroundNotificationConfig,
 } from '../lib/capacitorBridge';
 import { activeFirebaseConfig, auth } from '../lib/firebase';
@@ -62,6 +63,10 @@ export function StudentPortal() {
       loadQuizzes(studentProfile.teacherId);
       loadNotifications(studentProfile.teacherId, studentProfile.uid);
       checkForAppUpdate();
+      const unsubscribeFg = subscribeNativeAppForeground(() => {
+        loadNotifications(studentProfile.teacherId, studentProfile.uid);
+      });
+      return unsubscribeFg;
     } else {
       setQuizzes([]);
       setNotifications([]);
@@ -135,21 +140,24 @@ export function StudentPortal() {
       const unseen = items.filter((n) => !seenIds.includes(n.id));
       setUnreadCount(unseen.length);
 
-      if (items.length > 0 && seenIds.length > 0) {
-        seedBackgroundSeenNotificationIds(studentUid, seenIds).catch(() => {});
-      }
+      // Always mark the background service initialized after the student loads their inbox
+      // (even when empty), so the very next notification from the teacher triggers a real OS alert.
+      seedBackgroundSeenNotificationIds(studentUid, seenIds, true).catch(() => {});
 
-      // Dispatch native Android local notifications for brand new items
+      // Dispatch native Android local notifications for brand new items while app is open
       if (unseen.length > 0) {
         const latest = unseen[0];
         const numericId = Math.abs(
           latest.id.split('').reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 7)
         );
-        scheduleLocalNotification({
+        const sent = await scheduleLocalNotification({
           id: numericId,
           title: latest.title,
           body: latest.body,
-        }).catch(() => {});
+        });
+        if (sent) {
+          seedBackgroundSeenNotificationIds(studentUid, [latest.id], true).catch(() => {});
+        }
       }
     } catch {
       // Ignore notification fetch failure gracefully
@@ -167,6 +175,7 @@ export function StudentPortal() {
       } catch {
         // Ignore storage quota issues
       }
+      seedBackgroundSeenNotificationIds(studentProfile.uid, ids, true).catch(() => {});
       setUnreadCount(0);
     }
   }

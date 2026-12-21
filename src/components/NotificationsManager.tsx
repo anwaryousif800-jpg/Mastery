@@ -82,7 +82,13 @@ export function NotificationsManager() {
       setPriority('normal');
       setTargetType('all');
       setSelectedIds([]);
-      setSuccess('تم إرسال الإشعار بنجاح وسيصل للطلاب داخل التطبيق وعلى هواتفهم.');
+      setSuccess(
+        students.length === 0
+          ? 'تم حفظ الإشعار في السجل، لكن لا يوجد طلاب مسجلون في قائمتك حالياً لاستلامه.'
+          : targetType === 'all'
+            ? `تم إرسال الإشعار إلى جميع طلابك (${students.length}) وسيصل كإشعار خارج التطبيق خلال ثوانٍ.`
+            : `تم إرسال الإشعار إلى (${selectedIds.length}) طالب محدد وسيصل كإشعار خارج التطبيق خلال ثوانٍ.`
+      );
       await loadData();
     } catch (err: unknown) {
       setError((err as Error)?.message || 'تعذر إرسال الإشعار.');
@@ -113,7 +119,7 @@ export function NotificationsManager() {
               إرسال إشعار للطلاب
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              يصل الإشعار فقط لطلابك المسجلين معك داخل التطبيق وكإشعار فوري على هواتف أندرويد.
+              يصل الإشعار كإشعار خارج التطبيق فقط للأجهزة المسجلة بحسابات طلابك (وليس لحساب المعلم نفسه).
             </p>
           </div>
         </div>

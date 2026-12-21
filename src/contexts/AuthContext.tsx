@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import {
   onAuthStateChanged,
+  onIdTokenChanged,
   signInWithPopup,
   signInWithCredential,
   GoogleAuthProvider,
@@ -30,6 +31,7 @@ import {
   isNativeMobileApp,
   nativeGoogleSignIn,
   nativeGoogleSignOut,
+  syncBackgroundNotificationConfig,
 } from '../lib/capacitorBridge';
 
 export type AuthRole = 'teacher' | 'student' | null;
@@ -247,6 +249,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
     return unsubscribe;
   }, []);
+
+  useEffect(() => {
+    if (!isNativeMobileApp() || role !== 'student' || !studentProfile) return;
+    const syncStudentToken = (firebaseUser: User | null) => {
+      if (!firebaseUser || firebaseUser.uid !== studentProfile.uid) return;
+      firebaseUser
+        .getIdToken()
+        .then((idToken) => {
+          const refreshToken =
+            (firebaseUser as unknown as { refreshToken?: string }).refreshToken || '';
+          return syncBackgroundNotificationConfig({
+            apiBaseUrl: String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '') || undefined,
+            teacherId: studentProfile.teacherId,
+            studentUid: studentProfile.uid,
+            firebaseProjectId: activeFirebaseConfig.projectId,
+            firebaseDatabaseId: activeFirebaseConfig.firestoreDatabaseId,
+            firebaseApiKey: activeFirebaseConfig.apiKey,
+            idToken,
+            refreshToken,
+          });
+        })
+        .catch(() => {});
+    };
+    syncStudentToken(auth.currentUser);
+    return onIdTokenChanged(auth, syncStudentToken);
+  }, [role, studentProfile]);
 
   async function signInTeacherWithGoogle(): Promise<TeacherProfile> {
     let firebaseUser: User;

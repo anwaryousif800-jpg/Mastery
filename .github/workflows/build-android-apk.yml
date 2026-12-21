@@ -167,10 +167,13 @@ jobs:
           fi
 
       - name: Restore cached stable debug keystore (fallback when no secret is set)
+        id: ks_cache
         uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
           key: itqan-stable-debug-keystore-${{ steps.meta.outputs.target_env }}-v1
+          restore-keys: |
+            itqan-stable-debug-keystore-${{ steps.meta.outputs.target_env }}-
 
       - name: Configure persistent keystore & extract SHA-1 / SHA-256
         id: signing
@@ -213,14 +216,20 @@ jobs:
           keyPassword=$KEY_PASS
           EOF
             echo "has_persistent_key=true" >> "$GITHUB_OUTPUT"
+            echo "keystore_source=github-secret" >> "$GITHUB_OUTPUT"
             keytool -list -v -keystore android/app/itqan-release.jks -storepass "$KS_PASS" -alias "$KEY_ALIAS" > /tmp/cert_info.txt 2>&1 || true
           else
             echo "has_persistent_key=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::No persistent keystore secret configured! Each CI run generates a different debug.keystore, which causes Android 'App not installed' when updating over an older APK and breaks SHA-1 Google Sign-In."
+            echo "::warning::No persistent keystore secret configured! Using cached debug.keystore fallback (GitHub caches expire after 7 days of inactivity)."
             DEBUG_KS="$HOME/.android/debug.keystore"
-            if [ ! -f "$DEBUG_KS" ]; then
+            if [ -f "$DEBUG_KS" ]; then
+              echo "Restored debug.keystore from GitHub Actions cache (cache-hit=${{ steps.ks_cache.outputs.cache-hit }})."
+              echo "keystore_source=cached-debug-keystore" >> "$GITHUB_OUTPUT"
+            else
               mkdir -p "$HOME/.android"
               keytool -genkey -v -keystore "$DEBUG_KS" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1 || true
+              echo "Generated NEW debug.keystore (will be cached for subsequent builds)."
+              echo "keystore_source=new-debug-keystore" >> "$GITHUB_OUTPUT"
             fi
             keytool -list -v -keystore "$DEBUG_KS" -storepass android -alias androiddebugkey > /tmp/cert_info.txt 2>&1 || true
           fi
@@ -255,9 +264,19 @@ jobs:
             echo "APK_MODE=ephemeral-debug" >> "$GITHUB_ENV"
           fi
           echo "APK_FILE=$OUT_APK" >> "$GITHUB_ENV"
-          keytool -printcert -jarfile "$OUT_APK" > /tmp/apk_cert_info.txt 2>&1 || true
-          APK_SHA1=$(grep -m1 "SHA1:" /tmp/apk_cert_info.txt | awk '{print $2}' || true)
-          APK_SHA256=$(grep -m1 "SHA256:" /tmp/apk_cert_info.txt | awk '{print $2}' || true)
+          APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n1 || true)
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs "$OUT_APK" > /tmp/apk_cert_info.txt
+            RAW_SHA1=$(grep -m1 "SHA-1 digest:" /tmp/apk_cert_info.txt | awk '{print $NF}' || true)
+            RAW_SHA256=$(grep -m1 "SHA-256 digest:" /tmp/apk_cert_info.txt | awk '{print $NF}' || true)
+            APK_SHA1=$(echo "$RAW_SHA1" | sed 's/../&:/g; s/:$//' | tr '[:lower:]' '[:upper:]')
+            APK_SHA256=$(echo "$RAW_SHA256" | sed 's/../&:/g; s/:$//' | tr '[:lower:]' '[:upper:]')
+            echo "apksigner verification PASSED for $OUT_APK"
+          else
+            keytool -printcert -jarfile "$OUT_APK" > /tmp/apk_cert_info.txt 2>&1 || true
+            APK_SHA1=$(grep -m1 "SHA1:" /tmp/apk_cert_info.txt | awk '{print $2}' || true)
+            APK_SHA256=$(grep -m1 "SHA256:" /tmp/apk_cert_info.txt | awk '{print $2}' || true)
+          fi
           echo "APK_SHA1=${APK_SHA1:-${{ steps.signing.outputs.sha1 }}}" >> "$GITHUB_ENV"
           echo "APK_SHA256=${APK_SHA256:-${{ steps.signing.outputs.sha256 }}}" >> "$GITHUB_ENV"
 
@@ -341,7 +360,7 @@ jobs:
             echo "### تم بناء تطبيق أندرويد (APK) ونشره في GitHub Releases"
             echo "- **البيئة:** \`${{ steps.meta.outputs.target_env }}\` (\`${{ steps.meta.outputs.app_id }}\`)"
             echo "- **الإصدار في Releases:** \`${{ steps.meta.outputs.release_tag }}\`"
-            echo "- **نوع التوقيع:** \`$APK_MODE\`"
+            echo "- **نوع التوقيع:** \`$APK_MODE\` (\`${{ steps.signing.outputs.keystore_source }}\`)"
             echo "- **رقم الإصدار:** \`${{ steps.meta.outputs.version_name }}\` (\`${{ steps.meta.outputs.version_code }}\`)"
             echo "- **الملف:** \`$APK_FILE\`"
             echo "- **قناة الإشعارات (FCM Topic):** \`${{ steps.meta.outputs.fcm_topic }}\`"

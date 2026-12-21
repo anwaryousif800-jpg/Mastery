@@ -33,6 +33,12 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
     startBackgroundNotificationServiceSafely();
   }
 
+  @Override
+  public void onResume() {
+    super.onResume();
+    startBackgroundNotificationServiceSafely();
+  }
+
   private void startBackgroundNotificationServiceSafely() {
     try {
       Intent serviceIntent = new Intent(this, ItqanNotificationService.class);

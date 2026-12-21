@@ -114,10 +114,13 @@ jobs:
           fi
 
       - name: Restore cached stable staging debug keystore
+        id: ks_cache
         uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
           key: itqan-stable-debug-keystore-staging-v1
+          restore-keys: |
+            itqan-stable-debug-keystore-staging-
 
       - name: Configure persistent staging keystore
         env:
@@ -146,7 +149,12 @@ jobs:
           keyPassword=$KEY_PASS
           EOF
           else
-            echo "::warning::No persistent keystore secret set; rollback APK will use an ephemeral debug key."
+            echo "::warning::No persistent keystore secret set; using cached debug.keystore fallback (cache-hit=${{ steps.ks_cache.outputs.cache-hit }})."
+            DEBUG_KS="$HOME/.android/debug.keystore"
+            if [ ! -f "$DEBUG_KS" ]; then
+              mkdir -p "$HOME/.android"
+              keytool -genkey -v -keystore "$DEBUG_KS" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1 || true
+            fi
           fi
 
       - name: Build rollback staging APK
@@ -158,6 +166,10 @@ jobs:
           (cd android && ./gradlew assembleDebug -PappId="com.itqan.exams.staging" -PappVersionCode="$APP_VERSION_CODE" -PappVersionName="$APP_VERSION_NAME" --no-daemon)
           OUT_APK="itqan-staging-rollback-v${APP_VERSION_NAME}-${APP_VERSION_CODE}.apk"
           cp android/app/build/outputs/apk/debug/app-debug.apk "$OUT_APK"
+          APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n1 || true)
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs "$OUT_APK"
+          fi
           echo "APK_FILE=$OUT_APK" >> "$GITHUB_ENV"
 
       - name: Clean temporary secrets
