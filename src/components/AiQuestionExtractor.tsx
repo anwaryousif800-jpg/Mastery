@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { auth } from '../lib/firebase';
-import { apiUrl } from '../lib/api';
+import { apiUrl, describeUnreachableApiError } from '../lib/api';
 import { bulkImportBankQuestions } from '../lib/firestoreService';
 import { BankQuestion, MatchingPair, QuestionOptions, QuestionType } from '../types';
 import {
@@ -144,9 +144,7 @@ export function AiQuestionExtractor({
         trimmedText.toLowerCase().startsWith('<html');
 
       if (looksLikeHtml || res.status === 404 || res.status === 405) {
-        throw new Error(
-          `خادم تفريغ الأسئلة غير متصل بهذا الرابط حالياً (${res.status}). تأكد من إعداد الخادم ورابط VITE_API_BASE_URL.`
-        );
+        throw new Error(describeUnreachableApiError('خادم تفريغ الأسئلة', res.status));
       }
 
       const data = (

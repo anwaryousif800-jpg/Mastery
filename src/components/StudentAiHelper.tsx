@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { apiUrl } from '../lib/api';
+import { apiUrl, describeUnreachableApiError } from '../lib/api';
 import {
   Sparkles,
   Send,
@@ -91,9 +91,7 @@ export function StudentAiHelper({
         trimmedText.toLowerCase().startsWith('<html');
 
       if (looksLikeHtml || res.status === 404 || res.status === 405) {
-        throw new Error(
-          `خادم المساعد الذكي غير متصل بهذا الرابط حالياً (${res.status}). يرجى التأكد من ربط الخادم أو استخدام دليل الحلول السريع أدناه.`
-        );
+        throw new Error(describeUnreachableApiError('خادم المساعد الذكي', res.status));
       }
 
       let data: { reply?: string; error?: string } = {};
