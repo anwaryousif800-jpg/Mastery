@@ -1,5 +1,51 @@
+import { getNativeApiBaseUrl, isNativeMobileApp } from './capacitorBridge';
+
+const DEFAULT_FALLBACK_ORIGIN = '';
+let cachedNativeApiBaseUrl = '';
+let nativeLookupPromise: Promise<string> | null = null;
+
+function normalizeBaseUrl(raw: string | undefined): string {
+  const cleaned = (raw || '').trim().replace(/\/+$/, '');
+  if (!cleaned) return '';
+  if (!cleaned.startsWith('https://') && !cleaned.startsWith('http://')) return '';
+  return cleaned;
+}
+
+export function isLocalNativeShell(): boolean {
+  if (isNativeMobileApp()) return true;
+  if (typeof window === 'undefined') return false;
+  const origin = window.location.origin;
+  return (
+    origin === 'https://localhost' ||
+    origin === 'http://localhost' ||
+    origin.startsWith('capacitor://')
+  );
+}
+
+export function initNativeApiBaseUrl(): Promise<string> {
+  const buildTime = normalizeBaseUrl(import.meta.env.VITE_API_BASE_URL);
+  if (buildTime) return Promise.resolve(buildTime);
+  if (!isNativeMobileApp()) return Promise.resolve('');
+  if (cachedNativeApiBaseUrl) return Promise.resolve(cachedNativeApiBaseUrl);
+  if (!nativeLookupPromise) {
+    nativeLookupPromise = getNativeApiBaseUrl()
+      .then((url) => {
+        const normalized = normalizeBaseUrl(url);
+        if (normalized) cachedNativeApiBaseUrl = normalized;
+        return cachedNativeApiBaseUrl;
+      })
+      .finally(() => {
+        nativeLookupPromise = null;
+      });
+  }
+  return nativeLookupPromise;
+}
+
 export function getApiBaseUrl(): string {
-  return (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+  const buildTime = normalizeBaseUrl(import.meta.env.VITE_API_BASE_URL);
+  if (buildTime) return buildTime;
+  if (isLocalNativeShell() && cachedNativeApiBaseUrl) return cachedNativeApiBaseUrl;
+  return DEFAULT_FALLBACK_ORIGIN;
 }
 
 export function apiUrl(path: string): string {
@@ -8,19 +54,24 @@ export function apiUrl(path: string): string {
   return `${base}${cleanPath}`;
 }
 
+export async function resolveApiUrl(path: string): Promise<string> {
+  if (!getApiBaseUrl() && isNativeMobileApp()) {
+    await initNativeApiBaseUrl();
+  }
+  return apiUrl(path);
+}
+
 export function describeUnreachableApiError(serviceName: string, status: number): string {
   const base = getApiBaseUrl();
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  const isLocalNativeShell =
-    origin === 'https://localhost' ||
-    origin === 'http://localhost' ||
-    origin.startsWith('capacitor://');
 
-  if (!base && isLocalNativeShell) {
+  if (!base && isLocalNativeShell()) {
     return `${serviceName} غير مرتبط بخادم في هذه النسخة من التطبيق (VITE_API_BASE_URL فارغ). اضبط متغير VITE_API_BASE_URL_STAGING / VITE_API_BASE_URL_PROD في GitHub Variables برابط موقعك على Vercel ثم أعد بناء ملف APK.`;
   }
 
   const target = base || origin || 'الرابط الحالي';
-  return `${serviceName} أعاد صفحة HTML بدلاً من استجابة الخادم (${status}) عبر ${target}. تأكد من نشر مجلد api/ai على Vercel وإضافة GEMINI_API_KEY، أو السماح بالكوكيز إذا كنت تستخدم رابط المعاينة.`;
+  if (status === 404 && target.includes('ais-pre-')) {
+    return `${serviceName} يحاول الاتصال بالرابط ${target} لكنه غير منشور بعد (404). اضغط Publish في AI Studio أو اضبط رابط موقعك على Vercel في VITE_API_BASE_URL_STAGING / VITE_API_BASE_URL_PROD.`;
+  }
+  return `${serviceName} أعاد صفحة HTML أو غير متاح (${status}) عبر ${target}. تأكد من نشر مجلد api/ai على Vercel وتفعيل مفتاح الذكاء الاصطناعي في إعدادات الخادم، أو السماح بالكوكيز إذا كنت تستخدم رابط المعاينة.`;
 }
-

@@ -10,6 +10,7 @@ import { SocialLogin } from '@capgo/capacitor-social-login';
 interface ItqanPrefsNativePlugin {
   ensureServiceRunning(): Promise<void>;
   checkNow(): Promise<void>;
+  getApiBaseUrl(): Promise<{ apiBaseUrl?: string }>;
   syncConfig(options: {
     apiBaseUrl?: string;
     userRole?: 'student' | 'teacher';
@@ -27,6 +28,18 @@ interface ItqanPrefsNativePlugin {
 }
 
 const ItqanPrefs = registerPlugin<ItqanPrefsNativePlugin>('ItqanPrefs');
+
+export async function getNativeApiBaseUrl(): Promise<string> {
+  if (!Capacitor.isNativePlatform()) return '';
+  try {
+    const res = await ItqanPrefs.getApiBaseUrl();
+    const raw = typeof res?.apiBaseUrl === 'string' ? res.apiBaseUrl.trim() : '';
+    if (!raw || (!raw.startsWith('https://') && !raw.startsWith('http://'))) return '';
+    return raw.replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+}
 
 let socialLoginInitializedFor: string | null = null;
 

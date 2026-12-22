@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { auth } from '../lib/firebase';
-import { apiUrl, describeUnreachableApiError } from '../lib/api';
+import { describeUnreachableApiError, resolveApiUrl } from '../lib/api';
 import { bulkImportBankQuestions } from '../lib/firestoreService';
 import { BankQuestion, MatchingPair, QuestionOptions, QuestionType } from '../types';
 import {
@@ -116,7 +116,8 @@ export function AiQuestionExtractor({
         base64Data = await fileToBase64(file);
       }
 
-      const res = await fetch(apiUrl('/api/ai/extract-questions'), {
+      const endpoint = await resolveApiUrl('/api/ai/extract-questions');
+      const res = await fetch(endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

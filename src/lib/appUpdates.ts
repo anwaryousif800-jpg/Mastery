@@ -2,8 +2,8 @@ import { AppRelease } from '../types';
 import { fetchAndroidRelease } from './firestoreService';
 import { getInstalledAppVersion } from './capacitorBridge';
 import { isUpdateAvailable } from './proctoring';
+import { getApiBaseUrl, resolveApiUrl } from './api';
 
-const API_BASE = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
 const GITHUB_RELEASES_REPO = 'anwaryousif800-jpg/Mastery';
 
 export interface AvailableAppUpdate {
@@ -45,7 +45,8 @@ export async function fetchServerLatestRelease(
   channel: 'production' | 'staging' = 'production'
 ): Promise<ServerLatestReleaseResponse | null> {
   try {
-    const res = await fetch(`${API_BASE}/api/app-update/latest?channel=${channel}`, {
+    const url = await resolveApiUrl(`/api/app-update/latest?channel=${channel}`);
+    const res = await fetch(url, {
       method: 'GET',
       headers: { Accept: 'application/json' },
     });
@@ -146,7 +147,7 @@ export async function checkLatestAndroidUpdate(
     isUpdateAvailable(installed.versionCode, resolvedRel.latestVersionCode)
   ) {
     const fullUrl = resolvedRel.downloadUrl.startsWith('/')
-      ? `${API_BASE || window.location.origin}${resolvedRel.downloadUrl}`
+      ? `${getApiBaseUrl() || window.location.origin}${resolvedRel.downloadUrl}`
       : resolvedRel.downloadUrl;
     best = {
       latestVersionCode: resolvedRel.latestVersionCode,

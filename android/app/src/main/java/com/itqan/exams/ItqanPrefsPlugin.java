@@ -27,6 +27,30 @@ public class ItqanPrefsPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void getApiBaseUrl(PluginCall call) {
+        String apiBaseUrl = "";
+        try {
+            int resId = getContext().getResources().getIdentifier("itqan_api_base_url", "string", getContext().getPackageName());
+            if (resId != 0) {
+                String fromRes = getContext().getString(resId);
+                if (fromRes != null && !fromRes.trim().isEmpty()) {
+                    apiBaseUrl = fromRes.trim();
+                }
+            }
+            if (apiBaseUrl.isEmpty()) {
+                SharedPreferences prefs = getContext().getSharedPreferences(ItqanNotificationService.PREFS_NAME, Context.MODE_PRIVATE);
+                String fromPrefs = prefs.getString("apiBaseUrl", "");
+                if (fromPrefs != null && !fromPrefs.trim().isEmpty()) {
+                    apiBaseUrl = fromPrefs.trim();
+                }
+            }
+        } catch (Throwable ignored) {}
+        com.getcapacitor.JSObject result = new com.getcapacitor.JSObject();
+        result.put("apiBaseUrl", apiBaseUrl);
+        call.resolve(result);
+    }
+
+    @PluginMethod
     public void syncConfig(PluginCall call) {
         SharedPreferences prefs = getContext().getSharedPreferences(ItqanNotificationService.PREFS_NAME, Context.MODE_PRIVATE);
         SharedPreferences.Editor editor = prefs.edit();

@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { apiUrl, describeUnreachableApiError } from '../lib/api';
+import { describeUnreachableApiError, resolveApiUrl } from '../lib/api';
 import {
   Sparkles,
   Send,
@@ -68,7 +68,8 @@ export function StudentAiHelper({
     const timeoutId = setTimeout(() => controller.abort(), 30_000);
 
     try {
-      const res = await fetch(apiUrl('/api/ai/student-help'), {
+      const endpoint = await resolveApiUrl('/api/ai/student-help');
+      const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,

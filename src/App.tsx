@@ -20,6 +20,7 @@ import {
   syncBackgroundNotificationConfig,
 } from './lib/capacitorBridge';
 import { checkLatestAndroidUpdate } from './lib/appUpdates';
+import { getApiBaseUrl, initNativeApiBaseUrl } from './lib/api';
 import {
   GraduationCap,
   Users,
@@ -126,7 +127,8 @@ function AppShell() {
       lastUpdateCheckRef.current = now;
 
       await requestNotificationPermission().catch(() => false);
-      const apiBaseUrl = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+      await initNativeApiBaseUrl();
+      const apiBaseUrl = getApiBaseUrl();
       if (apiBaseUrl) {
         await syncBackgroundNotificationConfig({ apiBaseUrl });
       } else {

@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { auth } from '../lib/firebase';
-import { apiUrl } from '../lib/api';
+import { resolveApiUrl } from '../lib/api';
 import {
   checkStudentQuizAssignment,
   completeSubmission,
@@ -434,7 +434,7 @@ export function ExamRoom() {
     lastMediaCheckAtRef.current = now;
     try {
       const token = await auth.currentUser.getIdToken();
-      const resp = await fetch(apiUrl('/api/ai/media-proctor-check'), {
+      const resp = await fetch(await resolveApiUrl('/api/ai/media-proctor-check'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -684,7 +684,7 @@ export function ExamRoom() {
       setEvaluatingViolation(true);
       try {
         const token = await auth.currentUser.getIdToken();
-        const resp = await fetch(apiUrl('/api/ai/proctor-evaluate'), {
+        const resp = await fetch(await resolveApiUrl('/api/ai/proctor-evaluate'), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
