@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { describeUnreachableApiError, resolveApiUrl } from '../lib/api';
+import { describeNetworkApiError, describeUnreachableApiError, resolveApiUrl } from '../lib/api';
 import {
   Sparkles,
   Send,
@@ -121,9 +121,7 @@ export function StudentAiHelper({
       if (err instanceof DOMException && err.name === 'AbortError') {
         setError('انتهت مهلة انتظار رد المساعد. تحقق من الاتصال بالإنترنت وحاول مجدداً.');
       } else if (err instanceof TypeError) {
-        setError(
-          'تعذر الاتصال بخادم المساعد الذكي. تحقق من الإنترنت أو من ضبط رابط الخادم في نسخة التطبيق.'
-        );
+        setError(describeNetworkApiError('خادم المساعد الذكي'));
       } else {
         setError(err instanceof Error ? err.message : 'حدث خطأ أثناء الاتصال بالمساعد.');
       }

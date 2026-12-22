@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { auth } from '../lib/firebase';
-import { describeUnreachableApiError, resolveApiUrl } from '../lib/api';
+import { describeNetworkApiError, describeUnreachableApiError, resolveApiUrl } from '../lib/api';
 import { bulkImportBankQuestions } from '../lib/firestoreService';
 import { BankQuestion, MatchingPair, QuestionOptions, QuestionType } from '../types';
 import {
@@ -187,6 +187,8 @@ export function AiQuestionExtractor({
     } catch (err: unknown) {
       if (err instanceof DOMException && err.name === 'AbortError') {
         setError('انتهت مهلة معالجة الملف. جرّب تقليل عدد الصفحات أو رفع صورة أوضح.');
+      } else if (err instanceof TypeError) {
+        setError(describeNetworkApiError('خادم تفريغ الأسئلة'));
       } else {
         setError(err instanceof Error ? err.message : 'حدث خطأ أثناء معالجة الملف.');
       }

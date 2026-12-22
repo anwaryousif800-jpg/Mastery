@@ -75,3 +75,14 @@ export function describeUnreachableApiError(serviceName: string, status: number)
   }
   return `${serviceName} أعاد صفحة HTML أو غير متاح (${status}) عبر ${target}. تأكد من نشر مجلد api/ai على Vercel وتفعيل مفتاح الذكاء الاصطناعي في إعدادات الخادم، أو السماح بالكوكيز إذا كنت تستخدم رابط المعاينة.`;
 }
+
+export function describeNetworkApiError(serviceName: string): string {
+  const base = getApiBaseUrl();
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const target = base || origin || 'الرابط الحالي';
+  if (target.includes('ais-pre-')) {
+    return `تعذر الاتصال بـ ${serviceName} على الرابط ${target} لأنه غير منشور حالياً (404) أو لا يسمح بالاتصال الخارجي. انشر التطبيق (Publish) في AI Studio أو ضع رابط موقعك على Vercel في متغير VITE_API_BASE_URL_STAGING / VITE_API_BASE_URL_PROD.`;
+  }
+  return `تعذر الاتصال بـ ${serviceName} عبر ${target}. تحقق من الإنترنت، وتأكد أن رابط الخادم منشور ويقبل الطلبات من التطبيق.`;
+}
+
