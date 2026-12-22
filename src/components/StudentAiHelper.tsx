@@ -83,27 +83,41 @@ export function StudentAiHelper({
       });
 
       const contentType = res.headers.get('content-type') || '';
-      const isJson = contentType.includes('application/json');
-      const data = isJson
-        ? ((await res.json().catch(() => ({}))) as { reply?: string; error?: string })
-        : {};
+      const rawText = await res.text().catch(() => '');
+      const trimmedText = rawText.trim();
+      const looksLikeHtml =
+        contentType.includes('text/html') ||
+        trimmedText.startsWith('<!') ||
+        trimmedText.toLowerCase().startsWith('<html');
 
-      if (!res.ok) {
-        if (res.status === 404 || res.status === 405 || !isJson) {
-          throw new Error(
-            `خادم المساعد الذكي غير متصل بهذا الرابط حالياً (${res.status}). يرجى التأكد من ربط الخادم أو استخدام دليل الحلول السريع أدناه.`
-          );
-        }
-        throw new Error(data.error || `تعذر الحصول على رد من المساعد الآن (${res.status}).`);
-      }
-
-      if (!data.reply) {
+      if (looksLikeHtml || res.status === 404 || res.status === 405) {
         throw new Error(
-          data.error || 'وصل رد فارغ من خادم المساعد. يرجى إعادة المحاولة أو مراجعة إعدادات الخادم.'
+          `خادم المساعد الذكي غير متصل بهذا الرابط حالياً (${res.status}). يرجى التأكد من ربط الخادم أو استخدام دليل الحلول السريع أدناه.`
         );
       }
 
-      setMessages((prev) => [...prev, { role: 'assistant', text: data.reply! }]);
+      let data: { reply?: string; error?: string } = {};
+      if (trimmedText) {
+        try {
+          data = JSON.parse(trimmedText) as { reply?: string; error?: string };
+        } catch {
+          throw new Error(
+            `وصل رد غير صالح من خادم المساعد (${res.status}). يرجى إعادة المحاولة أو مراجعة إعدادات الخادم.`
+          );
+        }
+      }
+
+      if (!res.ok) {
+        throw new Error(data.error || `تعذر الحصول على رد من المساعد الآن (${res.status}).`);
+      }
+
+      if (!data.reply || !data.reply.trim()) {
+        throw new Error(
+          data.error || 'خادم المساعد لم يُرجع نصاً في الرد. يرجى المحاولة مجدداً أو مراجعة إعدادات الخادم.'
+        );
+      }
+
+      setMessages((prev) => [...prev, { role: 'assistant', text: data.reply!.trim() }]);
     } catch (err: unknown) {
       if (err instanceof DOMException && err.name === 'AbortError') {
         setError('انتهت مهلة انتظار رد المساعد. تحقق من الاتصال بالإنترنت وحاول مجدداً.');

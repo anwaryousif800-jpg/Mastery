@@ -1,0 +1,292 @@
+import { GoogleGenAI } from '@google/genai';
+import { initializeApp, getApps, getApp } from 'firebase-admin/app';
+import { getAuth as getAdminAuth } from 'firebase-admin/auth';
+
+interface ReqLike {
+  method?: string;
+  headers: Record<string, string | string[] | undefined>;
+  body?: unknown;
+  socket?: { remoteAddress?: string };
+}
+
+interface ResLike {
+  setHeader(name: string, value: string): unknown;
+  status(code: number): ResLike;
+  json(body: unknown): unknown;
+  end(): unknown;
+}
+
+const DEFAULT_ORIGINS = [
+  'https://localhost',
+  'http://localhost',
+  'capacitor://localhost',
+  'http://localhost:3000',
+];
+
+const PROJECT_ID =
+  process.env.FIREBASE_PROJECT_ID ||
+  process.env.VITE_FIREBASE_PROJECT_ID ||
+  'turing-destination-tzp7b';
+
+const adminApp = getApps().length ? getApp() : initializeApp({ projectId: PROJECT_ID });
+const adminAuth = getAdminAuth(adminApp);
+const rateBuckets = new Map<string, number[]>();
+
+function isAllowedOrigin(origin: string | undefined): boolean {
+  if (!origin) return false;
+  const envOrigins = (process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+  const allowed = new Set([...DEFAULT_ORIGINS, ...envOrigins]);
+  if (allowed.has(origin)) return true;
+  if (process.env.VERCEL_URL && origin === `https://${process.env.VERCEL_URL}`) return true;
+  return false;
+}
+
+function isRateLimited(ip: string, maxPerMinute = 20): boolean {
+  const now = Date.now();
+  const recent = (rateBuckets.get(ip) || []).filter((ts) => now - ts < 60_000);
+  if (recent.length >= maxPerMinute) return true;
+  recent.push(now);
+  rateBuckets.set(ip, recent);
+  return false;
+}
+
+function getClientIp(req: ReqLike): string {
+  const fwd = req.headers['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd.trim()) return fwd.split(',')[0].trim();
+  return req.socket?.remoteAddress || 'unknown';
+}
+
+function extractText(interaction: unknown): string {
+  if (!interaction || typeof interaction !== 'object') return '';
+  const obj = interaction as {
+    output_text?: unknown;
+    steps?: Array<{ type?: unknown; content?: Array<{ type?: unknown; text?: unknown }> }>;
+  };
+  if (typeof obj.output_text === 'string' && obj.output_text.trim()) return obj.output_text.trim();
+  if (Array.isArray(obj.steps)) {
+    return obj.steps
+      .filter((s) => s?.type === 'model_output' && Array.isArray(s.content))
+      .flatMap((s) => s.content || [])
+      .filter((b) => b?.type === 'text' && typeof b.text === 'string')
+      .map((b) => String(b.text))
+      .join('')
+      .trim();
+  }
+  return '';
+}
+
+const OK_RESPONSE = {
+  violationDetected: false,
+  violationType: 'ok',
+  action: 'ok',
+  severity: 'low',
+  message: '',
+  reason: '',
+};
+
+export default async function handler(req: ReqLike, res: ResLike) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+
+  const originHeader = req.headers.origin;
+  const origin = typeof originHeader === 'string' ? originHeader : undefined;
+  if (origin && isAllowedOrigin(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  }
+
+  if (req.method === 'OPTIONS') return res.status(204).end();
+  if (req.method !== 'POST') return res.status(405).json({ error: 'طريقة الطلب غير مدعومة.' });
+  if (isRateLimited(getClientIp(req))) {
+    return res.status(429).json({ error: 'تم تجاوز الحد المسموح من الطلبات.' });
+  }
+
+  const authHeader = String(req.headers.authorization || '');
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!token) return res.status(401).json({ error: 'يرجى تسجيل الدخول للمتابعة.' });
+
+  try {
+    await adminAuth.verifyIdToken(token);
+  } catch {
+    return res.status(401).json({ error: 'انتهت صلاحية الجلسة. يرجى إعادة تسجيل الدخول.' });
+  }
+
+  if (!process.env.GEMINI_API_KEY) {
+    return res.status(503).json({ error: 'خدمة المراقبة الذكية غير مفعّلة على الخادم.' });
+  }
+
+  try {
+    const body = (typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {}) as {
+      imageBase64?: unknown;
+      mimeType?: unknown;
+      micSpeechDetected?: unknown;
+      micLevel?: unknown;
+      warningsUsed?: unknown;
+      maxWarnings?: unknown;
+    };
+
+    const rawImage = typeof body?.imageBase64 === 'string' ? body.imageBase64.trim() : '';
+    const cleanBase64 = rawImage.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
+    const mimeType =
+      body?.mimeType === 'image/png' || body?.mimeType === 'image/webp'
+        ? body.mimeType
+        : 'image/jpeg';
+    const micSpeechDetected = Boolean(body?.micSpeechDetected);
+    const micLevel =
+      typeof body?.micLevel === 'number' && Number.isFinite(body.micLevel)
+        ? Math.max(0, Math.min(100, Math.round(body.micLevel)))
+        : 0;
+    const warningsUsed =
+      typeof body?.warningsUsed === 'number' && Number.isFinite(body.warningsUsed)
+        ? Math.max(0, Math.min(20, Math.round(body.warningsUsed)))
+        : 0;
+    const maxWarnings =
+      typeof body?.maxWarnings === 'number' && Number.isFinite(body.maxWarnings)
+        ? Math.max(1, Math.min(10, Math.round(body.maxWarnings)))
+        : 3;
+
+    if (!cleanBase64 && !micSpeechDetected) {
+      return res.status(200).json(OK_RESPONSE);
+    }
+    if (cleanBase64 && cleanBase64.length > 600_000) {
+      return res.status(413).json({ error: 'حجم لقطة الكاميرا كبير جداً.' });
+    }
+
+    const blocks: Array<
+      | { type: 'image'; mime_type: 'image/jpeg' | 'image/png' | 'image/webp'; data: string }
+      | { type: 'text'; text: string }
+    > = [];
+    if (cleanBase64) {
+      blocks.push({ type: 'image', mime_type: mimeType, data: cleanBase64 });
+    }
+    blocks.push({
+      type: 'text',
+      text: `أنت مراقب امتحانات ذكي وعادل في منصة "إتقان". افحص لقطة الكاميرا الحالية للطالب (إن وُجدت) وبيانات الميكروفون ثم أعد JSON فقط.
+
+بيانات الميكروفون الحالية:
+- هل رُصد صوت كلام/ضوضاء مستمرة من الميكروفون؟ ${micSpeechDetected ? 'نعم' : 'لا'}
+- مستوى الصوت النسبي (0-100): ${micLevel}
+- التحذيرات المستخدمة حالياً: ${warningsUsed} / ${maxWarnings}
+
+معايير الفحص العادل:
+1. إذا كان وجه الطالب ظاهراً وحده بوضوح، ولا يوجد هاتف أو كتاب مفتوح أو شخص آخر، ولم يُرصد صوت كلام مستمر => violationDetected = false و violationType = "ok" و action = "ok".
+2. لا تعتبر ضعف الإضاءة الطفيف أو انحناءة بسيطة أو نظرة تفكير عابرة مخالفة.
+3. سجّل مخالفة فقط عند دليل واضح: camera_blocked, no_face, multiple_faces, phone_or_notes, voice_detected.
+4. عند وجود مخالفة: إذا كانت (${warningsUsed} + 1) >= ${maxWarnings} اجعل action = "disqualify" وإلا "warn".
+5. اكتب message قصيرة ومهنية بالعربية للطالب و reason مختصراً للمعلم.`,
+    });
+
+    const ai = new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' }, timeout: 15_000 },
+    });
+
+    const models: Array<{ model: string; level: 'minimal' }> = [
+      { model: 'gemini-3.5-flash-lite', level: 'minimal' },
+      { model: 'gemini-helium', level: 'minimal' },
+    ];
+
+    let rawJson = '';
+    for (const m of models) {
+      try {
+        const interaction = await ai.interactions.create({
+          model: m.model,
+          system_instruction:
+            'أنت نظام مراقبة بصرية وصوتية عادل للامتحانات الإلكترونية. لا تُبلّغ عن مخالفات إلا بدليل واضح وتُعيد JSON مطابقاً للمخطط فقط.',
+          input: blocks,
+          generation_config: { thinking_level: m.level },
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                violationDetected: { type: 'boolean' },
+                violationType: {
+                  type: 'string',
+                  enum: [
+                    'ok',
+                    'camera_blocked',
+                    'no_face',
+                    'multiple_faces',
+                    'phone_or_notes',
+                    'voice_detected',
+                  ],
+                },
+                action: { type: 'string', enum: ['ok', 'warn', 'disqualify'] },
+                severity: { type: 'string', enum: ['low', 'medium', 'high'] },
+                message: { type: 'string' },
+                reason: { type: 'string' },
+              },
+              required: ['violationDetected', 'violationType', 'action', 'severity', 'message', 'reason'],
+            },
+          },
+        });
+        rawJson = extractText(interaction);
+        if (rawJson) break;
+      } catch {
+        // try fallback model
+      }
+    }
+
+    if (!rawJson) return res.status(200).json(OK_RESPONSE);
+
+    const parsed = JSON.parse(rawJson) as {
+      violationDetected?: boolean;
+      violationType?: string;
+      message?: string;
+      reason?: string;
+    };
+
+    const allowedTypes = new Set([
+      'ok',
+      'camera_blocked',
+      'no_face',
+      'multiple_faces',
+      'phone_or_notes',
+      'voice_detected',
+    ]);
+    const violationType = allowedTypes.has(parsed.violationType || '')
+      ? parsed.violationType!
+      : 'ok';
+    if (!parsed.violationDetected || violationType === 'ok') {
+      return res.status(200).json(OK_RESPONSE);
+    }
+
+    const enforcedAction = warningsUsed + 1 >= maxWarnings ? 'disqualify' : 'warn';
+    const fallbackReasons: Record<string, string> = {
+      camera_blocked: 'تغطية أو حجب الكاميرا أثناء الاختبار',
+      no_face: 'عدم ظهور الطالب أمام الكاميرا',
+      multiple_faces: 'ظهور أكثر من شخص في نطاق الكاميرا',
+      phone_or_notes: 'رصد هاتف أو ملاحظات غير مسموح بها',
+      voice_detected: 'رصد صوت كلام مستمر أثناء الاختبار',
+    };
+    const reason =
+      typeof parsed.reason === 'string' && parsed.reason.trim()
+        ? parsed.reason.trim().slice(0, 160)
+        : fallbackReasons[violationType] || 'مخالفة مراقبة الكاميرا أو الميكروفون';
+    const message =
+      typeof parsed.message === 'string' && parsed.message.trim()
+        ? parsed.message.trim().slice(0, 300)
+        : enforcedAction === 'disqualify'
+          ? `تم استبعادك بعد استنفاد التحذيرات (${maxWarnings}/${maxWarnings}): ${reason}.`
+          : `تحذير مراقبة (${warningsUsed + 1}/${maxWarnings}): ${reason}.`;
+
+    return res.status(200).json({
+      violationDetected: true,
+      violationType,
+      action: enforcedAction,
+      severity: enforcedAction === 'disqualify' ? 'high' : 'medium',
+      message,
+      reason,
+    });
+  } catch {
+    return res.status(503).json({ error: 'تعذر فحص لقطة المراقبة مؤقتاً.' });
+  }
+}

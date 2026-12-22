@@ -107,6 +107,8 @@ export function AiQuestionExtractor({
     }
 
     setExtracting(true);
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 50_000);
     try {
       const idToken = await currentUser.getIdToken();
       let base64Data = '';
@@ -120,6 +122,7 @@ export function AiQuestionExtractor({
           'Content-Type': 'application/json',
           Authorization: `Bearer ${idToken}`,
         },
+        signal: controller.signal,
         body: JSON.stringify({
           fileName: file?.name || 'notes.txt',
           mimeType: file?.type || '',
@@ -132,13 +135,37 @@ export function AiQuestionExtractor({
         }),
       });
 
-      const data = (await res.json().catch(() => ({}))) as {
+      const contentType = res.headers.get('content-type') || '';
+      const rawText = await res.text().catch(() => '');
+      const trimmedText = rawText.trim();
+      const looksLikeHtml =
+        contentType.includes('text/html') ||
+        trimmedText.startsWith('<!') ||
+        trimmedText.toLowerCase().startsWith('<html');
+
+      if (looksLikeHtml || res.status === 404 || res.status === 405) {
+        throw new Error(
+          `خادم تفريغ الأسئلة غير متصل بهذا الرابط حالياً (${res.status}). تأكد من إعداد الخادم ورابط VITE_API_BASE_URL.`
+        );
+      }
+
+      const data = (
+        trimmedText
+          ? (() => {
+              try {
+                return JSON.parse(trimmedText);
+              } catch {
+                return {};
+              }
+            })()
+          : {}
+      ) as {
         questions?: Omit<BankQuestion, 'id' | 'teacherId' | 'createdAt'>[];
         error?: string;
       };
 
       if (!res.ok) {
-        throw new Error(data.error || 'تعذر تفريغ الملف بالذكاء الاصطناعي.');
+        throw new Error(data.error || `تعذر تفريغ الملف بالذكاء الاصطناعي (${res.status}).`);
       }
 
       const list = Array.isArray(data.questions) ? data.questions : [];
@@ -159,8 +186,13 @@ export function AiQuestionExtractor({
         }))
       );
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'حدث خطأ أثناء معالجة الملف.');
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        setError('انتهت مهلة معالجة الملف. جرّب تقليل عدد الصفحات أو رفع صورة أوضح.');
+      } else {
+        setError(err instanceof Error ? err.message : 'حدث خطأ أثناء معالجة الملف.');
+      }
     } finally {
+      clearTimeout(timeoutId);
       setExtracting(false);
     }
   }

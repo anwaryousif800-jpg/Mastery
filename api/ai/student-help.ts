@@ -161,13 +161,13 @@ export default async function handler(req: ReqLike, res: ResLike) {
       apiKey,
       httpOptions: {
         headers: { 'User-Agent': 'aistudio-build' },
-        timeout: 25_000,
+        timeout: 18_000,
       },
     });
 
-    const candidates: Array<{ model: string; thinkingLevel: 'low' | 'minimal' }> = [
-      { model: 'gemini-helium', thinkingLevel: 'low' },
+    const candidates: Array<{ model: string; thinkingLevel: 'minimal' }> = [
       { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal' },
+      { model: 'gemini-helium', thinkingLevel: 'minimal' },
     ];
 
     let reply = '';
@@ -181,7 +181,24 @@ export default async function handler(req: ReqLike, res: ResLike) {
           generation_config: { thinking_level: c.thinkingLevel },
           store: false,
         });
-        reply = interaction.output_text?.trim() || '';
+        const obj = interaction as {
+          output_text?: unknown;
+          steps?: Array<{
+            type?: unknown;
+            content?: Array<{ type?: unknown; text?: unknown }>;
+          }>;
+        };
+        if (typeof obj.output_text === 'string' && obj.output_text.trim()) {
+          reply = obj.output_text.trim();
+        } else if (Array.isArray(obj.steps)) {
+          reply = obj.steps
+            .filter((s) => s?.type === 'model_output' && Array.isArray(s.content))
+            .flatMap((s) => s.content || [])
+            .filter((b) => b?.type === 'text' && typeof b.text === 'string')
+            .map((b) => String(b.text))
+            .join('')
+            .trim();
+        }
         if (reply) break;
       } catch (err: unknown) {
         lastError = err;
@@ -193,7 +210,8 @@ export default async function handler(req: ReqLike, res: ResLike) {
           msg.includes('RESOURCE_EXHAUSTED') ||
           msg.includes('high demand') ||
           msg.includes('timeout') ||
-          msg.includes('ETIMEDOUT');
+          msg.includes('ETIMEDOUT') ||
+          msg.includes('AbortError');
         if (!retryable) throw err;
       }
     }

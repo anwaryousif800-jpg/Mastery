@@ -60,12 +60,40 @@ function getGeminiClient(): GoogleGenAI {
     apiKey,
     httpOptions: {
       headers: { 'User-Agent': 'aistudio-build' },
-      timeout: 25_000,
+      timeout: 18_000,
     },
   });
 }
 
 type ThinkingLevel = 'minimal' | 'low' | 'medium' | 'high';
+
+function extractInteractionText(interaction: unknown): string {
+  if (!interaction || typeof interaction !== 'object') return '';
+  const obj = interaction as {
+    output_text?: unknown;
+    steps?: Array<{
+      type?: unknown;
+      content?: Array<{ type?: unknown; text?: unknown }>;
+    }>;
+  };
+  if (typeof obj.output_text === 'string' && obj.output_text.trim()) {
+    return obj.output_text.trim();
+  }
+  if (Array.isArray(obj.steps)) {
+    const parts: string[] = [];
+    for (const step of obj.steps) {
+      if (step?.type !== 'model_output' || !Array.isArray(step.content)) continue;
+      for (const block of step.content) {
+        if (block?.type === 'text' && typeof block.text === 'string') {
+          parts.push(block.text);
+        }
+      }
+    }
+    const joined = parts.join('').trim();
+    if (joined) return joined;
+  }
+  return '';
+}
 
 async function createInteractionWithFallback(
   params: {
@@ -73,14 +101,20 @@ async function createInteractionWithFallback(
     system_instruction?: string;
     thinking_level?: ThinkingLevel;
     response_format?: Record<string, unknown>;
+    preferQuality?: boolean;
   },
   aiClient?: GoogleGenAI
-) {
+): Promise<{ output_text: string }> {
   const ai = aiClient ?? getGeminiClient();
-  const candidates: Array<{ model: string; thinkingLevel: ThinkingLevel }> = [
-    { model: 'gemini-helium', thinkingLevel: params.thinking_level ?? 'low' },
-    { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal' },
-  ];
+  const candidates: Array<{ model: string; thinkingLevel: ThinkingLevel }> = params.preferQuality
+    ? [
+        { model: 'gemini-helium', thinkingLevel: params.thinking_level ?? 'low' },
+        { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal' },
+      ]
+    : [
+        { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal' },
+        { model: 'gemini-helium', thinkingLevel: 'minimal' },
+      ];
 
   let lastError: unknown;
   for (const candidate of candidates) {
@@ -100,7 +134,11 @@ async function createInteractionWithFallback(
       const interaction = await ai.interactions.create(
         payload as Parameters<typeof ai.interactions.create>[0]
       );
-      return interaction as { output_text?: string };
+      const text = extractInteractionText(interaction);
+      if (text) {
+        return { output_text: text };
+      }
+      logEvent('warn', 'gemini_model_empty_output', { model: candidate.model });
     } catch (err: unknown) {
       lastError = err;
       const msg = err instanceof Error ? err.message : String(err);
@@ -123,7 +161,8 @@ async function createInteractionWithFallback(
       }
     }
   }
-  throw lastError ?? new Error('ALL_GEMINI_MODELS_FAILED');
+  if (lastError) throw lastError;
+  return { output_text: '' };
 }
 
 // Per-IP sliding window rate limiter with periodic cleanup
@@ -963,7 +1002,8 @@ ${extraInstructions ? `تعليمات إضافية من المعلم: ${extraIns
           system_instruction:
             'أنت خبير تربوي متخصص في استخراج وتفريغ الأسئلة التعليمية من المذكرات والصور وملفات PDF والمستندات بدقة تامة وتنسيقها في بنية JSON صالحة لبنك الأسئلة.',
           input: multimodalBlocks,
-          thinking_level: 'medium',
+          thinking_level: 'low',
+          preferQuality: true,
           response_format: {
             type: 'text',
             mime_type: 'application/json',
