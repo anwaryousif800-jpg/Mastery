@@ -1,9 +1,8 @@
 import path from 'path';
+import crypto from 'node:crypto';
 import mammoth from 'mammoth';
 import * as XLSX from 'xlsx';
 import { GoogleGenAI } from '@google/genai';
-import { initializeApp, getApps, getApp } from 'firebase-admin/app';
-import { getAuth as getAdminAuth } from 'firebase-admin/auth';
 
 interface ReqLike {
   method?: string;
@@ -31,9 +30,61 @@ const PROJECT_ID =
   process.env.VITE_FIREBASE_PROJECT_ID ||
   'turing-destination-tzp7b';
 
-const adminApp = getApps().length ? getApp() : initializeApp({ projectId: PROJECT_ID });
-const adminAuth = getAdminAuth(adminApp);
+const GOOGLE_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+let cachedCerts: { map: Record<string, string>; expiresAt: number } | null = null;
 const rateBuckets = new Map<string, number[]>();
+
+interface DecodedFirebaseToken {
+  sub?: string;
+  aud?: string;
+  iss?: string;
+  exp?: number;
+  iat?: number;
+  auth_time?: number;
+  email_verified?: boolean;
+  firebase?: { sign_in_provider?: string };
+}
+
+async function getGooglePublicCerts(): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (cachedCerts && now < cachedCerts.expiresAt) return cachedCerts.map;
+  const resp = await fetch(GOOGLE_CERTS_URL);
+  if (!resp.ok) throw new Error('CERT_FETCH_FAILED');
+  const map = (await resp.json()) as Record<string, string>;
+  const cc = resp.headers.get('cache-control') || '';
+  const match = cc.match(/max-age=(\d+)/i);
+  const maxAgeMs = match ? Math.max(60, Number(match[1])) * 1000 : 3600_000;
+  cachedCerts = { map, expiresAt: now + maxAgeMs };
+  return map;
+}
+
+async function verifyFirebaseIdToken(token: string): Promise<DecodedFirebaseToken> {
+  const parts = token.split('.');
+  if (parts.length !== 3) throw new Error('MALFORMED_JWT');
+  const [headerB64, payloadB64, sigB64] = parts;
+  const header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8')) as {
+    alg?: string;
+    kid?: string;
+  };
+  if (header.alg !== 'RS256' || !header.kid) throw new Error('INVALID_ALG');
+  const certs = await getGooglePublicCerts();
+  const cert = certs[header.kid];
+  if (!cert) throw new Error('UNKNOWN_KID');
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${headerB64}.${payloadB64}`);
+  verifier.end();
+  if (!verifier.verify(cert, Buffer.from(sigB64, 'base64url'))) throw new Error('BAD_SIGNATURE');
+  const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as DecodedFirebaseToken;
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (payload.aud !== PROJECT_ID) throw new Error('BAD_AUD');
+  if (payload.iss !== `https://securetoken.google.com/${PROJECT_ID}`) throw new Error('BAD_ISS');
+  if (typeof payload.sub !== 'string' || payload.sub.length === 0) throw new Error('BAD_SUB');
+  if (typeof payload.exp !== 'number' || payload.exp <= nowSec) throw new Error('EXPIRED');
+  if (typeof payload.iat !== 'number' || payload.iat > nowSec + 300) throw new Error('BAD_IAT');
+  if (typeof payload.auth_time === 'number' && payload.auth_time > nowSec + 300) throw new Error('BAD_AUTH_TIME');
+  return payload;
+}
 
 function isAllowedOrigin(origin: string | undefined): boolean {
   if (!origin) return false;
@@ -107,10 +158,7 @@ export default async function handler(req: ReqLike, res: ResLike) {
   }
 
   try {
-    const decoded = (await adminAuth.verifyIdToken(token)) as unknown as {
-      email_verified?: boolean;
-      firebase?: { sign_in_provider?: string };
-    };
+    const decoded = await verifyFirebaseIdToken(token);
     if (!decoded.email_verified || decoded.firebase?.sign_in_provider !== 'google.com') {
       return res
         .status(403)

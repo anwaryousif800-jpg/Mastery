@@ -1,6 +1,6 @@
 import { getNativeApiBaseUrl, isNativeMobileApp } from './capacitorBridge';
 
-const DEFAULT_FALLBACK_ORIGIN = '';
+const DEFAULT_NATIVE_API_BASE_URL = 'https://mastery-steel.vercel.app';
 let cachedNativeApiBaseUrl = '';
 let nativeLookupPromise: Promise<string> | null = null;
 
@@ -31,7 +31,11 @@ export function initNativeApiBaseUrl(): Promise<string> {
     nativeLookupPromise = getNativeApiBaseUrl()
       .then((url) => {
         const normalized = normalizeBaseUrl(url);
-        if (normalized) cachedNativeApiBaseUrl = normalized;
+        if (normalized && !normalized.includes('ais-pre-')) {
+          cachedNativeApiBaseUrl = normalized;
+        } else {
+          cachedNativeApiBaseUrl = DEFAULT_NATIVE_API_BASE_URL;
+        }
         return cachedNativeApiBaseUrl;
       })
       .finally(() => {
@@ -44,8 +48,10 @@ export function initNativeApiBaseUrl(): Promise<string> {
 export function getApiBaseUrl(): string {
   const buildTime = normalizeBaseUrl(import.meta.env.VITE_API_BASE_URL);
   if (buildTime) return buildTime;
-  if (isLocalNativeShell() && cachedNativeApiBaseUrl) return cachedNativeApiBaseUrl;
-  return DEFAULT_FALLBACK_ORIGIN;
+  if (isLocalNativeShell()) {
+    return cachedNativeApiBaseUrl || DEFAULT_NATIVE_API_BASE_URL;
+  }
+  return '';
 }
 
 export function apiUrl(path: string): string {
