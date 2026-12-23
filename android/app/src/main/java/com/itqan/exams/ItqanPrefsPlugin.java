@@ -19,6 +19,8 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.google.firebase.FirebaseApp;
+import com.google.firebase.messaging.FirebaseMessaging;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
@@ -113,6 +115,14 @@ public class ItqanPrefsPlugin extends Plugin {
         }
         editor.apply();
 
+        syncFcmTopicsSafely(
+            prefs.getString("userRole", ""),
+            prefs.getString("userUid", ""),
+            prefs.getString("teacherId", ""),
+            prefs.getString("studentUid", ""),
+            prefs
+        );
+
         startNotificationService(true);
         call.resolve();
     }
@@ -146,6 +156,7 @@ public class ItqanPrefsPlugin extends Plugin {
     @PluginMethod
     public void clearSession(PluginCall call) {
         SharedPreferences prefs = getContext().getSharedPreferences(ItqanNotificationService.PREFS_NAME, Context.MODE_PRIVATE);
+        unsubscribeSessionFcmTopicsSafely(prefs);
         prefs.edit()
             .remove("userRole")
             .remove("userUid")
@@ -154,8 +165,106 @@ public class ItqanPrefsPlugin extends Plugin {
             .remove("idToken")
             .remove("refreshToken")
             .remove("idTokenExpiryMs")
+            .remove("subscribed_fcm_topics")
             .apply();
         call.resolve();
+    }
+
+    private String sanitizeTopicSegment(String raw) {
+        if (raw == null) return "";
+        String cleaned = raw.replaceAll("[^a-zA-Z0-9_\\-.~%]", "");
+        return cleaned.length() > 120 ? cleaned.substring(0, 120) : cleaned;
+    }
+
+    private String getFcmTopicPrefix() {
+        String pkg = getContext().getPackageName();
+        return (pkg.endsWith(".beta") || pkg.endsWith(".staging")) ? "itqan_beta" : "itqan";
+    }
+
+    private FirebaseMessaging getFirebaseMessagingOrNull() {
+        try {
+            int googleAppIdRes = getContext().getResources().getIdentifier(
+                "google_app_id", "string", getContext().getPackageName()
+            );
+            if (googleAppIdRes == 0) return null;
+            if (FirebaseApp.getApps(getContext()).isEmpty()) {
+                FirebaseApp.initializeApp(getContext());
+            }
+            if (FirebaseApp.getApps(getContext()).isEmpty()) return null;
+            return FirebaseMessaging.getInstance();
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private void syncFcmTopicsSafely(
+        String userRole,
+        String userUid,
+        String teacherId,
+        String studentUid,
+        SharedPreferences prefs
+    ) {
+        FirebaseMessaging messaging = getFirebaseMessagingOrNull();
+        if (messaging == null) return;
+        try {
+            String prefix = getFcmTopicPrefix();
+            Set<String> desired = new HashSet<>();
+            desired.add(prefix + "_updates");
+            desired.add(prefix + "_all");
+
+            boolean isTeacher = "teacher".equalsIgnoreCase(userRole);
+            if (isTeacher) {
+                desired.add(prefix + "_teachers");
+            } else if (!studentUid.trim().isEmpty() || "student".equalsIgnoreCase(userRole)) {
+                desired.add(prefix + "_students");
+                String safeTeacher = sanitizeTopicSegment(teacherId.trim());
+                if (!safeTeacher.isEmpty()) {
+                    desired.add(prefix + "_t_" + safeTeacher);
+                }
+            }
+
+            String effectiveUid = !studentUid.trim().isEmpty() ? studentUid.trim() : userUid.trim();
+            String safeUid = sanitizeTopicSegment(effectiveUid);
+            if (!safeUid.isEmpty()) {
+                desired.add(prefix + "_u_" + safeUid);
+            }
+
+            Set<String> previous = new HashSet<>(
+                prefs.getStringSet("subscribed_fcm_topics", new HashSet<>())
+            );
+            for (String oldTopic : previous) {
+                if (!desired.contains(oldTopic)
+                    && !oldTopic.equals(prefix + "_updates")
+                    && !oldTopic.equals(prefix + "_all")) {
+                    messaging.unsubscribeFromTopic(oldTopic);
+                }
+            }
+            for (String topic : desired) {
+                messaging.subscribeToTopic(topic);
+            }
+            prefs.edit().putStringSet("subscribed_fcm_topics", desired).apply();
+        } catch (Throwable ignored) {
+            // Do not crash if Play Services or FCM is unavailable
+        }
+    }
+
+    private void unsubscribeSessionFcmTopicsSafely(SharedPreferences prefs) {
+        FirebaseMessaging messaging = getFirebaseMessagingOrNull();
+        if (messaging == null) return;
+        try {
+            String prefix = getFcmTopicPrefix();
+            Set<String> previous = new HashSet<>(
+                prefs.getStringSet("subscribed_fcm_topics", new HashSet<>())
+            );
+            for (String oldTopic : previous) {
+                if (!oldTopic.equals(prefix + "_updates")
+                    && !oldTopic.equals(prefix + "_all")) {
+                    messaging.unsubscribeFromTopic(oldTopic);
+                }
+            }
+        } catch (Throwable ignored) {
+            // Ignore unsubscribe failures on logout
+        }
     }
 
     @PluginMethod

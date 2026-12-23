@@ -115,6 +115,8 @@ export function ExamRoom() {
   const peakMicLevelRef = useRef(0);
   const lastMediaCheckAtRef = useRef(0);
   const mediaCheckInFlightRef = useRef(false);
+  const proctorConsecutiveErrorsRef = useRef(0);
+  const proctorNextRetryAtRef = useRef(0);
   const micLevelRef = useRef(0);
   const examEndsAtRef = useRef<number | null>(null);
 
@@ -442,15 +444,20 @@ export function ExamRoom() {
     }
   }, [mediaReady, mediaConsentRequired, loading]);
 
-  async function runMediaProctorCheck(micSpeechDetected: boolean, peakLevelOverride?: number) {
+  async function runMediaProctorCheck(
+    micSpeechDetected: boolean,
+    peakLevelOverride?: number,
+    force = false
+  ) {
     const q = quizRef.current;
     if (!q?.cameraMicProctoringEnabled) return;
     if (!mediaStreamRef.current || !auth.currentUser) return;
     if (isSubmittedRef.current || isDisqualifiedRef.current) return;
     if (mediaCheckInFlightRef.current) return;
     const now = Date.now();
+    if (!force && now < proctorNextRetryAtRef.current) return;
     const minCooldownMs = micSpeechDetected ? 4_000 : 5_500;
-    if (now - lastMediaCheckAtRef.current < minCooldownMs) return;
+    if (!force && now - lastMediaCheckAtRef.current < minCooldownMs) return;
 
     const video = previewVideoRef.current;
     let imageBase64 = '';
@@ -503,6 +510,9 @@ export function ExamRoom() {
           const errPayload = (await resp.json().catch(() => null)) as { error?: unknown } | null;
           if (typeof errPayload?.error === 'string') serverMsg = errPayload.error;
         }
+        proctorConsecutiveErrorsRef.current += 1;
+        const backoffMs = Math.min(45_000, 12_000 * proctorConsecutiveErrorsRef.current);
+        proctorNextRetryAtRef.current = Date.now() + backoffMs;
         setProctorStatus('error');
         if (resp.status === 401) {
           setProctorErrorText('انتهت جلسة الدخول — يرجى إعادة تسجيل الدخول');
@@ -511,18 +521,22 @@ export function ExamRoom() {
         } else if (resp.status === 404) {
           setProctorErrorText('خدمة المراقبة غير منشورة على الخادم (404)');
         } else if (resp.status >= 500 && !isJson) {
-          setProctorErrorText('خادم المراقبة غير محدّث أو يعاني من خطأ مؤقت (500)');
+          setProctorErrorText('خادم المراقبة على Vercel غير محدّث (500) — يرجى إعادة نشر الموقع');
         } else {
           setProctorErrorText(serverMsg || `تعذر فحص المراقبة (${resp.status})`);
         }
         return;
       }
       if (!isJson) {
+        proctorConsecutiveErrorsRef.current += 1;
+        proctorNextRetryAtRef.current = Date.now() + 20_000;
         setProctorStatus('error');
-        setProctorErrorText('استجابة غير متوقعة من خادم المراقبة');
+        setProctorErrorText('استجابة غير متوقعة من خادم المراقبة — تأكد من نشر آخر تحديث');
         return;
       }
       const result = (await resp.json()) as MediaProctorResult;
+      proctorConsecutiveErrorsRef.current = 0;
+      proctorNextRetryAtRef.current = 0;
       const checkLabel = new Date().toLocaleTimeString('ar-EG', {
         hour: '2-digit',
         minute: '2-digit',
@@ -564,11 +578,33 @@ export function ExamRoom() {
         }
       }
     } catch (err: unknown) {
+      proctorConsecutiveErrorsRef.current += 1;
+      const backoffMs = Math.min(45_000, 15_000 * proctorConsecutiveErrorsRef.current);
+      proctorNextRetryAtRef.current = Date.now() + backoffMs;
       setProctorStatus('error');
       if (err instanceof DOMException && err.name === 'AbortError') {
         setProctorErrorText('تأخر رد خادم المراقبة — سيُعاد الفحص تلقائياً');
+      } else if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setProctorErrorText('لا يوجد اتصال بالإنترنت — ستُستأنف المراقبة عند عودته');
       } else {
-        setProctorErrorText('تعذر الاتصال بخادم المراقبة (تحقق من الإنترنت أو تحديث الخادم)');
+        let diagMessage = 'تعذر الاتصال بخادم المراقبة (تحقق من الإنترنت أو تحديث الخادم)';
+        try {
+          const probeController = new AbortController();
+          const probeTimer = window.setTimeout(() => probeController.abort(), 3_500);
+          const healthResp = await fetch(await resolveApiUrl('/api/health'), {
+            method: 'GET',
+            signal: probeController.signal,
+            cache: 'no-store',
+          }).finally(() => window.clearTimeout(probeTimer));
+          if (healthResp.status === 404) {
+            diagMessage = 'الخادم على Vercel غير محدّث — يرجى إعادة نشر آخر نسخة من GitHub';
+          } else if (healthResp.ok) {
+            diagMessage = 'الخادم يعمل لكن مسار المراقبة يحتاج إعادة نشر أو يواجه ضغطاً مؤقتاً';
+          }
+        } catch {
+          diagMessage = 'الخادم على Vercel لا يستجيب أو يحتاج إعادة نشر (تحقق من لوحة Vercel)';
+        }
+        setProctorErrorText(diagMessage);
       }
     } finally {
       window.clearTimeout(timeoutId);
@@ -1231,13 +1267,24 @@ export function ExamRoom() {
                       : 'المراقبة الذكية نشطة'}
                 </span>
               </p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                {proctorStatus === 'error'
-                  ? 'تحقق من الاتصال بالخادم أو صلاحية المراقبة'
-                  : lastProctorCheckTime
-                    ? `آخر فحص ناجح: ${lastProctorCheckTime} · كل 6 ثوانٍ دون حفظ الفيديو`
-                    : 'فحص لحظي كل 6 ثوانٍ وعند رصد كلام دون حفظ الفيديو'}
-              </p>
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                <span>
+                  {proctorStatus === 'error'
+                    ? 'ستتم إعادة المحاولة تلقائياً دون تكرار مزعج'
+                    : lastProctorCheckTime
+                      ? `آخر فحص ناجح: ${lastProctorCheckTime} · كل 6 ثوانٍ دون حفظ الفيديو`
+                      : 'فحص لحظي كل 6 ثوانٍ وعند رصد كلام دون حفظ الفيديو'}
+                </span>
+                {proctorStatus === 'error' && (
+                  <button
+                    type="button"
+                    onClick={() => void runMediaProctorCheck(false, undefined, true)}
+                    className="px-2 py-0.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold text-[10px] transition-colors"
+                  >
+                    إعادة الفحص الآن
+                  </button>
+                )}
+              </div>
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0 pl-1">

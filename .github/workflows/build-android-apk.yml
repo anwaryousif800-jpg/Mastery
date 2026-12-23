@@ -157,6 +157,7 @@ jobs:
             sed -i 's|<string name="title_activity_main">.*</string>|<string name="title_activity_main">إتقان بروفا</string>|' android/app/src/main/res/values/strings.xml
             sed -i 's|<string name="package_name">.*</string>|<string name="package_name">com.itqan.exams.beta</string>|' android/app/src/main/res/values/strings.xml
             sed -i 's|<string name="custom_url_scheme">.*</string>|<string name="custom_url_scheme">com.itqan.exams.beta</string>|' android/app/src/main/res/values/strings.xml
+            sed -i 's|<string name="default_notification_channel_id">.*</string>|<string name="default_notification_channel_id">itqan_beta_updates</string>|' android/app/src/main/res/values/strings.xml
             if [ -d "android/app/beta-res" ]; then
               echo "Applying BETA ribbon launcher icons"
               cp -r android/app/beta-res/* android/app/src/main/res/

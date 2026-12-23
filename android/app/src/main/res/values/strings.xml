@@ -6,4 +6,5 @@
     <string name="custom_url_scheme">com.itqan.exams</string>
     <string name="itqan_api_base_url">https://mastery-steel.vercel.app</string>
     <string name="itqan_github_releases_repo">anwaryousif800-jpg/Mastery</string>
+    <string name="default_notification_channel_id">itqan_updates</string>
 </resources>

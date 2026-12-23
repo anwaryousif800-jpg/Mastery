@@ -62,7 +62,7 @@ public class ItqanNotificationService extends Service {
     private String getNotificationsCollectionId() {
         return isBetaBuild() ? "beta_notifications" : "notifications";
     }
-    private static final long TEACHER_POLL_INTERVAL_SECONDS = 20L;
+    private static final long TEACHER_POLL_INTERVAL_SECONDS = 10L;
     private static final long APP_UPDATE_MIN_INTERVAL_MS = 60_000L;
     private static final long RECENT_UNINIT_GRACE_MS = 15L * 60_000L;
 

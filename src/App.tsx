@@ -136,7 +136,10 @@ function AppShell() {
     };
 
     const unsubscribeLocalAction = subscribeNotificationAction(handleNotificationData);
-    const unsubscribePushAction = subscribePushNotificationAction(handleNotificationData);
+    const unsubscribePushAction = subscribePushNotificationAction(handleNotificationData, {
+      channelId: CHANNEL_META.notificationChannelId,
+      channelName: IS_BETA ? 'تحديثات وتنبيهات إتقان بروفا' : 'تحديثات وتنبيهات إتقان',
+    });
 
     if (!isNativeMobileApp()) {
       return () => {
@@ -309,10 +312,14 @@ function AppShell() {
       {!isExamView && (
         <footer className="max-w-7xl w-full mx-auto px-4 sm:px-6 pb-20 md:pb-6 pt-2 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
           <span>إتقان</span>
-          <span aria-hidden="true">·</span>
-          <span dir="ltr" className="font-mono tabular-nums">
-            v{appVersion.versionName} ({appVersion.versionCode})
-          </span>
+          {isNativeMobileApp() && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span dir="ltr" className="font-mono tabular-nums">
+                v{appVersion.versionName} ({appVersion.versionCode})
+              </span>
+            </>
+          )}
           {IS_BETA && (
             <>
               <span aria-hidden="true">·</span>

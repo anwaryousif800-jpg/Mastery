@@ -32,6 +32,12 @@ function isAllowedOrigin(origin: string | undefined): boolean {
   const allowed = new Set([...DEFAULT_ORIGINS, ...envOrigins]);
   if (allowed.has(origin)) return true;
   if (process.env.VERCEL_URL && origin === `https://${process.env.VERCEL_URL}`) return true;
+  if (
+    process.env.VERCEL_PROJECT_PRODUCTION_URL &&
+    origin === `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+  ) {
+    return true;
+  }
   return false;
 }
 

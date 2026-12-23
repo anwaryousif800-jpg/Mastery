@@ -159,7 +159,8 @@ export function subscribeNotificationAction(
 }
 
 export function subscribePushNotificationAction(
-  onAction: (data?: Record<string, unknown>) => void
+  onAction: (data?: Record<string, unknown>) => void,
+  options?: { channelId?: string; channelName?: string }
 ): () => void {
   if (!Capacitor.isNativePlatform()) return () => {};
   let removed = false;
@@ -173,15 +174,31 @@ export function subscribePushNotificationAction(
     }
   ).catch(() => null);
 
-  // Also ensure high-importance notification channel exists for incoming FCM messages
+  const channelId = options?.channelId || 'itqan_updates';
+  const channelName = options?.channelName || 'تحديثات وتنبيهات إتقان';
+
+  // Ensure high-importance notification channel exists and register for FCM push delivery
   PushNotifications.createChannel({
-    id: 'itqan_updates',
-    name: 'تحديثات وتنبيهات إتقان',
+    id: channelId,
+    name: channelName,
     description: 'إشعارات التحديث التلقائي للتطبيق والتنبيهات الهامة',
     importance: 5,
     visibility: 1,
     vibration: true,
   }).catch(() => {});
+
+  PushNotifications.checkPermissions()
+    .then(async (status) => {
+      let granted = status.receive === 'granted';
+      if (!granted && status.receive === 'prompt') {
+        const req = await PushNotifications.requestPermissions().catch(() => ({ receive: 'denied' }));
+        granted = req.receive === 'granted';
+      }
+      if (granted) {
+        await PushNotifications.register().catch(() => {});
+      }
+    })
+    .catch(() => {});
 
   return () => {
     removed = true;

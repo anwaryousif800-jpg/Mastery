@@ -46,9 +46,9 @@ interface DecodedFirebaseToken {
   firebase?: { sign_in_provider?: string };
 }
 
-async function getGooglePublicCerts(): Promise<Record<string, string>> {
+async function getGooglePublicCerts(force = false): Promise<Record<string, string>> {
   const now = Date.now();
-  if (cachedCerts && now < cachedCerts.expiresAt) return cachedCerts.map;
+  if (!force && cachedCerts && now < cachedCerts.expiresAt) return cachedCerts.map;
   const resp = await fetch(GOOGLE_CERTS_URL);
   if (!resp.ok) throw new Error('CERT_FETCH_FAILED');
   const map = (await resp.json()) as Record<string, string>;
@@ -68,8 +68,12 @@ async function verifyFirebaseIdToken(token: string): Promise<DecodedFirebaseToke
     kid?: string;
   };
   if (header.alg !== 'RS256' || !header.kid) throw new Error('INVALID_ALG');
-  const certs = await getGooglePublicCerts();
-  const cert = certs[header.kid];
+  let certs = await getGooglePublicCerts(false);
+  let cert = certs[header.kid];
+  if (!cert) {
+    certs = await getGooglePublicCerts(true);
+    cert = certs[header.kid];
+  }
   if (!cert) throw new Error('UNKNOWN_KID');
   const verifier = crypto.createVerify('RSA-SHA256');
   verifier.update(`${headerB64}.${payloadB64}`);
@@ -95,6 +99,12 @@ function isAllowedOrigin(origin: string | undefined): boolean {
   const allowed = new Set([...DEFAULT_ORIGINS, ...envOrigins]);
   if (allowed.has(origin)) return true;
   if (process.env.VERCEL_URL && origin === `https://${process.env.VERCEL_URL}`) return true;
+  if (
+    process.env.VERCEL_PROJECT_PRODUCTION_URL &&
+    origin === `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+  ) {
+    return true;
+  }
   return false;
 }
 

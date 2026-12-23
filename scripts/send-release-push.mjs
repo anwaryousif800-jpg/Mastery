@@ -73,6 +73,8 @@ async function getAccessToken() {
 
 async function sendTopicPush() {
   const accessToken = await getAccessToken();
+  const isBetaTopic = topic.toLowerCase().includes('beta');
+  const channelId = isBetaTopic ? 'itqan_beta_updates' : 'itqan_updates';
   const payload = {
     message: {
       topic,
@@ -82,9 +84,12 @@ async function sendTopicPush() {
       },
       android: {
         priority: 'HIGH',
+        ttl: '86400s',
         notification: {
-          channel_id: 'itqan_updates',
-          click_action: 'FLUTTER_NOTIFICATION_CLICK',
+          channel_id: channelId,
+          sound: 'default',
+          default_vibrate_timings: true,
+          notification_priority: 'PRIORITY_HIGH',
         },
       },
       data: {
@@ -95,9 +100,6 @@ async function sendTopicPush() {
       },
     },
   };
-
-  // Remove click_action if not needed for Capacitor default launcher intent
-  delete payload.message.android.notification.click_action;
 
   const res = await fetch(`https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`, {
     method: 'POST',
