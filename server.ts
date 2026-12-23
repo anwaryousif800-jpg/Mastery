@@ -394,12 +394,14 @@ async function startServer() {
   }
 
   function parseReleaseVersion(tagName: string, assetName: string) {
-    // Expected tag formats: "v1.2.0-build.5", "staging-v1.2.0-5", or "v1.2.0"
+    // Expected tag formats: "v1.2.0-build.5", "beta-v1.2.0-5", "staging-v1.2.0-5", or "v1.2.0"
     const buildFromTag = tagName.match(/(?:build[.\-_]|-)(\d+)$/i);
     const buildFromAsset = assetName.match(/-(\d+)\.apk$/i);
     const versionFromTag = tagName.match(/v?(\d+\.\d+(?:\.\d+)?)/i);
     const versionCode = Number(buildFromTag?.[1] || buildFromAsset?.[1] || 0);
-    const versionName = versionFromTag?.[1] || tagName.replace(/^staging-/i, '').replace(/^v/i, '');
+    const versionName =
+      versionFromTag?.[1] ||
+      tagName.replace(/^(?:beta|staging)-/i, '').replace(/^v/i, '');
     return {
       versionCode: Number.isFinite(versionCode) && versionCode > 0 ? versionCode : 1,
       versionName: versionName.slice(0, 32) || '1.0.0',
@@ -416,7 +418,8 @@ async function startServer() {
         return;
       }
 
-      const channel = req.query.channel === 'staging' ? 'staging' : 'production';
+      const rawChannel = String(req.query.channel || '').toLowerCase();
+      const channel = rawChannel === 'beta' || rawChannel === 'staging' ? 'beta' : 'production';
       try {
         const headers: Record<string, string> = {
           Accept: 'application/vnd.github+json',
@@ -449,7 +452,8 @@ async function startServer() {
         let matchVersionName = '';
         for (const rel of releases) {
           if (rel.draft) continue;
-          if (channel === 'staging' ? !rel.prerelease : rel.prerelease) continue;
+          const isBetaRelease = Boolean(rel.prerelease) || /^(?:beta|staging)-/i.test(rel.tag_name || '');
+          if (channel === 'beta' ? !isBetaRelease : isBetaRelease) continue;
           const apk = rel.assets?.find((a) => a.name.toLowerCase().endsWith('.apk'));
           if (!apk) continue;
           const parsed = parseReleaseVersion(rel.tag_name, apk.name);

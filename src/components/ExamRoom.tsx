@@ -1,6 +1,11 @@
 import { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
+import {
+  getChannelSessionItem,
+  removeChannelSessionItem,
+  setChannelSessionItem,
+} from '../lib/channel';
 import { auth } from '../lib/firebase';
 import { resolveApiUrl } from '../lib/api';
 import {
@@ -181,7 +186,7 @@ export function ExamRoom() {
         }
 
         if (latestSub.status === 'in_progress') {
-          const activeSubId = sessionStorage.getItem(`active_sub_${quizId}`);
+          const activeSubId = getChannelSessionItem(`active_sub_${quizId}`);
           if (activeSubId === latestSub.id) {
             setSubmissionId(latestSub.id);
             submissionIdRef.current = latestSub.id;
@@ -297,7 +302,7 @@ export function ExamRoom() {
 
     setSubmissionId(newSubId);
     submissionIdRef.current = newSubId;
-    sessionStorage.setItem(`active_sub_${quizId}`, newSubId);
+    setChannelSessionItem(`active_sub_${quizId}`, newSubId);
     const durationSecs = Math.max(15, Math.round((Number(quizData.durationMinutes) || 1) * 60));
     const windowEndMs = new Date(quizData.endTime).getTime();
     const byDuration = Date.now() + durationSecs * 1000;
@@ -804,7 +809,7 @@ export function ExamRoom() {
     const subId = submissionIdRef.current;
     stopMediaProctoring();
     if (subId && quizId) {
-      sessionStorage.removeItem(`active_sub_${quizId}`);
+      removeChannelSessionItem(`active_sub_${quizId}`);
       await disqualifySubmission(subId, reason, count, history);
     }
   }
@@ -891,7 +896,7 @@ export function ExamRoom() {
     setIsSubmitted(true);
     setWarningModal(null);
     stopMediaProctoring();
-    if (quizId) sessionStorage.removeItem(`active_sub_${quizId}`);
+    if (quizId) removeChannelSessionItem(`active_sub_${quizId}`);
 
     if (activeSubId) {
       await retryWithBackoff(

@@ -684,5 +684,414 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow delete: if isAdmin() && platform == 'android';
     }
+    // ======================================
+    // BETA (PROVA) CHANNEL — ISOLATED RULES
+    // ======================================
+
+    // ====================
+    // Beta (Prova) Channel Isolated Helpers
+    // ====================
+    function isBetaAdmin() {
+      return isRootAdmin() || (
+        isVerifiedGoogleUser()
+        && exists(/databases/$(database)/documents/beta_teachers/$(request.auth.uid))
+        && get(/databases/$(database)/documents/beta_teachers/$(request.auth.uid)).data.role == 'admin'
+        && get(/databases/$(database)/documents/beta_teachers/$(request.auth.uid)).data.active == true
+      );
+    }
+
+    function isBetaTeacher() {
+      return isBetaAdmin() || (
+        isVerifiedGoogleUser()
+        && exists(/databases/$(database)/documents/beta_teachers/$(request.auth.uid))
+        && get(/databases/$(database)/documents/beta_teachers/$(request.auth.uid)).data.active == true
+        && !exists(/databases/$(database)/documents/beta_students/$(request.auth.uid))
+      );
+    }
+
+    function isBetaStudent() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/beta_students/$(request.auth.uid));
+    }
+
+    function betaStudentTeacherId() {
+      return get(/databases/$(database)/documents/beta_students/$(request.auth.uid)).data.teacherId;
+    }
+
+    function getBetaQuiz(quizId) {
+      return get(/databases/$(database)/documents/beta_quizzes/$(quizId)).data;
+    }
+
+    function getBetaSubmission(submissionId) {
+      return get(/databases/$(database)/documents/beta_submissions/$(submissionId)).data;
+    }
+
+    match /beta_approved_teachers/{inviteEmail} {
+      allow get: if isValidEmailId(inviteEmail) && (
+        isBetaAdmin()
+        || (isVerifiedGoogleUser() && request.auth.token.email.lower() == inviteEmail)
+      );
+      allow list: if isBetaAdmin();
+      allow create: if isBetaAdmin()
+        && isValidEmailId(inviteEmail)
+        && isValidTeacherInvite(incoming())
+        && incoming().email == inviteEmail
+        && incoming().addedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isBetaAdmin()
+        && isValidEmailId(inviteEmail)
+        && isValidTeacherInvite(incoming())
+        && (existing().email.lower() != 'anwaryousif800@gmail.com' || isRootAdmin())
+        && incoming().email == existing().email
+        && incoming().addedByUid == existing().addedByUid
+        && incoming().addedByEmail == existing().addedByEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'updatedAt']);
+      allow delete: if isBetaAdmin()
+        && isValidEmailId(inviteEmail)
+        && existing().email.lower() != 'anwaryousif800@gmail.com';
+    }
+
+    match /beta_teachers/{teacherId} {
+      allow get: if isSignedIn() && isValidId(teacherId) && (request.auth.uid == teacherId || isBetaAdmin());
+      allow list: if isBetaAdmin();
+      allow create: if isVerifiedGoogleUser()
+        && isValidId(teacherId)
+        && request.auth.uid == teacherId
+        && isValidTeacher(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().email == request.auth.token.email.lower()
+        && incoming().active == true
+        && incoming().createdAt == request.time
+        && !exists(/databases/$(database)/documents/beta_students/$(request.auth.uid))
+        && (
+          (isRootAdmin() && incoming().role == 'admin')
+          || (
+            exists(/databases/$(database)/documents/beta_approved_teachers/$(request.auth.token.email.lower()))
+            && get(/databases/$(database)/documents/beta_approved_teachers/$(request.auth.token.email.lower())).data.active == true
+            && incoming().role == get(/databases/$(database)/documents/beta_approved_teachers/$(request.auth.token.email.lower())).data.role
+          )
+        );
+      allow update: if isSignedIn()
+        && isValidId(teacherId)
+        && isValidTeacher(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && (
+          (isBetaAdmin()
+            && (existing().email.lower() != 'anwaryousif800@gmail.com' || isRootAdmin())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'active', 'name', 'photoUrl'])
+          )
+          || (
+            request.auth.uid == teacherId
+            && existing().active == true
+            && incoming().role == existing().role
+            && incoming().active == existing().active
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'photoUrl'])
+          )
+        );
+      allow delete: if isBetaAdmin()
+        && isValidId(teacherId)
+        && existing().email.lower() != 'anwaryousif800@gmail.com';
+    }
+
+    match /beta_students/{studentId} {
+      allow get: if isSignedIn() && isValidId(studentId) && (
+        request.auth.uid == studentId
+        || (isBetaTeacher() && existing().teacherId == request.auth.uid)
+        || isBetaAdmin()
+      );
+      allow list: if isSignedIn() && (
+        (isBetaTeacher() && existing().teacherId == request.auth.uid)
+        || isBetaAdmin()
+        || existing().uid == request.auth.uid
+      );
+      allow create: if isBetaTeacher()
+        && isValidId(studentId)
+        && isValidStudent(incoming())
+        && incoming().uid == studentId
+        && (incoming().teacherId == request.auth.uid || isBetaAdmin())
+        && incoming().createdAt == request.time;
+      allow update: if isBetaTeacher()
+        && isValidId(studentId)
+        && isValidStudent(incoming())
+        && (existing().teacherId == request.auth.uid || isBetaAdmin())
+        && incoming().uid == existing().uid
+        && incoming().teacherId == existing().teacherId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'username', 'email', 'contactEmail', 'subjectTag']);
+      allow delete: if isBetaTeacher()
+        && isValidId(studentId)
+        && (existing().teacherId == request.auth.uid || isBetaAdmin());
+    }
+
+    match /beta_question_bank/{questionId} {
+      allow get: if isBetaTeacher() && isValidId(questionId) && (existing().teacherId == request.auth.uid || isBetaAdmin());
+      allow list: if isBetaTeacher() && (isBetaAdmin() || existing().teacherId == request.auth.uid);
+      allow create: if isBetaTeacher()
+        && isValidId(questionId)
+        && isValidBankQuestion(incoming())
+        && (incoming().teacherId == request.auth.uid || isBetaAdmin())
+        && incoming().createdAt == request.time;
+      allow update: if isBetaTeacher()
+        && isValidId(questionId)
+        && isValidBankQuestion(incoming())
+        && (existing().teacherId == request.auth.uid || isBetaAdmin())
+        && incoming().teacherId == existing().teacherId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['questionText', 'questionType', 'options', 'correctAnswer', 'points', 'subject']);
+      allow delete: if isBetaTeacher()
+        && isValidId(questionId)
+        && (existing().teacherId == request.auth.uid || isBetaAdmin());
+    }
+
+    match /beta_quizzes/{quizId} {
+      allow get: if isValidId(quizId) && (
+        (isBetaTeacher() && (existing().teacherId == request.auth.uid || isBetaAdmin()))
+        || (isBetaStudent() && existing().teacherId == betaStudentTeacherId())
+      );
+      allow list: if (isBetaTeacher() && (isBetaAdmin() || existing().teacherId == request.auth.uid))
+        || (isBetaStudent() && existing().teacherId == betaStudentTeacherId());
+      allow create: if isBetaTeacher()
+        && isValidId(quizId)
+        && isValidQuiz(incoming())
+        && (incoming().teacherId == request.auth.uid || isBetaAdmin())
+        && incoming().createdAt == request.time;
+      allow update: if isBetaTeacher()
+        && isValidId(quizId)
+        && isValidQuiz(incoming())
+        && (existing().teacherId == request.auth.uid || isBetaAdmin())
+        && incoming().teacherId == existing().teacherId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'subject', 'description', 'startTime', 'endTime', 'durationMinutes',
+          'preventScreenshot', 'preventCopyPaste', 'showResultsImmediately',
+          'isPrivate', 'isRandomized', 'maxAttempts', 'maxWarnings', 'aiProctoringEnabled',
+          'cameraMicProctoringEnabled', 'entryBatchWindowSeconds', 'questionCount', 'totalPoints'
+        ]);
+      allow delete: if isBetaTeacher()
+        && isValidId(quizId)
+        && (existing().teacherId == request.auth.uid || isBetaAdmin());
+
+      match /questions/{questionId} {
+        allow get: if isValidId(quizId) && isValidId(questionId) && (
+          (isBetaTeacher() && (getBetaQuiz(quizId).teacherId == request.auth.uid || isBetaAdmin()))
+          || (isBetaStudent()
+            && getBetaQuiz(quizId).teacherId == betaStudentTeacherId()
+            && (!getBetaQuiz(quizId).isPrivate || exists(/databases/$(database)/documents/beta_quizzes/$(quizId)/assignments/$(request.auth.uid)))
+          )
+        );
+        allow list: if isValidId(quizId) && (
+          (isBetaTeacher() && (getBetaQuiz(quizId).teacherId == request.auth.uid || isBetaAdmin()))
+          || (isBetaStudent()
+            && getBetaQuiz(quizId).teacherId == betaStudentTeacherId()
+            && (!getBetaQuiz(quizId).isPrivate || exists(/databases/$(database)/documents/beta_quizzes/$(quizId)/assignments/$(request.auth.uid)))
+          )
+        );
+        allow create: if isBetaTeacher()
+          && isValidId(quizId)
+          && isValidId(questionId)
+          && isValidQuizQuestion(incoming())
+          && exists(/databases/$(database)/documents/beta_quizzes/$(quizId))
+          && (getBetaQuiz(quizId).teacherId == request.auth.uid || isBetaAdmin())
+          && incoming().teacherId == getBetaQuiz(quizId).teacherId;
+        allow update: if isBetaTeacher()
+          && isValidId(quizId)
+          && isValidId(questionId)
+          && isValidQuizQuestion(incoming())
+          && (getBetaQuiz(quizId).teacherId == request.auth.uid || isBetaAdmin())
+          && incoming().teacherId == existing().teacherId
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'sourceBankId', 'questionText', 'questionType', 'options',
+            'correctAnswer', 'points', 'subject', 'orderIndex'
+          ]);
+        allow delete: if isBetaTeacher()
+          && isValidId(quizId)
+          && isValidId(questionId)
+          && (getBetaQuiz(quizId).teacherId == request.auth.uid || isBetaAdmin());
+      }
+
+      match /assignments/{studentId} {
+        allow get: if isValidId(quizId) && isValidId(studentId) && (
+          (isBetaTeacher() && (getBetaQuiz(quizId).teacherId == request.auth.uid || isBetaAdmin()))
+          || (isBetaStudent() && request.auth.uid == studentId)
+        );
+        allow list: if isBetaTeacher() && isValidId(quizId) && (getBetaQuiz(quizId).teacherId == request.auth.uid || isBetaAdmin());
+        allow create: if isBetaTeacher()
+          && isValidId(quizId)
+          && isValidId(studentId)
+          && isValidQuizAssignment(incoming())
+          && exists(/databases/$(database)/documents/beta_quizzes/$(quizId))
+          && (getBetaQuiz(quizId).teacherId == request.auth.uid || isBetaAdmin())
+          && incoming().quizId == quizId
+          && incoming().studentId == studentId
+          && incoming().teacherId == getBetaQuiz(quizId).teacherId
+          && incoming().assignedAt == request.time;
+        allow delete: if isBetaTeacher()
+          && isValidId(quizId)
+          && isValidId(studentId)
+          && (getBetaQuiz(quizId).teacherId == request.auth.uid || isBetaAdmin());
+      }
+    }
+
+    match /beta_submissions/{submissionId} {
+      allow get: if isValidId(submissionId) && (
+        (isBetaTeacher() && (existing().teacherId == request.auth.uid || isBetaAdmin()))
+        || (isBetaStudent() && existing().studentId == request.auth.uid)
+      );
+      allow list: if (isBetaTeacher() && (isBetaAdmin() || existing().teacherId == request.auth.uid))
+        || (isBetaStudent() && existing().studentId == request.auth.uid);
+      allow create: if isValidId(submissionId)
+        && isValidSubmission(incoming())
+        && exists(/databases/$(database)/documents/beta_quizzes/$(incoming().quizId))
+        && incoming().teacherId == getBetaQuiz(incoming().quizId).teacherId
+        && incoming().startedAt == request.time
+        && (
+          (isBetaTeacher() && (incoming().teacherId == request.auth.uid || isBetaAdmin()))
+          || (
+            isBetaStudent()
+            && incoming().studentId == request.auth.uid
+            && incoming().teacherId == betaStudentTeacherId()
+            && incoming().status == 'in_progress'
+            && incoming().score == 0
+            && (!('extraChanceGranted' in incoming()) || incoming().extraChanceGranted == false)
+            && (!('extraChanceCount' in incoming()) || incoming().extraChanceCount == 0)
+            && (!getBetaQuiz(incoming().quizId).isPrivate || exists(/databases/$(database)/documents/beta_quizzes/$(incoming().quizId)/assignments/$(request.auth.uid)))
+          )
+        );
+      allow update: if isValidId(submissionId)
+        && isValidSubmission(incoming())
+        && incoming().quizId == existing().quizId
+        && incoming().teacherId == existing().teacherId
+        && incoming().studentId == existing().studentId
+        && incoming().startedAt == existing().startedAt
+        && (
+          (isBetaTeacher()
+            && (existing().teacherId == request.auth.uid || isBetaAdmin())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'score', 'status', 'disqualificationReason', 'completedAt',
+              'warningsCount', 'warningHistory', 'extraChanceCount', 'extraChanceGranted'
+            ])
+          )
+          || (
+            isBetaStudent()
+            && existing().studentId == request.auth.uid
+            && existing().status == 'in_progress'
+            && (
+              (
+                incoming().status == 'in_progress'
+                && incoming().diff(existing()).affectedKeys().hasOnly(['warningsCount', 'warningHistory'])
+              )
+              || (
+                incoming().status in ['completed', 'disqualified']
+                && incoming().completedAt == request.time
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'score', 'status', 'disqualificationReason', 'completedAt',
+                  'warningsCount', 'warningHistory'
+                ])
+              )
+            )
+          )
+        );
+      allow delete: if isBetaTeacher()
+        && isValidId(submissionId)
+        && (existing().teacherId == request.auth.uid || isBetaAdmin());
+
+      match /answers/{answerId} {
+        allow get: if isValidId(submissionId) && isValidId(answerId) && (
+          (isBetaTeacher() && (getBetaSubmission(submissionId).teacherId == request.auth.uid || isBetaAdmin()))
+          || (isBetaStudent() && getBetaSubmission(submissionId).studentId == request.auth.uid)
+        );
+        allow list: if isValidId(submissionId) && (
+          (isBetaTeacher() && (getBetaSubmission(submissionId).teacherId == request.auth.uid || isBetaAdmin()))
+          || (isBetaStudent() && getBetaSubmission(submissionId).studentId == request.auth.uid)
+        );
+        allow create: if isValidId(submissionId)
+          && isValidId(answerId)
+          && isValidStudentAnswer(incoming())
+          && exists(/databases/$(database)/documents/beta_submissions/$(submissionId))
+          && incoming().submissionId == submissionId
+          && (
+            (isBetaTeacher() && (getBetaSubmission(submissionId).teacherId == request.auth.uid || isBetaAdmin()))
+            || (isBetaStudent() && getBetaSubmission(submissionId).studentId == request.auth.uid)
+          );
+        allow update: if isBetaTeacher()
+          && isValidId(submissionId)
+          && isValidId(answerId)
+          && isValidStudentAnswer(incoming())
+          && (getBetaSubmission(submissionId).teacherId == request.auth.uid || isBetaAdmin())
+          && incoming().submissionId == existing().submissionId
+          && incoming().questionId == existing().questionId
+          && incoming().diff(existing()).affectedKeys().hasOnly(['isCorrect', 'pointsEarned']);
+        allow delete: if isBetaTeacher()
+          && isValidId(submissionId)
+          && isValidId(answerId)
+          && (getBetaSubmission(submissionId).teacherId == request.auth.uid || isBetaAdmin());
+      }
+    }
+
+    match /beta_settings/{teacherId} {
+      allow get: if isBetaTeacher() && isValidId(teacherId) && (request.auth.uid == teacherId || isBetaAdmin());
+      allow list: if false;
+      allow create, update: if isBetaTeacher()
+        && isValidId(teacherId)
+        && isValidTeacherSettings(incoming())
+        && (request.auth.uid == teacherId || isBetaAdmin())
+        && incoming().teacherId == teacherId
+        && incoming().updatedAt == request.time;
+      allow delete: if isBetaAdmin() && isValidId(teacherId);
+    }
+
+    match /beta_notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && (
+        (isBetaTeacher() && (existing().teacherId == request.auth.uid || isBetaAdmin()))
+        || (isBetaTeacher() && existing().targetTeacherKey in ['GLOBAL_ALL', 'GLOBAL_TEACHERS'])
+        || (isBetaStudent() && existing().targetTeacherKey in ['GLOBAL_ALL', 'GLOBAL_STUDENTS'])
+        || (
+          isBetaStudent()
+          && existing().teacherId == betaStudentTeacherId()
+          && (existing().targetType == 'all' || request.auth.uid in existing().targetStudentIds)
+        )
+      );
+      allow list: if (isBetaTeacher() && (isBetaAdmin() || existing().teacherId == request.auth.uid))
+        || (isBetaTeacher() && existing().targetTeacherKey in ['GLOBAL_ALL', 'GLOBAL_TEACHERS'])
+        || (isBetaStudent() && existing().targetTeacherKey == (betaStudentTeacherId() + '_all'))
+        || (isBetaStudent() && existing().targetTeacherKey in ['GLOBAL_ALL', 'GLOBAL_STUDENTS'])
+        || (isBetaStudent() && request.auth.uid in existing().targetStudentIds);
+      allow create: if isBetaTeacher()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && (incoming().teacherId == request.auth.uid || isBetaAdmin())
+        && incoming().createdAt == request.time
+        && (
+          (incoming().targetType == 'all' && incoming().targetTeacherKey == (incoming().teacherId + '_all'))
+          || (incoming().targetType == 'selected' && !('targetTeacherKey' in incoming()) && incoming().targetStudentIds.size() > 0)
+          || (isRootAdmin() && incoming().targetType == 'global_all' && incoming().targetTeacherKey == 'GLOBAL_ALL' && incoming().targetStudentIds.size() == 0)
+          || (isRootAdmin() && incoming().targetType == 'global_teachers' && incoming().targetTeacherKey == 'GLOBAL_TEACHERS' && incoming().targetStudentIds.size() == 0)
+          || (isRootAdmin() && incoming().targetType == 'global_students' && incoming().targetTeacherKey == 'GLOBAL_STUDENTS' && incoming().targetStudentIds.size() == 0)
+        );
+      allow delete: if isBetaTeacher()
+        && isValidId(notificationId)
+        && (
+          isRootAdmin()
+          || (existing().teacherId == request.auth.uid && existing().targetType in ['all', 'selected'])
+          || (isBetaAdmin() && existing().targetType in ['all', 'selected'])
+        );
+    }
+
+    match /beta_app_releases/{platform} {
+      allow get: if isSignedIn() && platform == 'android';
+      allow list: if isBetaAdmin();
+      allow create, update: if isBetaAdmin()
+        && platform == 'android'
+        && isValidAppRelease(incoming())
+        && incoming().platform == platform
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if isBetaAdmin() && platform == 'android';
+    }
   }
 }

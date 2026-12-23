@@ -22,7 +22,12 @@ import {
 } from './lib/capacitorBridge';
 import { checkLatestAndroidUpdate } from './lib/appUpdates';
 import { getApiBaseUrl, initNativeApiBaseUrl } from './lib/api';
-import { isStagingEnv } from './lib/firebase';
+import {
+  CHANNEL_META,
+  IS_BETA,
+  getChannelStorageItem,
+  setChannelStorageItem,
+} from './lib/channel';
 import {
   GraduationCap,
   Users,
@@ -50,7 +55,7 @@ export default function App() {
 
 function AppShell() {
   const [isDark, setIsDark] = useState<boolean>(() => {
-    const saved = localStorage.getItem('itqan_theme');
+    const saved = getChannelStorageItem('itqan_theme');
     return saved ? saved === 'dark' : true;
   });
   const [appVersion, setAppVersion] = useState<{ versionName: string; versionCode: number }>({
@@ -88,7 +93,7 @@ function AppShell() {
     } else {
       root.classList.remove('dark');
     }
-    localStorage.setItem('itqan_theme', isDark ? 'dark' : 'light');
+    setChannelStorageItem('itqan_theme', isDark ? 'dark' : 'light');
     initCapacitorShell(isDark);
   }, [isDark]);
 
@@ -158,17 +163,19 @@ function AppShell() {
       if (cancelled || !update) return;
 
       const seenKey = `itqan_notified_apk_v_${update.channel}`;
-      const lastNotified = Number(localStorage.getItem(seenKey) || 0);
+      const lastNotified = Number(getChannelStorageItem(seenKey) || 0);
       if (update.latestVersionCode > lastNotified) {
         const sent = await scheduleLocalNotification({
           id: 880000 + update.latestVersionCode,
-          title: `تحديث جديد لتطبيق إتقان (${update.latestVersionName})`,
+          title: IS_BETA
+            ? `تحديث جديد لنسخة البروفا (${update.latestVersionName})`
+            : `تحديث جديد لتطبيق إتقان (${update.latestVersionName})`,
           body: update.releaseNotes || 'اضغط هنا لتحميل أحدث نسخة من التطبيق وتثبيتها.',
           extra: { type: 'app_update', downloadUrl: update.apkDownloadUrl },
-          channelId: 'itqan_updates',
+          channelId: CHANNEL_META.notificationChannelId,
         });
         if (sent) {
-          localStorage.setItem(seenKey, String(update.latestVersionCode));
+          setChannelStorageItem(seenKey, String(update.latestVersionCode));
         }
       }
     };
@@ -227,6 +234,11 @@ function AppShell() {
                 <GraduationCap className="w-5 h-5" />
               </span>
               <span>إتقان</span>
+              {IS_BETA && (
+                <span className="px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-500/40 text-amber-600 dark:text-amber-300 text-[11px] font-bold tracking-wide leading-none">
+                  بروفا · BETA
+                </span>
+              )}
             </div>
 
             <nav className="hidden md:flex items-center gap-6 text-sm font-semibold text-slate-600 dark:text-slate-300">
@@ -301,10 +313,10 @@ function AppShell() {
           <span dir="ltr" className="font-mono tabular-nums">
             v{appVersion.versionName} ({appVersion.versionCode})
           </span>
-          {isStagingEnv && (
+          {IS_BETA && (
             <>
               <span aria-hidden="true">·</span>
-              <span className="text-amber-600 dark:text-amber-400">نسخة تجريبية (بروفا)</span>
+              <span className="text-amber-600 dark:text-amber-400">نسخة تجريبية (بروفا · BETA)</span>
             </>
           )}
         </footer>

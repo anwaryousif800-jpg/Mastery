@@ -25,9 +25,19 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class MainActivity extends BridgeActivity implements ModifiedMainActivityForSocialLoginPlugin {
-  private static final String UPDATES_CHANNEL_ID = "itqan_updates";
+  private static final String PROD_UPDATES_CHANNEL_ID = "itqan_updates";
+  private static final String BETA_UPDATES_CHANNEL_ID = "itqan_beta_updates";
   private static final int REQ_MEDIA_PERMS = 9042;
   private PermissionRequest pendingWebPermissionRequest = null;
+
+  private boolean isBetaBuild() {
+    String pkg = getPackageName();
+    return pkg.endsWith(".beta") || pkg.endsWith(".staging");
+  }
+
+  private String getUpdatesChannelId() {
+    return isBetaBuild() ? BETA_UPDATES_CHANNEL_ID : PROD_UPDATES_CHANNEL_ID;
+  }
 
   @Override
   protected void onCreate(Bundle savedInstanceState) {
@@ -133,9 +143,11 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
       try {
         NotificationManager manager = getSystemService(NotificationManager.class);
         if (manager == null) return;
+        String channelId = getUpdatesChannelId();
+        String channelName = isBetaBuild() ? "تحديثات وتنبيهات إتقان بروفا" : "تحديثات وتنبيهات إتقان";
         NotificationChannel channel = new NotificationChannel(
-          UPDATES_CHANNEL_ID,
-          "تحديثات وتنبيهات إتقان",
+          channelId,
+          channelName,
           NotificationManager.IMPORTANCE_HIGH
         );
         channel.setDescription("إشعارات التحديث التلقائي للتطبيق والتنبيهات الهامة");
@@ -156,9 +168,9 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
         FirebaseApp.initializeApp(this);
       }
       if (FirebaseApp.getApps(this).isEmpty()) return;
-      String topic = getPackageName().endsWith(".staging")
-        ? "itqan_updates_staging"
-        : "itqan_updates_prod";
+      String topic = isBetaBuild()
+        ? "itqan_beta_updates"
+        : "itqan_updates";
       FirebaseMessaging.getInstance().subscribeToTopic(topic);
     } catch (Throwable ignored) {
       // Do not crash if Firebase Messaging / google-services.json is not configured yet

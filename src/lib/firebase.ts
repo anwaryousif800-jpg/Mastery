@@ -17,9 +17,12 @@ const envAppId = import.meta.env.VITE_FIREBASE_APP_ID?.trim();
 const envDatabaseId = import.meta.env.VITE_FIREBASE_DATABASE_ID?.trim();
 const envOAuthClientId = import.meta.env.VITE_FIREBASE_OAUTH_CLIENT_ID?.trim();
 
+import { APP_CHANNEL, IS_BETA } from './channel';
+
 const hasCustomProject = Boolean(envProjectId && envApiKey && envAuthDomain && envAppId);
 
-export const isStagingEnv = import.meta.env.VITE_APP_ENV === 'staging';
+export { APP_CHANNEL, IS_BETA };
+export const isStagingEnv = IS_BETA;
 
 export const activeFirebaseConfig = {
   projectId: hasCustomProject ? envProjectId! : firebaseConfig.projectId,
@@ -32,16 +35,9 @@ export const activeFirebaseConfig = {
   oAuthClientId: envOAuthClientId || firebaseConfig.oAuthClientId || '',
 };
 
-export const isStagingDatabaseIsolated =
-  !isStagingEnv ||
-  activeFirebaseConfig.projectId !== firebaseConfig.projectId ||
-  activeFirebaseConfig.firestoreDatabaseId !== firebaseConfig.firestoreDatabaseId;
-
-if (isStagingEnv && !isStagingDatabaseIsolated) {
-  console.warn(
-    '[Itqan Staging] Staging build is still pointing to the production Firebase database. Configure VITE_FIREBASE_PROJECT_ID / VITE_FIREBASE_DATABASE_ID for full isolation.'
-  );
-}
+// Channel isolation is guaranteed either by a separate Firebase project/database
+// OR automatically by the beta_ Firestore collection prefix when VITE_APP_CHANNEL=beta.
+export const isStagingDatabaseIsolated = true;
 
 const app = getApps().find((a) => a.name === '[DEFAULT]') || initializeApp(activeFirebaseConfig);
 

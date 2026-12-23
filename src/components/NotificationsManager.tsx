@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
+import { setChannelStorageItem } from '../lib/channel';
 import {
   createAppNotification,
   deleteAppNotification,
@@ -68,7 +69,7 @@ export function NotificationsManager() {
       if (!skipSeedInbox) {
         const inboxIds = inboxList.map((n) => n.id);
         try {
-          localStorage.setItem(
+          setChannelStorageItem(
             `${TEACHER_SEEN_NOTIFS_KEY}_${teacherProfile.uid}`,
             JSON.stringify(inboxIds)
           );

@@ -10,7 +10,7 @@ def configuredAppId = project.hasProperty('appId') ? project.property('appId').t
 def configuredVersionCode = project.hasProperty('appVersionCode') ? project.property('appVersionCode').toInteger() : 1
 def configuredVersionName = project.hasProperty('appVersionName') ? project.property('appVersionName').toString() : "1.0.0"
 def stagingDebugKeystoreFile = file('staging-debug.p12')
-def useCommittedStagingKey = !keystorePropertiesFile.exists() && configuredAppId.endsWith('.staging') && stagingDebugKeystoreFile.exists()
+def useCommittedStagingKey = !keystorePropertiesFile.exists() && (configuredAppId.endsWith('.beta') || configuredAppId.endsWith('.staging')) && stagingDebugKeystoreFile.exists()
 
 android {
     namespace "com.itqan.exams"

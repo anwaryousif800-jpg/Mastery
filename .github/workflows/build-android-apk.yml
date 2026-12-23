@@ -3,8 +3,6 @@ name: Build Android APK & Publish Release
 on:
   push:
     branches: [main]
-    tags:
-      - 'v*'
     paths:
       - 'src/**'
       - 'public/**'
@@ -17,12 +15,12 @@ on:
   workflow_dispatch:
     inputs:
       environment:
-        description: 'بيئة البناء (staging لنسخة البروفا / production للنسخة الأصلية)'
+        description: 'قناة البناء (beta لنسخة البروفا / production للنسخة الأصلية)'
         required: true
-        default: 'staging'
+        default: 'beta'
         type: choice
         options:
-          - staging
+          - beta
           - production
       versionCode:
         description: 'رقم الإصدار البرمجي (اتركه فارغاً ليُرفع تلقائياً)'
@@ -59,15 +57,12 @@ jobs:
       - name: Determine release channel & version
         id: meta
         run: |
-          if [ "${{ github.event_name }}" = "push" ] && [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            TARGET_ENV="production"
-            RAW_TAG="${GITHUB_REF_NAME#v}"
-            VERSION_NAME="${RAW_TAG%%-*}"
-          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             TARGET_ENV="${{ inputs.environment }}"
             VERSION_NAME="${{ inputs.versionName }}"
           else
-            TARGET_ENV="staging"
+            # push على main يبني نسخة البروفا (beta) تلقائياً فقط؛ الإنتاج عبر workflow_dispatch يدوياً.
+            TARGET_ENV="beta"
             VERSION_NAME="1.0.0"
           fi
 
@@ -83,13 +78,13 @@ jobs:
             RELEASE_TAG="v${VERSION_NAME}-build.${VERSION_CODE}"
             RELEASE_NAME="إتقان ${VERSION_NAME} (إصدار ${VERSION_CODE})"
             IS_PRERELEASE="false"
-            FCM_TOPIC="itqan_updates_prod"
+            FCM_TOPIC="itqan_updates"
           else
-            APP_ID="com.itqan.exams.staging"
-            RELEASE_TAG="staging-v${VERSION_NAME}-${VERSION_CODE}"
-            RELEASE_NAME="إتقان تجريبي / بروفا ${VERSION_NAME} (#${VERSION_CODE})"
+            APP_ID="com.itqan.exams.beta"
+            RELEASE_TAG="beta-v${VERSION_NAME}-${VERSION_CODE}"
+            RELEASE_NAME="إتقان بروفا ${VERSION_NAME} (#${VERSION_CODE})"
             IS_PRERELEASE="true"
-            FCM_TOPIC="itqan_updates_staging"
+            FCM_TOPIC="itqan_beta_updates"
           fi
 
           echo "target_env=$TARGET_ENV" >> "$GITHUB_OUTPUT"
@@ -123,9 +118,9 @@ jobs:
           STAGING_GOOGLE_SERVICES_B64: ${{ secrets.ANDROID_STAGING_GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
           SELECTED=""
-          if [ "$TARGET_ENV" = "staging" ] && [ -n "$STAGING_GOOGLE_SERVICES_B64" ]; then
+          if [ "$TARGET_ENV" = "beta" ] && [ -n "$STAGING_GOOGLE_SERVICES_B64" ]; then
             SELECTED="$STAGING_GOOGLE_SERVICES_B64"
-            echo "Using isolated STAGING google-services.json"
+            echo "Using isolated BETA/STAGING google-services.json"
           elif [ -n "$PROD_GOOGLE_SERVICES_B64" ]; then
             SELECTED="$PROD_GOOGLE_SERVICES_B64"
             echo "Using ANDROID_GOOGLE_SERVICES_JSON_BASE64"
@@ -137,29 +132,35 @@ jobs:
       - name: Build web assets & sync Capacitor
         env:
           TARGET_ENV: ${{ steps.meta.outputs.target_env }}
-          VITE_APP_ENV: ${{ steps.meta.outputs.target_env }}
+          VITE_APP_CHANNEL: ${{ steps.meta.outputs.target_env }}
+          ITQAN_APP_CHANNEL: ${{ steps.meta.outputs.target_env }}
+          VITE_APP_ENV: ${{ steps.meta.outputs.target_env == 'beta' && 'staging' || 'production' }}
           VITE_API_BASE_URL: ${{ steps.meta.outputs.target_env == 'production' && vars.VITE_API_BASE_URL_PROD || vars.VITE_API_BASE_URL_STAGING }}
           VITE_APP_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
           VITE_APP_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
-          VITE_FIREBASE_PROJECT_ID: ${{ steps.meta.outputs.target_env == 'staging' && vars.STAGING_FIREBASE_PROJECT_ID || vars.PROD_FIREBASE_PROJECT_ID }}
-          VITE_FIREBASE_API_KEY: ${{ steps.meta.outputs.target_env == 'staging' && vars.STAGING_FIREBASE_API_KEY || vars.PROD_FIREBASE_API_KEY }}
-          VITE_FIREBASE_AUTH_DOMAIN: ${{ steps.meta.outputs.target_env == 'staging' && vars.STAGING_FIREBASE_AUTH_DOMAIN || vars.PROD_FIREBASE_AUTH_DOMAIN }}
-          VITE_FIREBASE_STORAGE_BUCKET: ${{ steps.meta.outputs.target_env == 'staging' && vars.STAGING_FIREBASE_STORAGE_BUCKET || vars.PROD_FIREBASE_STORAGE_BUCKET }}
-          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ steps.meta.outputs.target_env == 'staging' && vars.STAGING_FIREBASE_MESSAGING_SENDER_ID || vars.PROD_FIREBASE_MESSAGING_SENDER_ID }}
-          VITE_FIREBASE_APP_ID: ${{ steps.meta.outputs.target_env == 'staging' && vars.STAGING_FIREBASE_APP_ID || vars.PROD_FIREBASE_APP_ID }}
-          VITE_FIREBASE_DATABASE_ID: ${{ steps.meta.outputs.target_env == 'staging' && vars.STAGING_FIREBASE_DATABASE_ID || vars.PROD_FIREBASE_DATABASE_ID }}
-          VITE_FIREBASE_OAUTH_CLIENT_ID: ${{ steps.meta.outputs.target_env == 'staging' && vars.STAGING_FIREBASE_OAUTH_CLIENT_ID || vars.PROD_FIREBASE_OAUTH_CLIENT_ID }}
+          VITE_FIREBASE_PROJECT_ID: ${{ steps.meta.outputs.target_env == 'beta' && vars.STAGING_FIREBASE_PROJECT_ID || vars.PROD_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_API_KEY: ${{ steps.meta.outputs.target_env == 'beta' && vars.STAGING_FIREBASE_API_KEY || vars.PROD_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ steps.meta.outputs.target_env == 'beta' && vars.STAGING_FIREBASE_AUTH_DOMAIN || vars.PROD_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ steps.meta.outputs.target_env == 'beta' && vars.STAGING_FIREBASE_STORAGE_BUCKET || vars.PROD_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ steps.meta.outputs.target_env == 'beta' && vars.STAGING_FIREBASE_MESSAGING_SENDER_ID || vars.PROD_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ steps.meta.outputs.target_env == 'beta' && vars.STAGING_FIREBASE_APP_ID || vars.PROD_FIREBASE_APP_ID }}
+          VITE_FIREBASE_DATABASE_ID: ${{ steps.meta.outputs.target_env == 'beta' && vars.STAGING_FIREBASE_DATABASE_ID || vars.PROD_FIREBASE_DATABASE_ID }}
+          VITE_FIREBASE_OAUTH_CLIENT_ID: ${{ steps.meta.outputs.target_env == 'beta' && vars.STAGING_FIREBASE_OAUTH_CLIENT_ID || vars.PROD_FIREBASE_OAUTH_CLIENT_ID }}
         run: |
           if [ "$TARGET_ENV" = "production" ]; then
             echo "Syncing Capacitor for PRODUCTION (com.itqan.exams)"
             npm run cap:sync:prod
           else
-            echo "Syncing Capacitor for STAGING / PROVA (com.itqan.exams.staging)"
-            npm run cap:sync:staging
-            sed -i 's|<string name="app_name">.*</string>|<string name="app_name">إتقان (تجريبي)</string>|' android/app/src/main/res/values/strings.xml
-            sed -i 's|<string name="title_activity_main">.*</string>|<string name="title_activity_main">إتقان (تجريبي)</string>|' android/app/src/main/res/values/strings.xml
-            sed -i 's|<string name="package_name">.*</string>|<string name="package_name">com.itqan.exams.staging</string>|' android/app/src/main/res/values/strings.xml
-            sed -i 's|<string name="custom_url_scheme">.*</string>|<string name="custom_url_scheme">com.itqan.exams.staging</string>|' android/app/src/main/res/values/strings.xml
+            echo "Syncing Capacitor for BETA / PROVA (com.itqan.exams.beta)"
+            npm run cap:sync:beta
+            sed -i 's|<string name="app_name">.*</string>|<string name="app_name">إتقان بروفا</string>|' android/app/src/main/res/values/strings.xml
+            sed -i 's|<string name="title_activity_main">.*</string>|<string name="title_activity_main">إتقان بروفا</string>|' android/app/src/main/res/values/strings.xml
+            sed -i 's|<string name="package_name">.*</string>|<string name="package_name">com.itqan.exams.beta</string>|' android/app/src/main/res/values/strings.xml
+            sed -i 's|<string name="custom_url_scheme">.*</string>|<string name="custom_url_scheme">com.itqan.exams.beta</string>|' android/app/src/main/res/values/strings.xml
+            if [ -d "android/app/beta-res" ]; then
+              echo "Applying BETA ribbon launcher icons"
+              cp -r android/app/beta-res/* android/app/src/main/res/
+            fi
           fi
           if [ -n "${VITE_API_BASE_URL:-}" ]; then
             SAFE_API=$(printf '%s' "$VITE_API_BASE_URL" | sed 's|/|\\/|g')
@@ -193,12 +194,12 @@ jobs:
           KEY_ALIAS=""
           KEY_PASS=""
 
-          if [ "$TARGET_ENV" = "staging" ] && [ -n "$STAGING_KS_B64" ] && [ -n "$STAGING_KS_PASS" ] && [ -n "$STAGING_KEY_ALIAS" ] && [ -n "$STAGING_KEY_PASS" ]; then
+          if [ "$TARGET_ENV" = "beta" ] && [ -n "$STAGING_KS_B64" ] && [ -n "$STAGING_KS_PASS" ] && [ -n "$STAGING_KEY_ALIAS" ] && [ -n "$STAGING_KEY_PASS" ]; then
             KS_B64="$STAGING_KS_B64"
             KS_PASS="$STAGING_KS_PASS"
             KEY_ALIAS="$STAGING_KEY_ALIAS"
             KEY_PASS="$STAGING_KEY_PASS"
-            echo "Using dedicated persistent STAGING keystore."
+            echo "Using dedicated persistent BETA keystore."
           elif [ -n "$PROD_KS_B64" ] && [ -n "$PROD_KS_PASS" ] && [ -n "$PROD_KEY_ALIAS" ] && [ -n "$PROD_KEY_PASS" ]; then
             KS_B64="$PROD_KS_B64"
             KS_PASS="$PROD_KS_PASS"
@@ -218,10 +219,10 @@ jobs:
             echo "has_persistent_key=true" >> "$GITHUB_OUTPUT"
             echo "keystore_source=github-secret" >> "$GITHUB_OUTPUT"
             keytool -list -v -keystore android/app/itqan-release.jks -storepass "$KS_PASS" -alias "$KEY_ALIAS" > /tmp/cert_info.txt 2>&1 || true
-          elif [ "$TARGET_ENV" = "staging" ] && [ -f "android/app/staging-debug.p12" ]; then
+          elif [ "$TARGET_ENV" = "beta" ] && [ -f "android/app/staging-debug.p12" ]; then
             echo "has_persistent_key=false" >> "$GITHUB_OUTPUT"
-            echo "keystore_source=fixed-repo-staging-debug" >> "$GITHUB_OUTPUT"
-            echo "Using permanent fixed staging debug keystore: android/app/staging-debug.p12"
+            echo "keystore_source=fixed-repo-beta-debug" >> "$GITHUB_OUTPUT"
+            echo "Using permanent fixed beta debug keystore: android/app/staging-debug.p12"
             keytool -list -v -keystore android/app/staging-debug.p12 -storetype PKCS12 -storepass android -alias androiddebugkey > /tmp/cert_info.txt 2>&1 || true
           else
             echo "has_persistent_key=false" >> "$GITHUB_OUTPUT"
@@ -262,11 +263,11 @@ jobs:
             OUT_APK="itqan-${TARGET_ENV}-v${APP_VERSION_NAME}-${APP_VERSION_CODE}.apk"
             cp android/app/build/outputs/apk/debug/app-debug.apk "$OUT_APK"
             echo "APK_MODE=signed-persistent-debug" >> "$GITHUB_ENV"
-          elif [ "$TARGET_ENV" = "staging" ] && [ -f "android/app/staging-debug.p12" ]; then
+          elif [ "$TARGET_ENV" = "beta" ] && [ -f "android/app/staging-debug.p12" ]; then
             (cd android && ./gradlew assembleDebug -PappId="$APP_ID" -PappVersionCode="$APP_VERSION_CODE" -PappVersionName="$APP_VERSION_NAME" --no-daemon)
             OUT_APK="itqan-${TARGET_ENV}-v${APP_VERSION_NAME}-${APP_VERSION_CODE}.apk"
             cp android/app/build/outputs/apk/debug/app-debug.apk "$OUT_APK"
-            echo "APK_MODE=fixed-staging-debug" >> "$GITHUB_ENV"
+            echo "APK_MODE=fixed-beta-debug" >> "$GITHUB_ENV"
           else
             (cd android && ./gradlew assembleDebug -PappId="$APP_ID" -PappVersionCode="$APP_VERSION_CODE" -PappVersionName="$APP_VERSION_NAME" --no-daemon)
             OUT_APK="itqan-${TARGET_ENV}-v${APP_VERSION_NAME}-${APP_VERSION_CODE}.apk"
@@ -339,7 +340,7 @@ jobs:
         env:
           TARGET_ENV: ${{ steps.meta.outputs.target_env }}
           API_BASE: ${{ steps.meta.outputs.target_env == 'production' && vars.VITE_API_BASE_URL_PROD || vars.VITE_API_BASE_URL_STAGING }}
-          FCM_SERVICE_ACCOUNT_JSON: ${{ steps.meta.outputs.target_env == 'staging' && secrets.FIREBASE_STAGING_SERVICE_ACCOUNT_JSON || secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          FCM_SERVICE_ACCOUNT_JSON: ${{ steps.meta.outputs.target_env == 'beta' && secrets.FIREBASE_STAGING_SERVICE_ACCOUNT_JSON || secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
           FCM_TOPIC: ${{ steps.meta.outputs.fcm_topic }}
           FCM_TITLE: "تحديث جديد لتطبيق إتقان (${{ steps.meta.outputs.version_name }})"
           FCM_BODY: ${{ inputs.releaseNotes || 'اضغط هنا لتحميل أحدث نسخة من التطبيق وتثبيتها.' }}
@@ -362,9 +363,9 @@ jobs:
 
       - name: Write build summary with SHA-1 / SHA-256
         env:
-          HAS_API_BASE: ${{ (steps.meta.outputs.target_env == 'production' && vars.VITE_API_BASE_URL_PROD != '') || (steps.meta.outputs.target_env == 'staging' && vars.VITE_API_BASE_URL_STAGING != '') }}
-          HAS_GS_JSON: ${{ (steps.meta.outputs.target_env == 'production' && secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 != '') || (steps.meta.outputs.target_env == 'staging' && (secrets.ANDROID_STAGING_GOOGLE_SERVICES_JSON_BASE64 != '' || secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 != '')) }}
-          HAS_FCM_SA: ${{ (steps.meta.outputs.target_env == 'production' && secrets.FIREBASE_SERVICE_ACCOUNT_JSON != '') || (steps.meta.outputs.target_env == 'staging' && secrets.FIREBASE_STAGING_SERVICE_ACCOUNT_JSON != '') }}
+          HAS_API_BASE: ${{ (steps.meta.outputs.target_env == 'production' && vars.VITE_API_BASE_URL_PROD != '') || (steps.meta.outputs.target_env == 'beta' && vars.VITE_API_BASE_URL_STAGING != '') }}
+          HAS_GS_JSON: ${{ (steps.meta.outputs.target_env == 'production' && secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 != '') || (steps.meta.outputs.target_env == 'beta' && (secrets.ANDROID_STAGING_GOOGLE_SERVICES_JSON_BASE64 != '' || secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 != '')) }}
+          HAS_FCM_SA: ${{ (steps.meta.outputs.target_env == 'production' && secrets.FIREBASE_SERVICE_ACCOUNT_JSON != '') || (steps.meta.outputs.target_env == 'beta' && secrets.FIREBASE_STAGING_SERVICE_ACCOUNT_JSON != '') }}
         run: |
           {
             echo "### تم بناء تطبيق أندرويد (APK) ونشره في GitHub Releases"

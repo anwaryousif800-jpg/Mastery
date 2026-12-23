@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Routes, Route, Link, useNavigate, useParams, useLocation } from 'react-router-dom';
 import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { useAuth } from '../contexts/AuthContext';
+import { getChannelStorageItem, setChannelStorageItem } from '../lib/channel';
 import { db } from '../lib/firebase';
 import { scheduleLocalNotification, seedBackgroundSeenNotificationIds } from '../lib/capacitorBridge';
 import {
@@ -82,7 +83,7 @@ export function TeacherPortal() {
 
     const readIdSet = (key: string): Set<string> => {
       try {
-        const raw = localStorage.getItem(key);
+        const raw = getChannelStorageItem(key);
         const parsed = raw ? JSON.parse(raw) : [];
         return new Set(Array.isArray(parsed) ? parsed.map(String) : []);
       } catch {
@@ -91,11 +92,7 @@ export function TeacherPortal() {
     };
 
     const writeIdSet = (key: string, set: Set<string>) => {
-      try {
-        localStorage.setItem(key, JSON.stringify(Array.from(set).slice(-300)));
-      } catch {
-        // Ignore storage quota errors
-      }
+      setChannelStorageItem(key, JSON.stringify(Array.from(set).slice(-300)));
     };
 
     const itemsByKey = new Map<string, { id: string; title: string; body: string }>();

@@ -25,6 +25,7 @@ import {
   OperationType,
   buildStudentLoginEmail,
 } from '../lib/firebase';
+import { colName } from '../lib/channel';
 import { StudentAccount, TeacherInvite, TeacherProfile } from '../types';
 import {
   clearBackgroundNotificationSession,
@@ -67,13 +68,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   ): Promise<TeacherProfile | null> {
     const emailLower = (firebaseUser.email || '').trim().toLowerCase();
     const isRoot = emailLower === ROOT_ADMIN_EMAIL;
-    const teacherRef = doc(db, 'teachers', firebaseUser.uid);
+    const teacherRef = doc(db, colName('teachers'), firebaseUser.uid);
 
     let snap;
     try {
       snap = await getDoc(teacherRef);
     } catch (err) {
-      handleFirestoreError(err, OperationType.GET, `teachers/${firebaseUser.uid}`);
+      handleFirestoreError(err, OperationType.GET, `${colName('teachers')}/${firebaseUser.uid}`);
     }
 
     if (snap.exists()) {
@@ -121,7 +122,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (isRoot) {
       assignedRole = 'admin';
     } else {
-      const inviteRef = doc(db, 'approved_teachers', emailLower);
+      const inviteRef = doc(db, colName('approved_teachers'), emailLower);
       let inviteSnap;
       try {
         inviteSnap = await getDoc(inviteRef);
@@ -175,7 +176,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await setDoc(teacherRef, profilePayload);
     } catch (err) {
       await firebaseSignOut(auth);
-      handleFirestoreError(err, OperationType.CREATE, `teachers/${firebaseUser.uid}`);
+      handleFirestoreError(err, OperationType.CREATE, `${colName('teachers')}/${firebaseUser.uid}`);
     }
 
     const resolved: TeacherProfile = {
@@ -205,12 +206,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (isGoogle) {
       await resolveGoogleTeacher(firebaseUser, false);
     } else {
-      const studentRef = doc(db, 'students', firebaseUser.uid);
+      const studentRef = doc(db, colName('students'), firebaseUser.uid);
       let snap;
       try {
         snap = await getDoc(studentRef);
       } catch (err) {
-        handleFirestoreError(err, OperationType.GET, `students/${firebaseUser.uid}`);
+        handleFirestoreError(err, OperationType.GET, `${colName('students')}/${firebaseUser.uid}`);
       }
       if (snap.exists()) {
         const data = snap.data();
@@ -349,7 +350,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   ): Promise<StudentAccount> {
     const email = buildStudentLoginEmail(identifier);
     const cred = await signInWithEmailAndPassword(auth, email, password);
-    const studentRef = doc(db, 'students', cred.user.uid);
+    const studentRef = doc(db, colName('students'), cred.user.uid);
     const snap = await getDoc(studentRef);
     if (!snap.exists()) {
       await firebaseSignOut(auth);

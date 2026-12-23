@@ -2,6 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import {
+  CHANNEL_META,
+  IS_BETA,
+  getChannelStorageItem,
+  setChannelStorageItem,
+} from '../lib/channel';
+import {
   checkStudentQuizAssignment,
   fetchNotificationsForStudent,
   fetchQuizzesForStudent,
@@ -87,17 +93,19 @@ export function StudentPortal() {
       if (update) {
         setAndroidUpdate(update);
         const seenKey = `itqan_notified_apk_v_${update.channel}`;
-        const lastNotified = Number(localStorage.getItem(seenKey) || 0);
+        const lastNotified = Number(getChannelStorageItem(seenKey) || 0);
         if (update.latestVersionCode > lastNotified) {
           const sent = await scheduleLocalNotification({
             id: 880000 + update.latestVersionCode,
-            title: `تحديث جديد لتطبيق إتقان (${update.latestVersionName})`,
-            body: update.releaseNotes || 'اضغط لتحميل أحدث إصدار من التطبيق وتثبيته.',
+            title: IS_BETA
+              ? `تحديث جديد لنسخة البروفا (${update.latestVersionName})`
+              : `تحديث جديد لتطبيق إتقان (${update.latestVersionName})`,
+            body: update.releaseNotes || 'اضغط لتحميل أحدث إصدار من التطبيق وتثبيتها.',
             extra: { type: 'app_update', downloadUrl: update.apkDownloadUrl },
-            channelId: 'itqan_updates',
+            channelId: CHANNEL_META.notificationChannelId,
           });
           if (sent) {
-            localStorage.setItem(seenKey, String(update.latestVersionCode));
+            setChannelStorageItem(seenKey, String(update.latestVersionCode));
           }
         }
       } else {
@@ -139,7 +147,7 @@ export function StudentPortal() {
 
       let seenIds: string[] = [];
       try {
-        const raw = localStorage.getItem(`${SEEN_NOTIFS_KEY}_${studentUid}`);
+        const raw = getChannelStorageItem(`${SEEN_NOTIFS_KEY}_${studentUid}`);
         if (raw) seenIds = JSON.parse(raw);
       } catch {
         seenIds = [];
@@ -179,7 +187,7 @@ export function StudentPortal() {
       requestNotificationPermission().catch(() => {});
       const ids = notifications.map((n) => n.id);
       try {
-        localStorage.setItem(`${SEEN_NOTIFS_KEY}_${studentProfile.uid}`, JSON.stringify(ids));
+        setChannelStorageItem(`${SEEN_NOTIFS_KEY}_${studentProfile.uid}`, JSON.stringify(ids));
       } catch {
         // Ignore storage quota issues
       }
