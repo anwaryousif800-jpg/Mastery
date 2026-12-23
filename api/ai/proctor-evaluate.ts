@@ -42,7 +42,8 @@ async function verifyFirebaseIdToken(token: string): Promise<void> {
   };
   if (header.alg !== 'RS256' || !header.kid) throw new Error('INVALID_ALG');
   const now = Date.now();
-  if (!cachedCerts || now >= cachedCerts.expiresAt) {
+  const loadCerts = async (force = false) => {
+    if (!force && cachedCerts && now < cachedCerts.expiresAt) return cachedCerts.map;
     const resp = await fetch(GOOGLE_CERTS_URL);
     if (!resp.ok) throw new Error('CERT_FETCH_FAILED');
     const map = (await resp.json()) as Record<string, string>;
@@ -50,8 +51,14 @@ async function verifyFirebaseIdToken(token: string): Promise<void> {
     const match = cc.match(/max-age=(\d+)/i);
     const maxAgeMs = match ? Math.max(60, Number(match[1])) * 1000 : 3600_000;
     cachedCerts = { map, expiresAt: now + maxAgeMs };
+    return map;
+  };
+  let certs = await loadCerts(false);
+  let cert = certs[header.kid];
+  if (!cert) {
+    certs = await loadCerts(true);
+    cert = certs[header.kid];
   }
-  const cert = cachedCerts.map[header.kid];
   if (!cert) throw new Error('UNKNOWN_KID');
   const verifier = crypto.createVerify('RSA-SHA256');
   verifier.update(`${headerB64}.${payloadB64}`);
@@ -83,6 +90,12 @@ function isAllowedOrigin(origin: string | undefined): boolean {
   const allowed = new Set([...DEFAULT_ORIGINS, ...envOrigins]);
   if (allowed.has(origin)) return true;
   if (process.env.VERCEL_URL && origin === `https://${process.env.VERCEL_URL}`) return true;
+  if (
+    process.env.VERCEL_PROJECT_PRODUCTION_URL &&
+    origin === `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+  ) {
+    return true;
+  }
   return false;
 }
 
@@ -263,7 +276,7 @@ export default async function handler(req: ReqLike, res: ResLike) {
   try {
     const ai = new GoogleGenAI({
       apiKey: process.env.GEMINI_API_KEY,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' }, timeout: 15_000 },
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' }, timeout: 11_000 },
     });
 
     const prompt = `أنت مراقب امتحانات ذكي وعادل في منصة "إتقان". قيّم الحدث التالي وأصدر قراراً منظماً بصيغة JSON فقط.

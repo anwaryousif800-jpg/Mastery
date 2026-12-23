@@ -81,10 +81,10 @@ export function BackupManager() {
         setProgressLabel(label);
         setProgressPercent(pct);
       });
-      const filename = downloadBackupJson(payload);
+      const saved = await downloadBackupJson(payload);
       setLastBackup(getLastBackupMeta());
       const total = COLLECTION_KEYS.reduce((sum, key) => sum + (payload.counts[key] || 0), 0);
-      setSuccess(`تم إنشاء وتحميل النسخة الاحتياطية بنجاح (${filename}) بإجمالي ${total} سجل.`);
+      setSuccess(`${saved.message} (إجمالي ${total} سجل).`);
     } catch (err: unknown) {
       setError((err as Error)?.message || 'تعذر إنشاء النسخة الاحتياطية.');
     } finally {

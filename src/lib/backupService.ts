@@ -12,6 +12,7 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { colName, getChannelStorageItem, setChannelStorageItem } from './channel';
+import { saveExportedFile } from './fileDownload';
 import {
   BACKUP_FORMAT_ID,
   BACKUP_FORMAT_VERSION,
@@ -309,21 +310,18 @@ export async function createFullBackup(
   }
 }
 
-export function downloadBackupJson(payload: BackupPayload): string {
+export async function downloadBackupJson(payload: BackupPayload): Promise<{ filename: string; message: string }> {
   const now = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
   const filename = `itqan-backup-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}-${pad(now.getMinutes())}.json`;
 
   const json = JSON.stringify(payload, null, 2);
   const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  document.body.removeChild(anchor);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const saved = await saveExportedFile({
+    filename,
+    mimeType: 'application/json',
+    blob,
+  });
 
   const totalDocs = COLLECTION_KEYS.reduce((sum, key) => sum + (payload.counts[key] || 0), 0);
   saveLastBackupMeta({
@@ -333,7 +331,7 @@ export function downloadBackupJson(payload: BackupPayload): string {
     filename,
   });
 
-  return filename;
+  return { filename, message: saved.message };
 }
 
 export async function restoreBackupData(

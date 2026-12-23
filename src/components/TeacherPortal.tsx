@@ -5,6 +5,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { getChannelStorageItem, setChannelStorageItem } from '../lib/channel';
 import { db } from '../lib/firebase';
 import { scheduleLocalNotification, seedBackgroundSeenNotificationIds } from '../lib/capacitorBridge';
+import { saveExportedFile } from '../lib/fileDownload';
 import {
   batchResetSubmissions,
   bulkImportBankQuestions,
@@ -288,6 +289,8 @@ function Dashboard() {
   const [statusFilter, setStatusFilter] = useState<'all' | 'completed' | 'disqualified' | 'in_progress'>('all');
   const [subjectFilter, setSubjectFilter] = useState<string>('all');
   const [showOnlyRecent, setShowOnlyRecent] = useState(false);
+  const [exportingType, setExportingType] = useState<'pdf' | 'excel' | null>(null);
+  const [exportNotice, setExportNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
     if (teacherProfile) {
@@ -353,51 +356,103 @@ function Dashboard() {
     setSubmissions([]);
   }
 
-  function downloadPDF() {
+  async function downloadPDF() {
+    if (exportingType) return;
     const element = document.getElementById('submissions-report');
     if (!element) return;
 
-    const opt = {
-      margin: 10,
-      filename: `تقرير_نتائج_الطلاب_${format(new Date(), 'yyyy-MM-dd')}.pdf`,
-      image: { type: 'jpeg' as const, quality: 0.98 },
-      html2canvas: { scale: 2, useCORS: true, letterRendering: true },
-      jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' as const },
-    };
+    setExportNotice(null);
+    setExportingType('pdf');
+    const filename = `تقرير_نتائج_الطلاب_${format(new Date(), 'yyyy-MM-dd')}.pdf`;
+    const prevCssText = element.style.cssText;
 
-    element.style.display = 'block';
-    html2pdf()
-      .set(opt)
-      .from(element)
-      .save()
-      .then(() => {
-        element.style.display = 'none';
+    try {
+      // Force crisp A4 white light-mode layout offscreen so mobile widths and dark mode never break PDF output
+      element.style.display = 'block';
+      element.style.position = 'fixed';
+      element.style.top = '0';
+      element.style.left = '-9999px';
+      element.style.width = '794px';
+      element.style.backgroundColor = '#ffffff';
+      element.style.color = '#0f172a';
+      element.style.zIndex = '-1';
+
+      const opt = {
+        margin: 10,
+        filename,
+        image: { type: 'jpeg' as const, quality: 0.96 },
+        html2canvas: { scale: 2, useCORS: true, letterRendering: true, backgroundColor: '#ffffff' },
+        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' as const },
+      };
+
+      const pdfBlob = (await html2pdf().set(opt).from(element).outputPdf('blob')) as Blob;
+      const saved = await saveExportedFile({
+        filename,
+        mimeType: 'application/pdf',
+        blob: pdfBlob,
       });
+      setExportNotice({ type: 'success', text: saved.message });
+    } catch (err: unknown) {
+      setExportNotice({
+        type: 'error',
+        text: (err as Error)?.message || 'تعذر تصدير ملف PDF. يرجى المحاولة مرة أخرى.',
+      });
+    } finally {
+      element.style.cssText = prevCssText;
+      element.style.display = 'none';
+      setExportingType(null);
+    }
   }
 
-  function downloadExcel() {
-    const data = filteredSubmissions.map((sub, index) => ({
-      الترتيب: index + 1,
-      'اسم الطالب': sub.studentName,
-      الكود: sub.studentCode,
-      الاختبار: sub.quizTitle,
-      الدرجة: sub.score,
-      'الدرجة النهائية': sub.totalPoints,
-      الحالة:
-        sub.status === 'completed'
-          ? 'مكتمل'
-          : sub.status === 'disqualified'
-            ? 'مستبعد'
-            : 'قيد الحل',
-      'تاريخ البدء': sub.startedAt ? format(new Date(sub.startedAt), 'yyyy-MM-dd HH:mm:ss') : '-',
-      'تاريخ الانتهاء': sub.completedAt ? format(new Date(sub.completedAt), 'yyyy-MM-dd HH:mm:ss') : '-',
-      'سبب الاستبعاد': sub.disqualificationReason || '-',
-    }));
+  async function downloadExcel() {
+    if (exportingType) return;
+    setExportNotice(null);
+    setExportingType('excel');
+    const filename = `تقرير_نتائج_الطلاب_${format(new Date(), 'yyyy-MM-dd')}.xlsx`;
 
-    const worksheet = XLSX.utils.json_to_sheet(data);
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, 'نتائج الطلاب');
-    XLSX.writeFile(workbook, `تقرير_نتائج_الطلاب_${format(new Date(), 'yyyy-MM-dd')}.xlsx`);
+    try {
+      const data = filteredSubmissions.map((sub, index) => ({
+        الترتيب: index + 1,
+        'اسم الطالب': sub.studentName,
+        الكود: sub.studentCode,
+        الاختبار: sub.quizTitle,
+        الدرجة: sub.score,
+        'الدرجة النهائية': sub.totalPoints,
+        الحالة:
+          sub.status === 'completed'
+            ? 'مكتمل'
+            : sub.status === 'disqualified'
+              ? 'مستبعد'
+              : 'قيد الحل',
+        'تاريخ البدء': sub.startedAt ? format(new Date(sub.startedAt), 'yyyy-MM-dd HH:mm:ss') : '-',
+        'تاريخ الانتهاء': sub.completedAt ? format(new Date(sub.completedAt), 'yyyy-MM-dd HH:mm:ss') : '-',
+        'سبب الاستبعاد': sub.disqualificationReason || '-',
+      }));
+
+      const worksheet = XLSX.utils.json_to_sheet(data);
+      const workbook = XLSX.utils.book_new();
+      if (!workbook.Workbook) workbook.Workbook = {};
+      workbook.Workbook.Views = [{ RTL: true }];
+      XLSX.utils.book_append_sheet(workbook, worksheet, 'نتائج الطلاب');
+
+      const wbArray = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer;
+      const excelBlob = new Blob([wbArray], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
+      const saved = await saveExportedFile({
+        filename,
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        blob: excelBlob,
+      });
+      setExportNotice({ type: 'success', text: saved.message });
+    } catch (err: unknown) {
+      setExportNotice({
+        type: 'error',
+        text: (err as Error)?.message || 'تعذر تصدير ملف Excel. يرجى المحاولة مرة أخرى.',
+      });
+    } finally {
+      setExportingType(null);
+    }
   }
 
   if (loading) {
@@ -421,19 +476,21 @@ function Dashboard() {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={downloadPDF}
-              className="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold flex items-center gap-2 transition-colors whitespace-nowrap"
+              disabled={exportingType !== null}
+              onClick={() => void downloadPDF()}
+              className="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold flex items-center gap-2 transition-colors whitespace-nowrap disabled:opacity-50"
             >
               <FileDown className="w-4 h-4" />
-              تصدير PDF
+              {exportingType === 'pdf' ? 'جاري تجهيز PDF...' : 'تصدير PDF'}
             </button>
             <button
               type="button"
-              onClick={downloadExcel}
-              className="px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold flex items-center gap-2 transition-colors whitespace-nowrap"
+              disabled={exportingType !== null}
+              onClick={() => void downloadExcel()}
+              className="px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold flex items-center gap-2 transition-colors whitespace-nowrap disabled:opacity-50"
             >
               <FileDown className="w-4 h-4" />
-              تصدير Excel
+              {exportingType === 'excel' ? 'جاري تجهيز Excel...' : 'تصدير Excel'}
             </button>
             <button
               type="button"
@@ -444,6 +501,18 @@ function Dashboard() {
             </button>
           </div>
         </div>
+
+        {exportNotice && (
+          <div
+            className={`px-4 py-3 rounded-2xl text-xs font-bold border ${
+              exportNotice.type === 'success'
+                ? 'bg-teal-500/10 border-teal-500/25 text-teal-700 dark:text-teal-300'
+                : 'bg-red-500/10 border-red-500/25 text-red-600 dark:text-red-400'
+            }`}
+          >
+            {exportNotice.text}
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-3 pt-4 border-t border-slate-200/70 dark:border-white/[0.08]">
           <div className="relative flex-1 min-w-[200px]">

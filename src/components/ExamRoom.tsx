@@ -475,10 +475,13 @@ export function ExamRoom() {
     lastMediaCheckAtRef.current = now;
     setProctorStatus('checking');
     const reportedMicLevel = Math.max(micLevelRef.current, peakLevelOverride || 0);
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 20_000);
     try {
       const token = await auth.currentUser.getIdToken();
       const resp = await fetch(await resolveApiUrl('/api/ai/media-proctor-check'), {
         method: 'POST',
+        signal: controller.signal,
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
@@ -492,9 +495,31 @@ export function ExamRoom() {
           maxWarnings: Math.max(1, Math.min(10, Math.round(q.maxWarnings ?? 3))),
         }),
       });
+      const contentType = resp.headers.get('content-type') || '';
+      const isJson = contentType.includes('application/json');
       if (!resp.ok) {
+        let serverMsg = '';
+        if (isJson) {
+          const errPayload = (await resp.json().catch(() => null)) as { error?: unknown } | null;
+          if (typeof errPayload?.error === 'string') serverMsg = errPayload.error;
+        }
         setProctorStatus('error');
-        setProctorErrorText(`تعذر فحص المراقبة (${resp.status})`);
+        if (resp.status === 401) {
+          setProctorErrorText('انتهت جلسة الدخول — يرجى إعادة تسجيل الدخول');
+        } else if (resp.status === 429) {
+          setProctorErrorText('ضغط مؤقت على خادم المراقبة — سيُعاد الفحص تلقائياً');
+        } else if (resp.status === 404) {
+          setProctorErrorText('خدمة المراقبة غير منشورة على الخادم (404)');
+        } else if (resp.status >= 500 && !isJson) {
+          setProctorErrorText('خادم المراقبة غير محدّث أو يعاني من خطأ مؤقت (500)');
+        } else {
+          setProctorErrorText(serverMsg || `تعذر فحص المراقبة (${resp.status})`);
+        }
+        return;
+      }
+      if (!isJson) {
+        setProctorStatus('error');
+        setProctorErrorText('استجابة غير متوقعة من خادم المراقبة');
         return;
       }
       const result = (await resp.json()) as MediaProctorResult;
@@ -538,10 +563,15 @@ export function ExamRoom() {
           recordSubmissionWarning(subId, nextCount, updatedHistory).catch(() => {});
         }
       }
-    } catch {
+    } catch (err: unknown) {
       setProctorStatus('error');
-      setProctorErrorText('تعذر الاتصال بخادم المراقبة');
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        setProctorErrorText('تأخر رد خادم المراقبة — سيُعاد الفحص تلقائياً');
+      } else {
+        setProctorErrorText('تعذر الاتصال بخادم المراقبة (تحقق من الإنترنت أو تحديث الخادم)');
+      }
     } finally {
+      window.clearTimeout(timeoutId);
       mediaCheckInFlightRef.current = false;
     }
   }
