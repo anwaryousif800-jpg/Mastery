@@ -157,7 +157,7 @@ service cloud.firestore {
         && (!('description' in data) || (data.description is string && data.description.size() <= 1000))
         && data.startTime is string && data.startTime.size() >= 1 && data.startTime.size() <= 64
         && data.endTime is string && data.endTime.size() >= 1 && data.endTime.size() <= 64
-        && data.durationMinutes is number && data.durationMinutes >= 1 && data.durationMinutes <= 1440
+        && data.durationMinutes is number && data.durationMinutes >= 0.25 && data.durationMinutes <= 1440
         && data.preventScreenshot is bool
         && data.preventCopyPaste is bool
         && data.showResultsImmediately is bool

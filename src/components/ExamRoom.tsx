@@ -104,9 +104,11 @@ export function ExamRoom() {
   const micIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const snapshotIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const loudStreakMsRef = useRef(0);
+  const peakMicLevelRef = useRef(0);
   const lastMediaCheckAtRef = useRef(0);
   const mediaCheckInFlightRef = useRef(false);
   const micLevelRef = useRef(0);
+  const examEndsAtRef = useRef<number | null>(null);
 
   useEffect(() => {
     isDisqualifiedRef.current = isDisqualified;
@@ -139,6 +141,16 @@ export function ExamRoom() {
     try {
       const quizData = await retryWithBackoff(() => fetchQuizById(quizId), 2);
       if (!quizData) throw new Error('الاختبار غير موجود.');
+
+      const nowMs = Date.now();
+      const startMs = new Date(quizData.startTime).getTime();
+      const endMs = new Date(quizData.endTime).getTime();
+      if (!isNaN(startMs) && nowMs < startMs) {
+        throw new Error('لم يبدأ وقت هذا الاختبار بعد.');
+      }
+      if (!isNaN(endMs) && nowMs > endMs) {
+        throw new Error('انتهى الوقت المحدد لدخول هذا الاختبار.');
+      }
 
       if (quizData.isPrivate) {
         const assigned = await checkStudentQuizAssignment(quizId, studentProfile.uid);
@@ -232,7 +244,12 @@ export function ExamRoom() {
       setQuiz(quizData);
       quizRef.current = quizData;
       setQuestions(finalQuestions);
-      setTimeLeft(quizData.durationMinutes * 60);
+      const durationSecs = Math.max(15, Math.round((Number(quizData.durationMinutes) || 1) * 60));
+      const quizEndMs = new Date(quizData.endTime).getTime();
+      const secsUntilWindowEnd = !isNaN(quizEndMs)
+        ? Math.max(1, Math.floor((quizEndMs - Date.now()) / 1000))
+        : durationSecs;
+      setTimeLeft(Math.min(durationSecs, secsUntilWindowEnd));
 
       if (quizData.cameraMicProctoringEnabled && !mediaStreamRef.current) {
         setMediaConsentRequired(true);
@@ -281,6 +298,11 @@ export function ExamRoom() {
     setSubmissionId(newSubId);
     submissionIdRef.current = newSubId;
     sessionStorage.setItem(`active_sub_${quizId}`, newSubId);
+    const durationSecs = Math.max(15, Math.round((Number(quizData.durationMinutes) || 1) * 60));
+    const windowEndMs = new Date(quizData.endTime).getTime();
+    const byDuration = Date.now() + durationSecs * 1000;
+    examEndsAtRef.current = !isNaN(windowEndMs) ? Math.min(byDuration, windowEndMs) : byDuration;
+    setTimeLeft(Math.max(1, Math.ceil((examEndsAtRef.current - Date.now()) / 1000)));
     setIsPreparing(false);
   }
 
@@ -332,6 +354,9 @@ export function ExamRoom() {
         if (AudioCtx) {
           const ctx = new AudioCtx();
           audioCtxRef.current = ctx;
+          if (ctx.state === 'suspended') {
+            await ctx.resume().catch(() => {});
+          }
           const src = ctx.createMediaStreamSource(stream);
           const analyser = ctx.createAnalyser();
           analyser.fftSize = 256;
@@ -340,6 +365,9 @@ export function ExamRoom() {
 
           micIntervalRef.current = setInterval(() => {
             if (isSubmittedRef.current || isDisqualifiedRef.current) return;
+            if (ctx.state === 'suspended') {
+              ctx.resume().catch(() => {});
+            }
             analyser.getByteTimeDomainData(buffer);
             let sumSq = 0;
             for (let i = 0; i < buffer.length; i++) {
@@ -347,20 +375,24 @@ export function ExamRoom() {
               sumSq += v * v;
             }
             const rms = Math.sqrt(sumSq / buffer.length);
-            const scaled = Math.min(100, Math.round(rms * 260));
+            const scaled = Math.min(100, Math.round(rms * 380));
             micLevelRef.current = scaled;
             setMicLevel(scaled);
 
-            if (scaled >= 32) {
-              loudStreakMsRef.current += 350;
-              if (loudStreakMsRef.current >= 2200) {
+            if (scaled >= 16) {
+              peakMicLevelRef.current = Math.max(peakMicLevelRef.current, scaled);
+              loudStreakMsRef.current += 250;
+              if (loudStreakMsRef.current >= 900) {
+                const peak = peakMicLevelRef.current;
                 loudStreakMsRef.current = 0;
-                void runMediaProctorCheck(true);
+                peakMicLevelRef.current = 0;
+                void runMediaProctorCheck(true, peak);
               }
             } else {
-              loudStreakMsRef.current = Math.max(0, loudStreakMsRef.current - 250);
+              loudStreakMsRef.current = Math.max(0, loudStreakMsRef.current - 150);
+              if (loudStreakMsRef.current === 0) peakMicLevelRef.current = 0;
             }
-          }, 350);
+          }, 250);
         }
       } catch {
         // Keep camera active even if Web Audio API analyser is unavailable
@@ -370,14 +402,14 @@ export function ExamRoom() {
         await finalizeExamStart(quizRef.current, questions);
       }
 
-      // Start periodic AI camera snapshot inspection every 25s
+      // Start responsive AI camera snapshot inspection every 10s (first check after 4s)
       if (snapshotIntervalRef.current) clearInterval(snapshotIntervalRef.current);
       snapshotIntervalRef.current = setInterval(() => {
         void runMediaProctorCheck(false);
-      }, 25_000);
+      }, 10_000);
       setTimeout(() => {
         void runMediaProctorCheck(false);
-      }, 8_000);
+      }, 4_000);
     } catch (err: unknown) {
       stopMediaProctoring();
       const errName = err instanceof Error ? err.name : '';
@@ -402,26 +434,27 @@ export function ExamRoom() {
     }
   }, [mediaReady, mediaConsentRequired, loading]);
 
-  async function runMediaProctorCheck(micSpeechDetected: boolean) {
+  async function runMediaProctorCheck(micSpeechDetected: boolean, peakLevelOverride?: number) {
     const q = quizRef.current;
     if (!q?.cameraMicProctoringEnabled) return;
     if (!mediaStreamRef.current || !auth.currentUser) return;
     if (isSubmittedRef.current || isDisqualifiedRef.current) return;
     if (mediaCheckInFlightRef.current) return;
     const now = Date.now();
-    if (now - lastMediaCheckAtRef.current < 12_000) return;
+    const minCooldownMs = micSpeechDetected ? 6_000 : 9_000;
+    if (now - lastMediaCheckAtRef.current < minCooldownMs) return;
 
     const video = previewVideoRef.current;
     let imageBase64 = '';
     if (video && video.readyState >= 2 && video.videoWidth > 0) {
       try {
         const canvas = document.createElement('canvas');
-        canvas.width = 320;
-        canvas.height = Math.max(180, Math.round((video.videoHeight / video.videoWidth) * 320));
+        canvas.width = 480;
+        canvas.height = Math.max(270, Math.round((video.videoHeight / video.videoWidth) * 480));
         const ctx = canvas.getContext('2d');
         if (ctx) {
           ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-          imageBase64 = canvas.toDataURL('image/jpeg', 0.55);
+          imageBase64 = canvas.toDataURL('image/jpeg', 0.65);
         }
       } catch {
         // Ignore transient canvas capture failures
@@ -432,6 +465,7 @@ export function ExamRoom() {
 
     mediaCheckInFlightRef.current = true;
     lastMediaCheckAtRef.current = now;
+    const reportedMicLevel = Math.max(micLevelRef.current, peakLevelOverride || 0);
     try {
       const token = await auth.currentUser.getIdToken();
       const resp = await fetch(await resolveApiUrl('/api/ai/media-proctor-check'), {
@@ -444,7 +478,7 @@ export function ExamRoom() {
           imageBase64,
           mimeType: 'image/jpeg',
           micSpeechDetected,
-          micLevel: micLevelRef.current,
+          micLevel: reportedMicLevel,
           warningsUsed: warningsUsedRef.current,
           maxWarnings: Math.max(1, Math.min(10, Math.round(q.maxWarnings ?? 3))),
         }),
@@ -776,18 +810,31 @@ export function ExamRoom() {
   }
 
   useEffect(() => {
-    if (timeLeft <= 0 || isSubmitted || isDisqualified || mediaConsentRequired) return;
-    const timer = setInterval(() => {
-      setTimeLeft((prev) => {
-        if (prev <= 1) {
-          submitExam();
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
+    if (!quiz || loading || isPreparing || mediaConsentRequired || isSubmitted || isDisqualified) {
+      return;
+    }
+
+    if (!examEndsAtRef.current) {
+      const durationSecs = Math.max(15, Math.round((Number(quiz.durationMinutes) || 1) * 60));
+      const windowEndMs = new Date(quiz.endTime).getTime();
+      const byDuration = Date.now() + durationSecs * 1000;
+      examEndsAtRef.current = !isNaN(windowEndMs) ? Math.min(byDuration, windowEndMs) : byDuration;
+    }
+
+    const updateRemaining = () => {
+      const deadline = examEndsAtRef.current;
+      if (!deadline || isSubmittedRef.current || isDisqualifiedRef.current) return;
+      const remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      setTimeLeft(remaining);
+      if (remaining <= 0) {
+        void submitExam();
+      }
+    };
+
+    updateRemaining();
+    const timer = setInterval(updateRemaining, 250);
     return () => clearInterval(timer);
-  }, [timeLeft, isSubmitted, isDisqualified]);
+  }, [quiz, loading, isPreparing, mediaConsentRequired, isSubmitted, isDisqualified]);
 
   async function submitExam() {
     if (isSubmitted || isDisqualified || isSubmittedRef.current) return;
@@ -1040,7 +1087,15 @@ export function ExamRoom() {
       {/* Sticky Exam Bar */}
       <div className="glass-panel rounded-2xl p-4 flex items-center justify-between gap-3 sticky top-3 z-40">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="flex items-center gap-2 bg-sky-600 text-white px-4 py-2 rounded-xl font-mono tabular-nums font-bold shrink-0">
+          <div
+            className={`flex items-center gap-2 text-white px-4 py-2 rounded-xl font-mono tabular-nums font-bold shrink-0 transition-colors ${
+              timeLeft <= 15
+                ? 'bg-red-600 animate-pulse'
+                : timeLeft <= 30
+                  ? 'bg-amber-600'
+                  : 'bg-sky-600'
+            }`}
+          >
             <Timer className="w-4 h-4" />
             <span>{formatTime(timeLeft)}</span>
           </div>
@@ -1116,11 +1171,16 @@ export function ExamRoom() {
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0 pl-1">
-            <Mic className={`w-4 h-4 ${micLevel >= 32 ? 'text-amber-500' : 'text-teal-500'}`} />
+            {micLevel >= 16 && (
+              <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400">
+                رُصد صوت
+              </span>
+            )}
+            <Mic className={`w-4 h-4 ${micLevel >= 16 ? 'text-amber-500 animate-pulse' : 'text-teal-500'}`} />
             <div className="w-14 h-2 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
               <div
                 className={`h-full transition-all duration-150 ${
-                  micLevel >= 32 ? 'bg-amber-500' : 'bg-teal-500'
+                  micLevel >= 16 ? 'bg-amber-500' : 'bg-teal-500'
                 }`}
                 style={{ width: `${Math.max(4, micLevel)}%` }}
               />

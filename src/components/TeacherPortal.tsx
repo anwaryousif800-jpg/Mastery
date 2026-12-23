@@ -25,7 +25,7 @@ import {
   updateSubmissionStatus,
 } from '../lib/firestoreService';
 import { BankQuestion, QuestionType, Quiz, StudentAccount, Submission } from '../types';
-import { formatArabicDateTime, toLocalISO } from '../lib/utils';
+import { formatArabicDateTime, formatDurationArabic, toLocalISO } from '../lib/utils';
 import { format } from 'date-fns';
 import { ar } from 'date-fns/locale';
 // @ts-ignore
@@ -786,9 +786,11 @@ function QuizList() {
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                <span>المدة: {quiz.durationMinutes} دقيقة</span>
+                <span>المدة: {formatDurationArabic(quiz.durationMinutes)}</span>
                 <span aria-hidden="true">·</span>
                 <span>يبدأ: {formatArabicDateTime(quiz.startTime)}</span>
+                <span aria-hidden="true">·</span>
+                <span>يُغلق: {formatArabicDateTime(quiz.endTime)}</span>
                 <span aria-hidden="true">·</span>
                 <span>{quiz.questionCount || 0} سؤال</span>
                 <span aria-hidden="true">·</span>
@@ -845,6 +847,8 @@ function QuizForm() {
   const [startTime, setStartTime] = useState('');
   const [endTime, setEndTime] = useState('');
   const [duration, setDuration] = useState(30);
+  const [durationUnit, setDurationUnit] = useState<'minutes' | 'seconds'>('minutes');
+  const [formError, setFormError] = useState('');
   const [questions, setQuestions] = useState<BankQuestion[]>([]);
   const [preventScreenshot, setPreventScreenshot] = useState(true);
   const [preventCopyPaste, setPreventCopyPaste] = useState(true);
@@ -909,7 +913,13 @@ function QuizForm() {
           setSubject(quiz.subject || 'عام');
           setStartTime(toLocalISO(quiz.startTime));
           setEndTime(toLocalISO(quiz.endTime));
-          setDuration(quiz.durationMinutes);
+          if (quiz.durationMinutes > 0 && quiz.durationMinutes < 1) {
+            setDurationUnit('seconds');
+            setDuration(Math.max(15, Math.round(quiz.durationMinutes * 60)));
+          } else {
+            setDurationUnit('minutes');
+            setDuration(quiz.durationMinutes);
+          }
           setPreventScreenshot(quiz.preventScreenshot);
           setPreventCopyPaste(quiz.preventCopyPaste);
           setShowResultsImmediately(quiz.showResultsImmediately);
@@ -935,6 +945,12 @@ function QuizForm() {
           );
         }
       } else {
+        const now = new Date();
+        const tomorrow = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+        setStartTime(toLocalISO(now));
+        setEndTime(toLocalISO(tomorrow));
+        setDurationUnit('minutes');
+        setDuration(30);
         setPreventScreenshot(settings.defaultPreventScreenshot);
         setPreventCopyPaste(settings.defaultPreventCopyPaste);
         setShowResultsImmediately(settings.defaultShowResults);
@@ -993,6 +1009,29 @@ function QuizForm() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!teacherProfile) return;
+    setFormError('');
+
+    const parsedStart = new Date(startTime);
+    const parsedEnd = new Date(endTime);
+    if (isNaN(parsedStart.getTime()) || isNaN(parsedEnd.getTime())) {
+      setFormError('يرجى تحديد تاريخ ووقت البداية والنهاية بشكل صحيح.');
+      return;
+    }
+    if (parsedEnd.getTime() <= parsedStart.getTime()) {
+      setFormError('وقت نهاية الاختبار يجب أن يكون بعد وقت البداية.');
+      return;
+    }
+
+    const durationMinutes =
+      durationUnit === 'seconds'
+        ? Math.round((Math.max(15, Number(duration) || 30) / 60) * 1000) / 1000
+        : Math.max(1, Number(duration) || 1);
+
+    if (durationMinutes < 0.25 || durationMinutes > 1440) {
+      setFormError('مدة الاختبار يجب أن تكون بين 15 ثانية و 1440 دقيقة (24 ساعة).');
+      return;
+    }
+
     setSaving(true);
     try {
       await saveQuizWithDetails({
@@ -1000,9 +1039,9 @@ function QuizForm() {
         teacherId: teacherProfile.uid,
         title,
         subject,
-        startTime: new Date(startTime).toISOString(),
-        endTime: new Date(endTime).toISOString(),
-        durationMinutes: duration,
+        startTime: parsedStart.toISOString(),
+        endTime: parsedEnd.toISOString(),
+        durationMinutes,
         preventScreenshot,
         preventCopyPaste,
         showResultsImmediately,
@@ -1018,7 +1057,7 @@ function QuizForm() {
       });
       navigate('/teacher/quizzes');
     } catch (err: unknown) {
-      alert('حدث خطأ أثناء حفظ الاختبار: ' + ((err as Error)?.message || 'حاول مجدداً'));
+      setFormError('حدث خطأ أثناء حفظ الاختبار: ' + ((err as Error)?.message || 'حاول مجدداً'));
     } finally {
       setSaving(false);
     }
@@ -1047,6 +1086,12 @@ function QuizForm() {
           <h2 className="text-xl font-extrabold border-b border-slate-200/70 dark:border-white/[0.10] pb-4 text-slate-900 dark:text-white">
             {id ? 'تعديل الاختبار' : 'إعدادات الاختبار الجديد'}
           </h2>
+
+          {formError && (
+            <div className="bg-red-500/10 border border-red-500/25 text-red-600 dark:text-red-400 p-4 rounded-2xl text-sm font-semibold">
+              {formError}
+            </div>
+          )}
 
           <div className="grid md:grid-cols-2 gap-5">
             <div className="space-y-1.5">
@@ -1086,16 +1131,41 @@ function QuizForm() {
             <div className="space-y-1.5">
               <label className="flex items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
                 <Clock className="w-4 h-4 text-sky-500" />
-                مدة الاختبار (بالدقائق)
+                مدة الاختبار ({durationUnit === 'seconds' ? 'بالثواني — أقل حد 15 ثانية' : 'بالدقائق'})
               </label>
-              <input
-                type="number"
-                required
-                min={1}
-                value={isNaN(duration) ? '' : duration}
-                onChange={(e) => setDuration(Math.max(1, parseInt(e.target.value, 10) || 1))}
-                className="glass-input px-4 py-3 rounded-xl text-sm font-mono tabular-nums"
-              />
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  required
+                  min={durationUnit === 'seconds' ? 15 : 1}
+                  max={durationUnit === 'seconds' ? 3600 : 1440}
+                  value={isNaN(duration) ? '' : duration}
+                  onChange={(e) => {
+                    const parsed = parseInt(e.target.value, 10);
+                    setDuration(Number.isNaN(parsed) ? NaN : parsed);
+                  }}
+                  className="glass-input flex-1 px-4 py-3 rounded-xl text-sm font-mono tabular-nums"
+                />
+                <select
+                  value={durationUnit}
+                  onChange={(e) => {
+                    const nextUnit = e.target.value === 'seconds' ? 'seconds' : 'minutes';
+                    if (nextUnit !== durationUnit) {
+                      setDurationUnit(nextUnit);
+                      if (nextUnit === 'seconds') {
+                        setDuration(Math.max(15, Math.min(3600, Math.round((duration || 1) * 60))));
+                      } else {
+                        setDuration(Math.max(1, Math.round((duration || 60) / 60)));
+                      }
+                    }
+                  }}
+                  aria-label="وحدة مدة الاختبار"
+                  className="glass-input w-28 px-3 py-3 rounded-xl text-sm font-bold shrink-0"
+                >
+                  <option value="minutes">دقائق</option>
+                  <option value="seconds">ثواني</option>
+                </select>
+              </div>
             </div>
 
             <div className="space-y-1.5">

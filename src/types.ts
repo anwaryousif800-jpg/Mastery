@@ -178,6 +178,7 @@ export interface MediaProctorResult {
     | 'no_face'
     | 'multiple_faces'
     | 'phone_or_notes'
+    | 'looking_away'
     | 'voice_detected';
   action: 'ok' | 'warn' | 'disqualify';
   severity: 'low' | 'medium' | 'high';

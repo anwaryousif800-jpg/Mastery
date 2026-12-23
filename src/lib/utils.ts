@@ -27,6 +27,19 @@ export const toLocalISO = (date: Date | string | number) => {
 };
 
 /**
+ * Formats durationMinutes cleanly in Arabic (supports sub-minute tests like 0.5 => 30 ثانية)
+ */
+export const formatDurationArabic = (durationMinutes: number): string => {
+  const totalSeconds = Math.max(1, Math.round((Number(durationMinutes) || 1) * 60));
+  if (totalSeconds < 60) return `${totalSeconds} ثانية`;
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  if (secs === 0) return `${mins} دقيقة`;
+  return `${mins} دقيقة و ${secs} ثانية`;
+};
+
+
+/**
  * Shuffles an array using a seed for consistency
  */
 export function seededShuffle<T>(array: T[], seed: string): T[] {

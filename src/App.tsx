@@ -8,6 +8,7 @@ import { StudentPortal } from './components/StudentPortal';
 import { ExamRoom } from './components/ExamRoom';
 import {
   ensureBackgroundNotificationService,
+  getInstalledAppVersion,
   initCapacitorShell,
   isNativeMobileApp,
   openExternalDownload,
@@ -21,6 +22,7 @@ import {
 } from './lib/capacitorBridge';
 import { checkLatestAndroidUpdate } from './lib/appUpdates';
 import { getApiBaseUrl, initNativeApiBaseUrl } from './lib/api';
+import { isStagingEnv } from './lib/firebase';
 import {
   GraduationCap,
   Users,
@@ -51,6 +53,10 @@ function AppShell() {
     const saved = localStorage.getItem('itqan_theme');
     return saved ? saved === 'dark' : true;
   });
+  const [appVersion, setAppVersion] = useState<{ versionName: string; versionCode: number }>({
+    versionName: String(import.meta.env.VITE_APP_VERSION_NAME || '1.0.0'),
+    versionCode: Number(import.meta.env.VITE_APP_VERSION_CODE || 1),
+  });
   const tapCountRef = useRef(0);
   const tapTimerRef = useRef<number | null>(null);
   const lastUpdateCheckRef = useRef(0);
@@ -60,6 +66,20 @@ function AppShell() {
 
   const isExamView = location.pathname.startsWith('/exam/');
   const isTeacherArea = location.pathname.startsWith('/teacher');
+
+  useEffect(() => {
+    let active = true;
+    getInstalledAppVersion()
+      .then((info) => {
+        if (active) {
+          setAppVersion({ versionName: info.versionName, versionCode: info.versionCode });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -273,6 +293,22 @@ function AppShell() {
           <Route path="/exam/:quizId" element={<ExamRoom />} />
         </Routes>
       </main>
+
+      {!isExamView && (
+        <footer className="max-w-7xl w-full mx-auto px-4 sm:px-6 pb-20 md:pb-6 pt-2 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+          <span>إتقان</span>
+          <span aria-hidden="true">·</span>
+          <span dir="ltr" className="font-mono tabular-nums">
+            v{appVersion.versionName} ({appVersion.versionCode})
+          </span>
+          {isStagingEnv && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="text-amber-600 dark:text-amber-400">نسخة تجريبية (بروفا)</span>
+            </>
+          )}
+        </footer>
+      )}
 
       {!isExamView && (
         <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/85 dark:bg-[#0B1120]/90 backdrop-blur-xl border-t border-slate-200/80 dark:border-white/[0.10] h-16 px-4 grid grid-cols-2 items-center">

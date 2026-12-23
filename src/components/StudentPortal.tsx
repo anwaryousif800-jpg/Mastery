@@ -18,7 +18,7 @@ import {
 import { activeFirebaseConfig, auth } from '../lib/firebase';
 import { AvailableAppUpdate, checkLatestAndroidUpdate } from '../lib/appUpdates';
 import { AppNotification, Quiz } from '../types';
-import { formatArabicDateTime } from '../lib/utils';
+import { formatArabicDateTime, formatDurationArabic } from '../lib/utils';
 import {
   LogIn,
   Key,
@@ -56,7 +56,13 @@ export function StudentPortal() {
   const [error, setError] = useState('');
   const [loadingQuizzes, setLoadingQuizzes] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const navigate = useNavigate();
+
+  useEffect(() => {
+    const ticker = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(ticker);
+  }, []);
 
   useEffect(() => {
     if (authReady && role === 'student' && studentProfile) {
@@ -540,11 +546,11 @@ export function StudentPortal() {
         ) : (
           <div className="space-y-3">
             {quizzes.map((q) => {
-              const now = new Date();
-              const start = new Date(q.startTime);
-              const end = new Date(q.endTime);
-              const isActive = now >= start && now <= end;
-              const isUpcoming = now < start;
+              const startMs = new Date(q.startTime).getTime();
+              const endMs = new Date(q.endTime).getTime();
+              const hasValidWindow = !isNaN(startMs) && !isNaN(endMs);
+              const isActive = !hasValidWindow || (nowMs >= startMs && nowMs <= endMs);
+              const isUpcoming = hasValidWindow && nowMs < startMs;
               const selected = quizId === q.id;
 
               return (
@@ -578,15 +584,15 @@ export function StudentPortal() {
                     <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                       <span className="inline-flex items-center gap-1">
                         <Clock className="w-3.5 h-3.5" />
-                        {q.durationMinutes} دقيقة
+                        {formatDurationArabic(q.durationMinutes)}
                       </span>
                       <span aria-hidden="true">·</span>
                       <span>
                         {isActive
-                          ? 'متاح الآن للدخول'
+                          ? `متاح الآن حتى ${formatArabicDateTime(q.endTime)}`
                           : isUpcoming
                             ? `يبدأ: ${formatArabicDateTime(q.startTime)}`
-                            : 'انتهى وقت الاختبار'}
+                            : `أُغلق: ${formatArabicDateTime(q.endTime)}`}
                       </span>
                     </div>
                   </div>
