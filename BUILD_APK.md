@@ -72,3 +72,5 @@ npm run apk:staging
 4. تأكد أن مزود **Google** مفعّل في **Firebase Authentication → Sign-in method**.
 
 
+
+   
