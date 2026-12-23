@@ -318,7 +318,6 @@ public class ItqanNotificationService extends Service {
                             String assetName = asset.optString("name", "");
                             String browserUrl = asset.optString("browser_download_url", "");
                             if (assetName.toLowerCase(Locale.US).endsWith(".apk") && !browserUrl.isEmpty()) {
-                                String tag = rel.optString("tag_name", "");
                                 long candidateCode = parseVersionCode(tag, assetName);
                                 if (candidateCode > remoteVersionCode) {
                                     remoteVersionCode = candidateCode;
