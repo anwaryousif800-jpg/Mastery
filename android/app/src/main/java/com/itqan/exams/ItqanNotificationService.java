@@ -46,8 +46,22 @@ public class ItqanNotificationService extends Service {
     private static final String TAG = "ItqanNotifService";
     public static final String PREFS_NAME = "itqan_notif_prefs";
     public static final String STATUS_CHANNEL_ID = "itqan_service_status";
-    public static final String UPDATES_CHANNEL_ID = "itqan_updates";
+    public static final String PROD_UPDATES_CHANNEL_ID = "itqan_updates";
+    public static final String BETA_UPDATES_CHANNEL_ID = "itqan_beta_updates";
     private static final int STATUS_NOTIFICATION_ID = 77001;
+
+    private boolean isBetaBuild() {
+        String pkg = getPackageName();
+        return pkg.endsWith(".beta") || pkg.endsWith(".staging");
+    }
+
+    private String getUpdatesChannelId() {
+        return isBetaBuild() ? BETA_UPDATES_CHANNEL_ID : PROD_UPDATES_CHANNEL_ID;
+    }
+
+    private String getNotificationsCollectionId() {
+        return isBetaBuild() ? "beta_notifications" : "notifications";
+    }
     private static final long TEACHER_POLL_INTERVAL_SECONDS = 20L;
     private static final long APP_UPDATE_MIN_INTERVAL_MS = 60_000L;
     private static final long RECENT_UNINIT_GRACE_MS = 15L * 60_000L;
@@ -127,8 +141,8 @@ public class ItqanNotificationService extends Service {
         manager.createNotificationChannel(statusChannel);
 
         NotificationChannel updatesChannel = new NotificationChannel(
-            UPDATES_CHANNEL_ID,
-            "تحديثات وتنبيهات إتقان",
+            getUpdatesChannelId(),
+            isBetaBuild() ? "تحديثات وتنبيهات إتقان بروفا" : "تحديثات وتنبيهات إتقان",
             NotificationManager.IMPORTANCE_HIGH
         );
         updatesChannel.setDescription("إشعارات التحديث التلقائي للتطبيق وإشعارات المعلمين والإدارة");
@@ -165,8 +179,8 @@ public class ItqanNotificationService extends Service {
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
-        boolean isStaging = getPackageName().endsWith(".staging");
-        String title = isStaging ? "إتقان (تجريبي)" : "إتقان";
+        boolean isBeta = isBetaBuild();
+        String title = isBeta ? "إتقان بروفا" : "إتقان";
 
         return new NotificationCompat.Builder(this, STATUS_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
@@ -267,8 +281,8 @@ public class ItqanNotificationService extends Service {
     private void checkAppUpdates() {
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         String apiBase = getEffectiveApiBaseUrl(prefs);
-        boolean isStaging = getPackageName().endsWith(".staging");
-        String channel = isStaging ? "staging" : "production";
+        boolean isBeta = isBetaBuild();
+        String channel = isBeta ? "beta" : "production";
 
         long remoteVersionCode = 0;
         String versionName = "";
@@ -293,7 +307,9 @@ public class ItqanNotificationService extends Service {
                         JSONObject rel = releases.optJSONObject(i);
                         if (rel == null || rel.optBoolean("draft", false)) continue;
                         boolean prerelease = rel.optBoolean("prerelease", false);
-                        if (isStaging != prerelease) continue;
+                        String tag = rel.optString("tag_name", "");
+                        boolean isBetaRelease = prerelease || tag.startsWith("beta-") || tag.startsWith("staging-");
+                        if (isBeta != isBetaRelease) continue;
                         JSONArray assets = rel.optJSONArray("assets");
                         if (assets == null) continue;
                         for (int j = 0; j < assets.length(); j++) {
@@ -302,7 +318,6 @@ public class ItqanNotificationService extends Service {
                             String assetName = asset.optString("name", "");
                             String browserUrl = asset.optString("browser_download_url", "");
                             if (assetName.toLowerCase(Locale.US).endsWith(".apk") && !browserUrl.isEmpty()) {
-                                String tag = rel.optString("tag_name", "");
                                 long candidateCode = parseVersionCode(tag, assetName);
                                 if (candidateCode > remoteVersionCode) {
                                     remoteVersionCode = candidateCode;
@@ -354,7 +369,7 @@ public class ItqanNotificationService extends Service {
         if (notes.isEmpty()) {
             notes = "اضغط هنا لتحميل أحدث نسخة من التطبيق وتثبيتها.";
         }
-        String title = isStaging
+        String title = isBeta
             ? "تحديث جديد لنسخة البروفا (" + versionName + ")"
             : "تحديث جديد لتطبيق إتقان (" + versionName + ")";
 
@@ -384,7 +399,7 @@ public class ItqanNotificationService extends Service {
             java.util.regex.Matcher m = java.util.regex.Pattern.compile("v?(\\d+\\.\\d+(?:\\.\\d+)?)", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(tagName);
             if (m.find()) return m.group(1);
         } catch (Throwable ignored) {}
-        return tagName.replaceFirst("^staging-", "").replaceFirst("^v", "");
+        return tagName.replaceFirst("^(?:beta|staging)-", "").replaceFirst("^v", "");
     }
 
     private boolean showUpdateNotification(int id, String title, String body, String downloadUrl) {
@@ -404,7 +419,7 @@ public class ItqanNotificationService extends Service {
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
-        Notification notification = new NotificationCompat.Builder(this, UPDATES_CHANNEL_ID)
+        Notification notification = new NotificationCompat.Builder(this, getUpdatesChannelId())
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle(title)
             .setContentText(body)
@@ -473,7 +488,7 @@ public class ItqanNotificationService extends Service {
             .put("op", op)
             .put("value", filterValue);
         JSONObject where = new JSONObject().put("fieldFilter", fieldFilter);
-        JSONArray from = new JSONArray().put(new JSONObject().put("collectionId", "notifications"));
+        JSONArray from = new JSONArray().put(new JSONObject().put("collectionId", getNotificationsCollectionId()));
         JSONObject structuredQuery = new JSONObject()
             .put("from", from)
             .put("where", where)
@@ -715,7 +730,7 @@ public class ItqanNotificationService extends Service {
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
-        Notification notification = new NotificationCompat.Builder(this, UPDATES_CHANNEL_ID)
+        Notification notification = new NotificationCompat.Builder(this, getUpdatesChannelId())
             .setSmallIcon(android.R.drawable.ic_popup_reminder)
             .setContentTitle(title)
             .setContentText(body)

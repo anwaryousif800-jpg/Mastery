@@ -25,6 +25,12 @@ interface ItqanPrefsNativePlugin {
   }): Promise<void>;
   seedSeenIds(options: { studentUid: string; ids: string[]; markInitialized?: boolean }): Promise<void>;
   clearSession(): Promise<void>;
+  saveFile(options: {
+    filename: string;
+    mimeType: string;
+    base64Data: string;
+    openAfterSave?: boolean;
+  }): Promise<{ saved: boolean; filename: string; location: string; uri: string }>;
 }
 
 const ItqanPrefs = registerPlugin<ItqanPrefsNativePlugin>('ItqanPrefs');
@@ -403,6 +409,15 @@ export async function clearBackgroundNotificationSession(): Promise<void> {
   } catch {
     // Ignore on older APKs without native plugin
   }
+}
+
+export async function saveNativeExportFile(options: {
+  filename: string;
+  mimeType: string;
+  base64Data: string;
+  openAfterSave?: boolean;
+}): Promise<{ saved: boolean; filename: string; location: string; uri: string }> {
+  return ItqanPrefs.saveFile(options);
 }
 
 export async function getInstalledAppVersion(): Promise<{

@@ -394,12 +394,14 @@ async function startServer() {
   }
 
   function parseReleaseVersion(tagName: string, assetName: string) {
-    // Expected tag formats: "v1.2.0-build.5", "staging-v1.2.0-5", or "v1.2.0"
+    // Expected tag formats: "v1.2.0-build.5", "beta-v1.2.0-5", "staging-v1.2.0-5", or "v1.2.0"
     const buildFromTag = tagName.match(/(?:build[.\-_]|-)(\d+)$/i);
     const buildFromAsset = assetName.match(/-(\d+)\.apk$/i);
     const versionFromTag = tagName.match(/v?(\d+\.\d+(?:\.\d+)?)/i);
     const versionCode = Number(buildFromTag?.[1] || buildFromAsset?.[1] || 0);
-    const versionName = versionFromTag?.[1] || tagName.replace(/^staging-/i, '').replace(/^v/i, '');
+    const versionName =
+      versionFromTag?.[1] ||
+      tagName.replace(/^(?:beta|staging)-/i, '').replace(/^v/i, '');
     return {
       versionCode: Number.isFinite(versionCode) && versionCode > 0 ? versionCode : 1,
       versionName: versionName.slice(0, 32) || '1.0.0',
@@ -416,7 +418,8 @@ async function startServer() {
         return;
       }
 
-      const channel = req.query.channel === 'staging' ? 'staging' : 'production';
+      const rawChannel = String(req.query.channel || '').toLowerCase();
+      const channel = rawChannel === 'beta' || rawChannel === 'staging' ? 'beta' : 'production';
       try {
         const headers: Record<string, string> = {
           Accept: 'application/vnd.github+json',
@@ -449,7 +452,8 @@ async function startServer() {
         let matchVersionName = '';
         for (const rel of releases) {
           if (rel.draft) continue;
-          if (channel === 'staging' ? !rel.prerelease : rel.prerelease) continue;
+          const isBetaRelease = Boolean(rel.prerelease) || /^(?:beta|staging)-/i.test(rel.tag_name || '');
+          if (channel === 'beta' ? !isBetaRelease : isBetaRelease) continue;
           const apk = rel.assets?.find((a) => a.name.toLowerCase().endsWith('.apk'));
           if (!apk) continue;
           const parsed = parseReleaseVersion(rel.tag_name, apk.name);
@@ -1184,7 +1188,7 @@ ${extraInstructions ? `تعليمات إضافية من المعلم: ${extraIns
   // ============================================
   app.post(
     '/api/ai/media-proctor-check',
-    createRateLimiter('ai_media_proctor', 20),
+    createRateLimiter('ai_media_proctor', 30),
     requireSignedInUser,
     async (req: Request, res: Response) => {
       try {
@@ -1249,24 +1253,24 @@ ${extraInstructions ? `تعليمات إضافية من المعلم: ${extraIns
 
         blocks.push({
           type: 'text',
-          text: `أنت مراقب امتحانات ذكي وعادل في منصة "إتقان". افحص لقطة الكاميرا الحالية للطالب (إن وُجدت) وبيانات الميكروفون ثم أعد JSON فقط.
+          text: `أنت مراقب امتحانات ذكي ودقيق في منصة "إتقان". افحص لقطة الكاميرا الحالية للطالب (إن وُجدت) وبيانات الميكروفون ثم أعد JSON فقط.
 
 بيانات الميكروفون الحالية:
-- هل رُصد صوت كلام/ضوضاء مستمرة من الميكروفون؟ ${micSpeechDetected ? 'نعم' : 'لا'}
-- مستوى الصوت النسبي (0-100): ${micLevel}
+- هل رُصد كلام/صوت واضح من الميكروفون؟ ${micSpeechDetected ? 'نعم' : 'لا'}
+- مستوى الصوت الأقصى النسبي (0-100): ${micLevel}
 - التحذيرات المستخدمة حالياً: ${warningsUsed} / ${maxWarnings}
 
-معايير الفحص العادل:
-1. إذا كان وجه الطالب ظاهراً وحده بوضوح، ولا يوجد هاتف أو كتاب مفتوح أو شخص آخر، ولم يُرصد صوت كلام مستمر => violationDetected = false و violationType = "ok" و action = "ok".
-2. لا تعتبر ضعف الإضاءة الطفيف أو انحناءة بسيطة أو نظرة تفكير عابرة مخالفة.
-3. سجّل مخالفة فقط إذا كان هناك دليل واضح:
-   - "camera_blocked": الكاميرا مغطاة تماماً أو سوداء بالكامل.
-   - "no_face": لا يوجد أي وجه أو الطالب غادر مكانه تماماً.
-   - "multiple_faces": أكثر من شخص واضح في الكادر بجانب الطالب.
-   - "phone_or_notes": هاتف محمول أو أوراق/كتاب غش واضح بيد الطالب.
-   - "voice_detected": صوت كلام مستمر واضح من الميكروفون (خاصة إذا كان الطالب ينظر جانباً أو يتحدث).
-4. عند وجود مخالفة: إذا كانت (${warningsUsed} + 1) >= ${maxWarnings} اجعل action = "disqualify" و severity = "high"، وإلا اجعل action = "warn" و severity = "medium".
-5. اكتب message قصيرة ومهنية بالعربية للطالب و reason مختصراً جداً بالعربية للمعلم.`,
+معايير المراقبة الدقيقة:
+1. إذا كان "رُصد كلام/صوت واضح" = نعم ومستوى الصوت >= 16 => هذه مخالفة صوتية واضحة (احتمال حديث الطالب أو سؤال شخص بجانبه عن الإجابة). يجب إرجاع violationDetected = true و violationType = "voice_detected".
+2. افحص اتجاه رأس الطالب ونظره في الصورة بدقة:
+   - "looking_away": إذا كان الطالب يلتفت برأسه أو ينظر بعينيه بشكل واضح لليمين أو اليسار أو للأسفل أو بعيداً عن الشاشة (حتى بدون ظهور هاتف).
+   - "camera_blocked": الكاميرا مغطاة أو سوداء أو غير واضحة عمداً.
+   - "no_face": وجه الطالب غير ظاهر أو غادر الكادر.
+   - "multiple_faces": ظهور أكثر من شخص في الصورة.
+   - "phone_or_notes": هاتف أو ورقة/كتاب بيد الطالب أو أمامه.
+3. فقط إذا كان وجه الطالب موجّهاً مباشرة للشاشة وحده ولا يوجد هاتف/ملاحظات و"رُصد كلام/صوت" = لا => violationDetected = false و violationType = "ok" و action = "ok".
+4. عند وجود مخالفة: إذا كانت (${warningsUsed} + 1) >= ${maxWarnings} اجعل action = "disqualify" وإلا "warn".
+5. اكتب message عربية قصيرة ومباشرة للطالب توضّح السبب، وreason مختصراً للمعلم.`,
         });
 
         const interaction = await createInteractionWithFallback({
@@ -1289,6 +1293,7 @@ ${extraInstructions ? `تعليمات إضافية من المعلم: ${extraIns
                     'no_face',
                     'multiple_faces',
                     'phone_or_notes',
+                    'looking_away',
                     'voice_detected',
                   ],
                 },
@@ -1310,18 +1315,18 @@ ${extraInstructions ? `تعليمات إضافية من المعلم: ${extraIns
 
         const rawJson = interaction.output_text?.trim();
         if (!rawJson) {
-          res.json({
-            violationDetected: false,
-            violationType: 'ok',
-            action: 'ok',
-            severity: 'low',
-            message: '',
-            reason: '',
+          res.status(503).json({
+            error: 'تعذر تحليل لقطة الكاميرا عبر الخادم مؤقتاً.',
           });
           return;
         }
 
-        const parsed = JSON.parse(rawJson) as {
+        const cleanedJson = rawJson
+          .replace(/^```(?:json)?\s*/i, '')
+          .replace(/\s*```$/i, '')
+          .trim();
+
+        const parsed = JSON.parse(cleanedJson) as {
           violationDetected?: boolean;
           violationType?: string;
           action?: string;
@@ -1336,12 +1341,18 @@ ${extraInstructions ? `تعليمات إضافية من المعلم: ${extraIns
           'no_face',
           'multiple_faces',
           'phone_or_notes',
+          'looking_away',
           'voice_detected',
         ]);
-        const violationType = allowedTypes.has(parsed.violationType || '')
+        let violationType = allowedTypes.has(parsed.violationType || '')
           ? parsed.violationType!
           : 'ok';
-        const hasViolation = Boolean(parsed.violationDetected) && violationType !== 'ok';
+        let hasViolation = Boolean(parsed.violationDetected) && violationType !== 'ok';
+
+        if (!hasViolation && micSpeechDetected && micLevel >= 18) {
+          hasViolation = true;
+          violationType = 'voice_detected';
+        }
 
         if (!hasViolation) {
           res.json({
@@ -1361,7 +1372,8 @@ ${extraInstructions ? `تعليمات إضافية من المعلم: ${extraIns
           no_face: 'عدم ظهور الطالب أمام الكاميرا',
           multiple_faces: 'ظهور أكثر من شخص في نطاق الكاميرا',
           phone_or_notes: 'رصد هاتف أو ملاحظات غير مسموح بها',
-          voice_detected: 'رصد صوت كلام مستمر أثناء الاختبار',
+          looking_away: 'إبعاد النظر أو الالتفات بعيداً عن شاشة الاختبار',
+          voice_detected: 'رصد صوت كلام أو همس أثناء الاختبار',
         };
         const reason =
           typeof parsed.reason === 'string' && parsed.reason.trim()

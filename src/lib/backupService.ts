@@ -11,6 +11,8 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
+import { colName, getChannelStorageItem, setChannelStorageItem } from './channel';
+import { saveExportedFile } from './fileDownload';
 import {
   BACKUP_FORMAT_ID,
   BACKUP_FORMAT_VERSION,
@@ -132,7 +134,7 @@ function deserializeRecord(raw: Record<string, unknown>): Record<string, unknown
 
 export function getLastBackupMeta(): LastBackupMeta | null {
   try {
-    const raw = localStorage.getItem(LAST_BACKUP_STORAGE_KEY);
+    const raw = getChannelStorageItem(LAST_BACKUP_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as LastBackupMeta;
     if (!parsed || typeof parsed.exportedAt !== 'string') return null;
@@ -143,11 +145,7 @@ export function getLastBackupMeta(): LastBackupMeta | null {
 }
 
 function saveLastBackupMeta(meta: LastBackupMeta): void {
-  try {
-    localStorage.setItem(LAST_BACKUP_STORAGE_KEY, JSON.stringify(meta));
-  } catch {
-    // Ignore storage quota errors
-  }
+  setChannelStorageItem(LAST_BACKUP_STORAGE_KEY, JSON.stringify(meta));
 }
 
 export async function fetchDatabaseCountsSummary(): Promise<Record<keyof BackupCollections, number>> {
@@ -157,14 +155,14 @@ export async function fetchDatabaseCountsSummary(): Promise<Record<keyof BackupC
   try {
     const [approvedSnap, teachersSnap, studentsSnap, bankSnap, quizzesSnap, subsSnap, notifSnap, relSnap] =
       await Promise.all([
-        getDocs(query(collection(db, 'approved_teachers'), limit(500))),
-        getDocs(query(collection(db, 'teachers'), limit(500))),
-        getDocs(query(collection(db, 'students'), limit(2000))),
-        getDocs(query(collection(db, 'question_bank'), limit(2000))),
-        getDocs(query(collection(db, 'quizzes'), limit(1000))),
-        getDocs(query(collection(db, 'submissions'), limit(3000))),
-        getDocs(query(collection(db, 'notifications'), limit(1000))),
-        getDoc(doc(db, 'app_releases', 'android')),
+        getDocs(query(collection(db, colName('approved_teachers')), limit(500))),
+        getDocs(query(collection(db, colName('teachers')), limit(500))),
+        getDocs(query(collection(db, colName('students')), limit(2000))),
+        getDocs(query(collection(db, colName('question_bank')), limit(2000))),
+        getDocs(query(collection(db, colName('quizzes')), limit(1000))),
+        getDocs(query(collection(db, colName('submissions')), limit(3000))),
+        getDocs(query(collection(db, colName('notifications')), limit(1000))),
+        getDoc(doc(db, colName('app_releases'), 'android')),
       ]);
 
     counts.approved_teachers = approvedSnap.size;
@@ -191,16 +189,16 @@ export async function createFullBackup(
   try {
     onProgress?.('جاري قراءة المعلمين والطلاب...', 15);
     const [approvedSnap, teachersSnap, studentsSnap, bankSnap] = await Promise.all([
-      getDocs(query(collection(db, 'approved_teachers'), limit(500))),
-      getDocs(query(collection(db, 'teachers'), limit(500))),
-      getDocs(query(collection(db, 'students'), limit(2000))),
-      getDocs(query(collection(db, 'question_bank'), limit(2000))),
+      getDocs(query(collection(db, colName('approved_teachers')), limit(500))),
+      getDocs(query(collection(db, colName('teachers')), limit(500))),
+      getDocs(query(collection(db, colName('students')), limit(2000))),
+      getDocs(query(collection(db, colName('question_bank')), limit(2000))),
     ]);
 
     onProgress?.('جاري قراءة إعدادات المعلمين...', 30);
     const settingsEntries: BackupEntry[] = [];
     for (const tDoc of teachersSnap.docs) {
-      const sSnap = await getDoc(doc(db, 'settings', tDoc.id));
+      const sSnap = await getDoc(doc(db, colName('settings'), tDoc.id));
       if (sSnap.exists()) {
         settingsEntries.push({
           id: sSnap.id,
@@ -210,13 +208,13 @@ export async function createFullBackup(
     }
 
     onProgress?.('جاري قراءة الاختبارات وأسئلتها...', 50);
-    const quizzesSnap = await getDocs(query(collection(db, 'quizzes'), limit(1000)));
+    const quizzesSnap = await getDocs(query(collection(db, colName('quizzes')), limit(1000)));
     const quizQuestions: BackupEntry[] = [];
     const quizAssignments: BackupEntry[] = [];
     for (const qDoc of quizzesSnap.docs) {
       const [qqSnap, qaSnap] = await Promise.all([
-        getDocs(query(collection(db, 'quizzes', qDoc.id, 'questions'), limit(500))),
-        getDocs(query(collection(db, 'quizzes', qDoc.id, 'assignments'), limit(1000))),
+        getDocs(query(collection(db, colName('quizzes'), qDoc.id, 'questions'), limit(500))),
+        getDocs(query(collection(db, colName('quizzes'), qDoc.id, 'assignments'), limit(1000))),
       ]);
       qqSnap.docs.forEach((d) => {
         quizQuestions.push({
@@ -235,10 +233,10 @@ export async function createFullBackup(
     }
 
     onProgress?.('جاري قراءة محاولات وإجابات الطلاب...', 75);
-    const submissionsSnap = await getDocs(query(collection(db, 'submissions'), limit(3000)));
+    const submissionsSnap = await getDocs(query(collection(db, colName('submissions')), limit(3000)));
     const submissionAnswers: BackupEntry[] = [];
     for (const sDoc of submissionsSnap.docs) {
-      const aSnap = await getDocs(query(collection(db, 'submissions', sDoc.id, 'answers'), limit(500)));
+      const aSnap = await getDocs(query(collection(db, colName('submissions'), sDoc.id, 'answers'), limit(500)));
       aSnap.docs.forEach((d) => {
         submissionAnswers.push({
           id: d.id,
@@ -250,8 +248,8 @@ export async function createFullBackup(
 
     onProgress?.('جاري قراءة الإشعارات وبيانات التطبيق...', 90);
     const [notifSnap, relSnap] = await Promise.all([
-      getDocs(query(collection(db, 'notifications'), limit(1000))),
-      getDoc(doc(db, 'app_releases', 'android')),
+      getDocs(query(collection(db, colName('notifications')), limit(1000))),
+      getDoc(doc(db, colName('app_releases'), 'android')),
     ]);
 
     const data: BackupCollections = {
@@ -312,21 +310,18 @@ export async function createFullBackup(
   }
 }
 
-export function downloadBackupJson(payload: BackupPayload): string {
+export async function downloadBackupJson(payload: BackupPayload): Promise<{ filename: string; message: string }> {
   const now = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
   const filename = `itqan-backup-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}-${pad(now.getMinutes())}.json`;
 
   const json = JSON.stringify(payload, null, 2);
   const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  document.body.removeChild(anchor);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const saved = await saveExportedFile({
+    filename,
+    mimeType: 'application/json',
+    blob,
+  });
 
   const totalDocs = COLLECTION_KEYS.reduce((sum, key) => sum + (payload.counts[key] || 0), 0);
   saveLastBackupMeta({
@@ -336,7 +331,7 @@ export function downloadBackupJson(payload: BackupPayload): string {
     filename,
   });
 
-  return filename;
+  return { filename, message: saved.message };
 }
 
 export async function restoreBackupData(
@@ -414,7 +409,7 @@ export async function restoreBackupData(
   await processEntries(
     'approved_teachers',
     payload.data.approved_teachers,
-    (e) => doc(db, 'approved_teachers', e.id.toLowerCase()),
+    (e) => doc(db, colName('approved_teachers'), e.id.toLowerCase()),
     (e, d) => ({
       email: e.id.toLowerCase(),
       name: String(d.name || 'معلم'),
@@ -442,7 +437,7 @@ export async function restoreBackupData(
   await processEntries(
     'teachers',
     payload.data.teachers,
-    (e) => doc(db, 'teachers', e.id),
+    (e) => doc(db, colName('teachers'), e.id),
     (_e, d) => d,
     (_e, d) => pickAllowedKeys(d, ['name', 'photoUrl', 'role', 'active']),
     () => 'يُنشأ تلقائياً عند دخول المعلم عبر Google'
@@ -452,7 +447,7 @@ export async function restoreBackupData(
   await processEntries(
     'settings',
     payload.data.settings,
-    (e) => doc(db, 'settings', e.id),
+    (e) => doc(db, colName('settings'), e.id),
     (e, d) => ({
       ...pickAllowedKeys(d, [
         'defaultPreventScreenshot',
@@ -487,7 +482,7 @@ export async function restoreBackupData(
   await processEntries(
     'students',
     payload.data.students,
-    (e) => doc(db, 'students', e.id),
+    (e) => doc(db, colName('students'), e.id),
     (e, d) => ({
       ...pickAllowedKeys(d, ['name', 'code', 'username', 'email', 'contactEmail', 'subjectTag', 'teacherId']),
       uid: e.id,
@@ -500,7 +495,7 @@ export async function restoreBackupData(
   await processEntries(
     'question_bank',
     payload.data.question_bank,
-    (e) => doc(db, 'question_bank', e.id),
+    (e) => doc(db, colName('question_bank'), e.id),
     (_e, d) => ({
       ...pickAllowedKeys(d, ['teacherId', 'questionText', 'questionType', 'options', 'correctAnswer', 'points', 'subject']),
       createdAt: serverTimestamp(),
@@ -512,7 +507,7 @@ export async function restoreBackupData(
   await processEntries(
     'quizzes',
     payload.data.quizzes,
-    (e) => doc(db, 'quizzes', e.id),
+    (e) => doc(db, colName('quizzes'), e.id),
     (_e, d) => ({
       ...pickAllowedKeys(d, [
         'teacherId', 'title', 'subject', 'description', 'startTime', 'endTime', 'durationMinutes',
@@ -534,7 +529,7 @@ export async function restoreBackupData(
   await processEntries(
     'quiz_questions',
     payload.data.quiz_questions,
-    (e) => doc(db, 'quizzes', e.parentId!, 'questions', e.id),
+    (e) => doc(db, colName('quizzes'), e.parentId!, 'questions', e.id),
     (_e, d) =>
       pickAllowedKeys(d, [
         'teacherId', 'sourceBankId', 'questionText', 'questionType',
@@ -550,7 +545,7 @@ export async function restoreBackupData(
   await processEntries(
     'quiz_assignments',
     payload.data.quiz_assignments,
-    (e) => doc(db, 'quizzes', e.parentId!, 'assignments', e.id),
+    (e) => doc(db, colName('quizzes'), e.parentId!, 'assignments', e.id),
     (e, d) => ({
       quizId: e.parentId!,
       studentId: e.id,
@@ -564,7 +559,7 @@ export async function restoreBackupData(
   await processEntries(
     'submissions',
     payload.data.submissions,
-    (e) => doc(db, 'submissions', e.id),
+    (e) => doc(db, colName('submissions'), e.id),
     (_e, d) => ({
       ...pickAllowedKeys(d, [
         'quizId', 'quizTitle', 'quizSubject', 'teacherId', 'studentId', 'studentName',
@@ -584,7 +579,7 @@ export async function restoreBackupData(
   await processEntries(
     'submission_answers',
     payload.data.submission_answers,
-    (e) => doc(db, 'submissions', e.parentId!, 'answers', e.id),
+    (e) => doc(db, colName('submissions'), e.parentId!, 'answers', e.id),
     (e, d) => ({
       ...pickAllowedKeys(d, [
         'questionId', 'questionText', 'questionType',
@@ -599,7 +594,7 @@ export async function restoreBackupData(
   await processEntries(
     'notifications',
     payload.data.notifications,
-    (e) => doc(db, 'notifications', e.id),
+    (e) => doc(db, colName('notifications'), e.id),
     (_e, d) => ({
       ...pickAllowedKeys(d, [
         'teacherId', 'senderName', 'senderRole', 'title', 'body',
@@ -613,7 +608,7 @@ export async function restoreBackupData(
   await processEntries(
     'app_releases',
     payload.data.app_releases,
-    () => doc(db, 'app_releases', 'android'),
+    () => doc(db, colName('app_releases'), 'android'),
     (_e, d) => ({
       ...pickAllowedKeys(d, [
         'latestVersionCode', 'latestVersionName', 'apkDownloadUrl', 'releaseNotes', 'forceUpdate',

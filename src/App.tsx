@@ -8,6 +8,7 @@ import { StudentPortal } from './components/StudentPortal';
 import { ExamRoom } from './components/ExamRoom';
 import {
   ensureBackgroundNotificationService,
+  getInstalledAppVersion,
   initCapacitorShell,
   isNativeMobileApp,
   openExternalDownload,
@@ -21,6 +22,12 @@ import {
 } from './lib/capacitorBridge';
 import { checkLatestAndroidUpdate } from './lib/appUpdates';
 import { getApiBaseUrl, initNativeApiBaseUrl } from './lib/api';
+import {
+  CHANNEL_META,
+  IS_BETA,
+  getChannelStorageItem,
+  setChannelStorageItem,
+} from './lib/channel';
 import {
   GraduationCap,
   Users,
@@ -48,8 +55,12 @@ export default function App() {
 
 function AppShell() {
   const [isDark, setIsDark] = useState<boolean>(() => {
-    const saved = localStorage.getItem('itqan_theme');
+    const saved = getChannelStorageItem('itqan_theme');
     return saved ? saved === 'dark' : true;
+  });
+  const [appVersion, setAppVersion] = useState<{ versionName: string; versionCode: number }>({
+    versionName: String(import.meta.env.VITE_APP_VERSION_NAME || '1.0.0'),
+    versionCode: Number(import.meta.env.VITE_APP_VERSION_CODE || 1),
   });
   const tapCountRef = useRef(0);
   const tapTimerRef = useRef<number | null>(null);
@@ -62,13 +73,27 @@ function AppShell() {
   const isTeacherArea = location.pathname.startsWith('/teacher');
 
   useEffect(() => {
+    let active = true;
+    getInstalledAppVersion()
+      .then((info) => {
+        if (active) {
+          setAppVersion({ versionName: info.versionName, versionCode: info.versionCode });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
     const root = document.documentElement;
     if (isDark) {
       root.classList.add('dark');
     } else {
       root.classList.remove('dark');
     }
-    localStorage.setItem('itqan_theme', isDark ? 'dark' : 'light');
+    setChannelStorageItem('itqan_theme', isDark ? 'dark' : 'light');
     initCapacitorShell(isDark);
   }, [isDark]);
 
@@ -138,17 +163,19 @@ function AppShell() {
       if (cancelled || !update) return;
 
       const seenKey = `itqan_notified_apk_v_${update.channel}`;
-      const lastNotified = Number(localStorage.getItem(seenKey) || 0);
+      const lastNotified = Number(getChannelStorageItem(seenKey) || 0);
       if (update.latestVersionCode > lastNotified) {
         const sent = await scheduleLocalNotification({
           id: 880000 + update.latestVersionCode,
-          title: `تحديث جديد لتطبيق إتقان (${update.latestVersionName})`,
+          title: IS_BETA
+            ? `تحديث جديد لنسخة البروفا (${update.latestVersionName})`
+            : `تحديث جديد لتطبيق إتقان (${update.latestVersionName})`,
           body: update.releaseNotes || 'اضغط هنا لتحميل أحدث نسخة من التطبيق وتثبيتها.',
           extra: { type: 'app_update', downloadUrl: update.apkDownloadUrl },
-          channelId: 'itqan_updates',
+          channelId: CHANNEL_META.notificationChannelId,
         });
         if (sent) {
-          localStorage.setItem(seenKey, String(update.latestVersionCode));
+          setChannelStorageItem(seenKey, String(update.latestVersionCode));
         }
       }
     };
@@ -207,6 +234,11 @@ function AppShell() {
                 <GraduationCap className="w-5 h-5" />
               </span>
               <span>إتقان</span>
+              {IS_BETA && (
+                <span className="px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-500/40 text-amber-600 dark:text-amber-300 text-[11px] font-bold tracking-wide leading-none">
+                  بروفا · BETA
+                </span>
+              )}
             </div>
 
             <nav className="hidden md:flex items-center gap-6 text-sm font-semibold text-slate-600 dark:text-slate-300">
@@ -273,6 +305,22 @@ function AppShell() {
           <Route path="/exam/:quizId" element={<ExamRoom />} />
         </Routes>
       </main>
+
+      {!isExamView && (
+        <footer className="max-w-7xl w-full mx-auto px-4 sm:px-6 pb-20 md:pb-6 pt-2 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+          <span>إتقان</span>
+          <span aria-hidden="true">·</span>
+          <span dir="ltr" className="font-mono tabular-nums">
+            v{appVersion.versionName} ({appVersion.versionCode})
+          </span>
+          {IS_BETA && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="text-amber-600 dark:text-amber-400">نسخة تجريبية (بروفا · BETA)</span>
+            </>
+          )}
+        </footer>
+      )}
 
       {!isExamView && (
         <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/85 dark:bg-[#0B1120]/90 backdrop-blur-xl border-t border-slate-200/80 dark:border-white/[0.10] h-16 px-4 grid grid-cols-2 items-center">

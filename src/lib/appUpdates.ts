@@ -3,6 +3,7 @@ import { fetchAndroidRelease } from './firestoreService';
 import { getInstalledAppVersion } from './capacitorBridge';
 import { isUpdateAvailable } from './proctoring';
 import { getApiBaseUrl, resolveApiUrl } from './api';
+import { AppChannel, IS_BETA } from './channel';
 
 const GITHUB_RELEASES_REPO = 'anwaryousif800-jpg/Mastery';
 
@@ -14,7 +15,7 @@ export interface AvailableAppUpdate {
   forceUpdate: boolean;
   installedVersionName: string;
   installedVersionCode: number;
-  channel: 'production' | 'staging';
+  channel: AppChannel;
   source: 'server' | 'github' | 'firestore';
 }
 
@@ -25,7 +26,7 @@ export interface ServerLatestReleaseResponse {
   downloadUrl?: string;
   releaseNotes?: string;
   forceUpdate?: boolean;
-  channel?: 'production' | 'staging';
+  channel?: AppChannel;
   reason?: string;
 }
 
@@ -34,7 +35,9 @@ function parseReleaseVersion(tagName: string, assetName: string) {
   const buildFromAsset = assetName.match(/-(\d+)\.apk$/i);
   const versionFromTag = tagName.match(/v?(\d+\.\d+(?:\.\d+)?)/i);
   const versionCode = Number(buildFromTag?.[1] || buildFromAsset?.[1] || 0);
-  const versionName = versionFromTag?.[1] || tagName.replace(/^staging-/i, '').replace(/^v/i, '');
+  const versionName =
+    versionFromTag?.[1] ||
+    tagName.replace(/^(?:beta|staging)-/i, '').replace(/^v/i, '');
   return {
     versionCode: Number.isFinite(versionCode) && versionCode > 0 ? versionCode : 1,
     versionName: versionName.slice(0, 32) || '1.0.0',
@@ -42,7 +45,7 @@ function parseReleaseVersion(tagName: string, assetName: string) {
 }
 
 export async function fetchServerLatestRelease(
-  channel: 'production' | 'staging' = 'production'
+  channel: AppChannel = 'production'
 ): Promise<ServerLatestReleaseResponse | null> {
   try {
     const url = await resolveApiUrl(`/api/app-update/latest?channel=${channel}`);
@@ -59,7 +62,7 @@ export async function fetchServerLatestRelease(
 }
 
 export async function fetchPublicGitHubLatestRelease(
-  channel: 'production' | 'staging' = 'production'
+  channel: AppChannel = 'production'
 ): Promise<ServerLatestReleaseResponse | null> {
   try {
     const res = await fetch(
@@ -84,12 +87,14 @@ export async function fetchPublicGitHubLatestRelease(
     let bestRelease: ServerLatestReleaseResponse | null = null;
     for (const rel of releases) {
       if (rel.draft) continue;
-      if (channel === 'staging' ? !rel.prerelease : rel.prerelease) continue;
+      const tag = rel.tag_name || '';
+      const isBetaRelease = Boolean(rel.prerelease) || /^(?:beta|staging)-/i.test(tag);
+      if (channel === 'beta' ? !isBetaRelease : isBetaRelease) continue;
       const apk = rel.assets?.find(
         (a) => (a.name || '').toLowerCase().endsWith('.apk') && a.browser_download_url
       );
       if (!apk || !apk.browser_download_url) continue;
-      const { versionCode, versionName } = parseReleaseVersion(rel.tag_name || '', apk.name || '');
+      const { versionCode, versionName } = parseReleaseVersion(tag, apk.name || '');
       if (!bestRelease || versionCode > (bestRelease.latestVersionCode || 0)) {
         const rawNotes = String(rel.body || '').trim();
         const forceUpdate = rawNotes.includes('[FORCE_UPDATE]');
@@ -115,13 +120,14 @@ export async function checkLatestAndroidUpdate(
   includeFirestore = true
 ): Promise<AvailableAppUpdate | null> {
   const installed = await getInstalledAppVersion();
-  const channel: 'production' | 'staging' = installed.appId.endsWith('.staging')
-    ? 'staging'
-    : 'production';
+  const channel: AppChannel =
+    installed.appId.endsWith('.beta') || installed.appId.endsWith('.staging') || IS_BETA
+      ? 'beta'
+      : 'production';
 
   const [publicRel, firestoreRel] = await Promise.all([
     fetchPublicGitHubLatestRelease(channel),
-    includeFirestore && channel === 'production'
+    includeFirestore
       ? fetchAndroidRelease().catch(() => null as AppRelease | null)
       : Promise.resolve(null),
   ]);

@@ -1,14 +1,27 @@
 package com.itqan.exams;
 
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.util.Base64;
+import android.widget.Toast;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
 import com.getcapacitor.JSArray;
+import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -143,6 +156,149 @@ public class ItqanPrefsPlugin extends Plugin {
             .remove("idTokenExpiryMs")
             .apply();
         call.resolve();
+    }
+
+    @PluginMethod
+    public void saveFile(PluginCall call) {
+        final String rawFilename = call.getString("filename", "export_file");
+        final String rawMime = call.getString("mimeType", "application/octet-stream");
+        final String rawBase64 = call.getString("base64Data", "");
+        final boolean openAfterSave = Boolean.TRUE.equals(call.getBoolean("openAfterSave", true));
+
+        if (rawBase64 == null || rawBase64.trim().isEmpty()) {
+            call.reject("بيانات الملف فارغة.");
+            return;
+        }
+
+        final String safeName = sanitizeFilename(rawFilename);
+        final String mimeType = (rawMime != null && !rawMime.trim().isEmpty())
+            ? rawMime.trim()
+            : "application/octet-stream";
+
+        new Thread(() -> {
+            try {
+                String cleanBase64 = rawBase64.trim();
+                int commaIdx = cleanBase64.indexOf(',');
+                if (commaIdx >= 0 && cleanBase64.substring(0, commaIdx).contains("base64")) {
+                    cleanBase64 = cleanBase64.substring(commaIdx + 1);
+                }
+
+                byte[] bytes = Base64.decode(cleanBase64, Base64.DEFAULT);
+                if (bytes == null || bytes.length == 0) {
+                    call.reject("تعذر قراءة محتوى الملف.");
+                    return;
+                }
+                if (bytes.length > 25 * 1024 * 1024) {
+                    call.reject("حجم الملف أكبر من الحد المسموح (25 ميجابايت).");
+                    return;
+                }
+
+                Context ctx = getContext();
+                Uri savedUri;
+                String savedLocation;
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ContentResolver resolver = ctx.getContentResolver();
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.Downloads.DISPLAY_NAME, safeName);
+                    values.put(MediaStore.Downloads.MIME_TYPE, mimeType);
+                    values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Itqan");
+                    values.put(MediaStore.Downloads.IS_PENDING, 1);
+
+                    savedUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                    if (savedUri == null) {
+                        call.reject("تعذر إنشاء الملف في مجلد التنزيلات.");
+                        return;
+                    }
+                    try (OutputStream out = resolver.openOutputStream(savedUri)) {
+                        if (out == null) {
+                            resolver.delete(savedUri, null, null);
+                            call.reject("تعذر فتح مجرى الكتابة للملف.");
+                            return;
+                        }
+                        out.write(bytes);
+                        out.flush();
+                    } catch (Throwable writeErr) {
+                        resolver.delete(savedUri, null, null);
+                        throw writeErr;
+                    }
+
+                    ContentValues done = new ContentValues();
+                    done.put(MediaStore.Downloads.IS_PENDING, 0);
+                    resolver.update(savedUri, done, null, null);
+                    savedLocation = "Downloads/Itqan/" + safeName;
+                } else {
+                    File exportDir = new File(ctx.getCacheDir(), "exports");
+                    if (!exportDir.exists() && !exportDir.mkdirs()) {
+                        call.reject("تعذر إنشاء مجلد حفظ الملف.");
+                        return;
+                    }
+                    File outFile = new File(exportDir, safeName);
+                    try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                        fos.write(bytes);
+                        fos.flush();
+                    }
+                    savedUri = FileProvider.getUriForFile(
+                        ctx,
+                        ctx.getPackageName() + ".fileprovider",
+                        outFile
+                    );
+                    savedLocation = safeName;
+                }
+
+                final Uri finalUri = savedUri;
+                final String finalLocation = savedLocation;
+
+                if (getActivity() != null) {
+                    getActivity().runOnUiThread(() -> {
+                        try {
+                            Toast.makeText(ctx, "تم حفظ الملف: " + finalLocation, Toast.LENGTH_LONG).show();
+                        } catch (Throwable ignored) {}
+                        if (openAfterSave) {
+                            openOrShareUri(finalUri, mimeType, safeName);
+                        }
+                    });
+                }
+
+                JSObject result = new JSObject();
+                result.put("saved", true);
+                result.put("filename", safeName);
+                result.put("location", finalLocation);
+                result.put("uri", finalUri.toString());
+                call.resolve(result);
+            } catch (Throwable err) {
+                call.reject("تعذر حفظ الملف على الهاتف.");
+            }
+        }).start();
+    }
+
+    private void openOrShareUri(Uri uri, String mimeType, String filename) {
+        try {
+            Intent viewIntent = new Intent(Intent.ACTION_VIEW);
+            viewIntent.setDataAndType(uri, mimeType);
+            viewIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(Intent.createChooser(viewIntent, "فتح " + filename).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (Throwable ignored) {
+            try {
+                Intent shareIntent = new Intent(Intent.ACTION_SEND);
+                shareIntent.setType(mimeType);
+                shareIntent.putExtra(Intent.EXTRA_STREAM, uri);
+                shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(Intent.createChooser(shareIntent, "مشاركة " + filename).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            } catch (Throwable ignored2) {
+                // File is already safely saved in Downloads/Itqan
+            }
+        }
+    }
+
+    private String sanitizeFilename(String input) {
+        String base = (input == null ? "export_file" : input.trim())
+            .replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]+", "_")
+            .replace("..", "_");
+        if (base.isEmpty() || ".".equals(base)) {
+            return "export_file";
+        }
+        return base.length() > 120 ? base.substring(base.length() - 120) : base;
     }
 
     private void startNotificationService(boolean checkNow) {

@@ -14,6 +14,7 @@ export interface TeacherProfile {
   photoUrl?: string;
   role: 'teacher' | 'admin';
   active: boolean;
+  canEditQuizzes?: boolean;
   createdAt?: unknown;
 }
 
@@ -23,6 +24,7 @@ export interface TeacherInvite {
   name: string;
   role: 'teacher' | 'admin';
   active: boolean;
+  canEditQuizzes?: boolean;
   addedByUid: string;
   addedByEmail: string;
   createdAt?: string;
@@ -178,6 +180,7 @@ export interface MediaProctorResult {
     | 'no_face'
     | 'multiple_faces'
     | 'phone_or_notes'
+    | 'looking_away'
     | 'voice_detected';
   action: 'ok' | 'warn' | 'disqualify';
   severity: 'low' | 'medium' | 'high';

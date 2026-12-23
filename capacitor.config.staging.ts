@@ -1,8 +1,8 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'com.itqan.exams.staging',
-  appName: 'إتقان (تجريبي)',
+  appId: 'com.itqan.exams.beta',
+  appName: 'إتقان بروفا',
   webDir: 'dist',
   server: {
     androidScheme: 'https',
@@ -10,12 +10,12 @@ const config: CapacitorConfig = {
   plugins: {
     SplashScreen: {
       launchShowDuration: 1500,
-      backgroundColor: '#0B1220',
+      backgroundColor: '#1E1B4B',
       showSpinner: false,
     },
     StatusBar: {
       style: 'DARK',
-      backgroundColor: '#0B1220',
+      backgroundColor: '#1E1B4B',
     },
   },
 };

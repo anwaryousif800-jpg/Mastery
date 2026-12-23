@@ -21,6 +21,7 @@ import {
   createSecondaryAuthAccount,
   buildStudentLoginEmail,
 } from './firebase';
+import { colName } from './channel';
 import {
   AppNotification,
   AppRelease,
@@ -48,7 +49,7 @@ function toIso(val: unknown): string {
 // Students
 // ====================
 export async function fetchStudentsForTeacher(teacherId: string, isAdmin = false): Promise<StudentAccount[]> {
-  const path = 'students';
+  const path = colName('students');
   try {
     const q = isAdmin
       ? query(collection(db, path), limit(500))
@@ -98,7 +99,7 @@ export async function createStudentAccount(params: {
   }
 
   const uid = await createSecondaryAuthAccount(loginEmail, params.password);
-  const path = `students/${uid}`;
+  const path = `${colName('students')}/${uid}`;
   const docPayload: Record<string, unknown> = {
     uid,
     name: params.name.trim(),
@@ -116,7 +117,7 @@ export async function createStudentAccount(params: {
   }
 
   try {
-    await setDoc(doc(db, 'students', uid), docPayload);
+    await setDoc(doc(db, colName('students'), uid), docPayload);
     return {
       id: uid,
       uid,
@@ -135,9 +136,9 @@ export async function createStudentAccount(params: {
 }
 
 export async function deleteStudentAccount(studentId: string): Promise<void> {
-  const path = `students/${studentId}`;
+  const path = `${colName('students')}/${studentId}`;
   try {
-    await deleteDoc(doc(db, 'students', studentId));
+    await deleteDoc(doc(db, colName('students'), studentId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
@@ -147,7 +148,7 @@ export async function deleteStudentAccount(studentId: string): Promise<void> {
 // Question Bank
 // ====================
 export async function fetchQuestionBank(teacherId: string, isAdmin = false): Promise<BankQuestion[]> {
-  const path = 'question_bank';
+  const path = colName('question_bank');
   try {
     const q = isAdmin
       ? query(collection(db, path), limit(500))
@@ -176,7 +177,7 @@ export async function fetchQuestionBank(teacherId: string, isAdmin = false): Pro
 export async function createBankQuestion(
   question: Omit<BankQuestion, 'id' | 'createdAt'>
 ): Promise<BankQuestion> {
-  const path = 'question_bank';
+  const path = colName('question_bank');
   const payload: Record<string, unknown> = {
     teacherId: question.teacherId,
     questionText: question.questionText.trim(),
@@ -203,18 +204,18 @@ export async function updateBankQuestion(
   questionId: string,
   updates: Partial<Omit<BankQuestion, 'id' | 'teacherId' | 'createdAt'>>
 ): Promise<void> {
-  const path = `question_bank/${questionId}`;
+  const path = `${colName('question_bank')}/${questionId}`;
   try {
-    await updateDoc(doc(db, 'question_bank', questionId), updates as Record<string, unknown>);
+    await updateDoc(doc(db, colName('question_bank'), questionId), updates as Record<string, unknown>);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
 
 export async function deleteBankQuestion(questionId: string): Promise<void> {
-  const path = `question_bank/${questionId}`;
+  const path = `${colName('question_bank')}/${questionId}`;
   try {
-    await deleteDoc(doc(db, 'question_bank', questionId));
+    await deleteDoc(doc(db, colName('question_bank'), questionId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
@@ -223,7 +224,7 @@ export async function deleteBankQuestion(questionId: string): Promise<void> {
 export async function bulkImportBankQuestions(
   questions: Omit<BankQuestion, 'id' | 'createdAt'>[]
 ): Promise<void> {
-  const path = 'question_bank';
+  const path = colName('question_bank');
   try {
     const chunkSize = 400;
     for (let i = 0; i < questions.length; i += chunkSize) {
@@ -279,7 +280,7 @@ function mapQuizDoc(id: string, data: Record<string, unknown>): Quiz {
 }
 
 export async function fetchQuizzesForTeacher(teacherId: string, isAdmin = false): Promise<Quiz[]> {
-  const path = 'quizzes';
+  const path = colName('quizzes');
   try {
     const q = isAdmin
       ? query(collection(db, path), limit(200))
@@ -293,7 +294,7 @@ export async function fetchQuizzesForTeacher(teacherId: string, isAdmin = false)
 }
 
 export async function fetchQuizzesForStudent(teacherId: string): Promise<Quiz[]> {
-  const path = 'quizzes';
+  const path = colName('quizzes');
   try {
     const q = query(collection(db, path), where('teacherId', '==', teacherId), limit(200));
     const snap = await getDocs(q);
@@ -305,9 +306,9 @@ export async function fetchQuizzesForStudent(teacherId: string): Promise<Quiz[]>
 }
 
 export async function fetchQuizById(quizId: string): Promise<Quiz | null> {
-  const path = `quizzes/${quizId}`;
+  const path = `${colName('quizzes')}/${quizId}`;
   try {
-    const snap = await getDoc(doc(db, 'quizzes', quizId));
+    const snap = await getDoc(doc(db, colName('quizzes'), quizId));
     if (!snap.exists()) return null;
     return mapQuizDoc(snap.id, snap.data());
   } catch (err) {
@@ -316,9 +317,9 @@ export async function fetchQuizById(quizId: string): Promise<Quiz | null> {
 }
 
 export async function fetchQuizQuestions(quizId: string): Promise<QuizQuestion[]> {
-  const path = `quizzes/${quizId}/questions`;
+  const path = `${colName('quizzes')}/${quizId}/questions`;
   try {
-    const snap = await getDocs(query(collection(db, 'quizzes', quizId, 'questions'), limit(300)));
+    const snap = await getDocs(query(collection(db, colName('quizzes'), quizId, 'questions'), limit(300)));
     const list: QuizQuestion[] = snap.docs.map((d) => {
       const data = d.data();
       return {
@@ -341,9 +342,9 @@ export async function fetchQuizQuestions(quizId: string): Promise<QuizQuestion[]
 }
 
 export async function fetchQuizAssignments(quizId: string): Promise<string[]> {
-  const path = `quizzes/${quizId}/assignments`;
+  const path = `${colName('quizzes')}/${quizId}/assignments`;
   try {
-    const snap = await getDocs(query(collection(db, 'quizzes', quizId, 'assignments'), limit(500)));
+    const snap = await getDocs(query(collection(db, colName('quizzes'), quizId, 'assignments'), limit(500)));
     return snap.docs.map((d) => d.id);
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
@@ -351,9 +352,9 @@ export async function fetchQuizAssignments(quizId: string): Promise<string[]> {
 }
 
 export async function checkStudentQuizAssignment(quizId: string, studentId: string): Promise<boolean> {
-  const path = `quizzes/${quizId}/assignments/${studentId}`;
+  const path = `${colName('quizzes')}/${quizId}/assignments/${studentId}`;
   try {
-    const snap = await getDoc(doc(db, 'quizzes', quizId, 'assignments', studentId));
+    const snap = await getDoc(doc(db, colName('quizzes'), quizId, 'assignments', studentId));
     return snap.exists();
   } catch (err) {
     handleFirestoreError(err, OperationType.GET, path);
@@ -363,6 +364,7 @@ export async function checkStudentQuizAssignment(quizId: string, studentId: stri
 export async function saveQuizWithDetails(params: {
   quizId?: string;
   teacherId: string;
+  ownerTeacherId?: string;
   title: string;
   subject?: string;
   description?: string;
@@ -390,10 +392,26 @@ export async function saveQuizWithDetails(params: {
   const safeEntryWindow = Math.max(0, Math.min(60, Math.round(params.entryBatchWindowSeconds ?? 8)));
 
   let targetQuizId = params.quizId;
+  let ownerTeacherId = params.ownerTeacherId || params.teacherId;
+
   if (targetQuizId) {
-    const path = `quizzes/${targetQuizId}`;
+    const path = `${colName('quizzes')}/${targetQuizId}`;
+    // Always preserve the quiz's real owner teacherId so Admin edits pass Firestore subcollection rules
+    if (!params.ownerTeacherId) {
+      try {
+        const existingQuizSnap = await getDoc(doc(db, colName('quizzes'), targetQuizId));
+        if (existingQuizSnap.exists()) {
+          const existingOwner = existingQuizSnap.data()?.teacherId;
+          if (typeof existingOwner === 'string' && existingOwner.trim()) {
+            ownerTeacherId = existingOwner.trim();
+          }
+        }
+      } catch {
+        // Fall back to caller teacherId
+      }
+    }
     try {
-      await updateDoc(doc(db, 'quizzes', targetQuizId), {
+      await updateDoc(doc(db, colName('quizzes'), targetQuizId), {
         title: params.title.trim(),
         subject: safeSubject,
         description: (params.description || '').trim(),
@@ -417,7 +435,7 @@ export async function saveQuizWithDetails(params: {
       handleFirestoreError(err, OperationType.UPDATE, path);
     }
   } else {
-    const path = 'quizzes';
+    const path = colName('quizzes');
     try {
       const ref = await addDoc(collection(db, path), {
         teacherId: params.teacherId,
@@ -442,26 +460,27 @@ export async function saveQuizWithDetails(params: {
         createdAt: serverTimestamp(),
       });
       targetQuizId = ref.id;
+      ownerTeacherId = params.teacherId;
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, path);
     }
   }
 
   // Sync subcollection questions
-  const qPath = `quizzes/${targetQuizId}/questions`;
+  const qPath = `${colName('quizzes')}/${targetQuizId}/questions`;
   try {
-    const existingQSnap = await getDocs(collection(db, 'quizzes', targetQuizId, 'questions'));
+    const existingQSnap = await getDocs(collection(db, colName('quizzes'), targetQuizId, 'questions'));
     const batch = writeBatch(db);
     existingQSnap.docs.forEach((d) => batch.delete(d.ref));
 
     params.questions.forEach((q, idx) => {
-      const newQRef = doc(collection(db, 'quizzes', targetQuizId!, 'questions'));
+      const newQRef = doc(collection(db, colName('quizzes'), targetQuizId!, 'questions'));
       batch.set(newQRef, {
-        teacherId: params.teacherId,
-        sourceBankId: q.id,
+        teacherId: ownerTeacherId,
+        sourceBankId: String(q.id || '').slice(0, 128),
         questionText: q.questionText,
         questionType: q.questionType,
-        options: q.options,
+        options: q.options ?? [],
         correctAnswer: q.correctAnswer || '',
         points: Math.max(0.5, Number(q.points) || 1),
         subject: q.subject || 'عام',
@@ -470,16 +489,16 @@ export async function saveQuizWithDetails(params: {
     });
 
     // Sync assignments
-    const existingAssignSnap = await getDocs(collection(db, 'quizzes', targetQuizId, 'assignments'));
+    const existingAssignSnap = await getDocs(collection(db, colName('quizzes'), targetQuizId, 'assignments'));
     existingAssignSnap.docs.forEach((d) => batch.delete(d.ref));
 
     if (params.isPrivate) {
       params.assignedStudentIds.forEach((sid) => {
-        const assignRef = doc(db, 'quizzes', targetQuizId!, 'assignments', sid);
+        const assignRef = doc(db, colName('quizzes'), targetQuizId!, 'assignments', sid);
         batch.set(assignRef, {
           quizId: targetQuizId,
           studentId: sid,
-          teacherId: params.teacherId,
+          teacherId: ownerTeacherId,
           assignedAt: serverTimestamp(),
         });
       });
@@ -494,14 +513,14 @@ export async function saveQuizWithDetails(params: {
 }
 
 export async function deleteQuiz(quizId: string): Promise<void> {
-  const path = `quizzes/${quizId}`;
+  const path = `${colName('quizzes')}/${quizId}`;
   try {
     const batch = writeBatch(db);
-    const qSnap = await getDocs(collection(db, 'quizzes', quizId, 'questions'));
+    const qSnap = await getDocs(collection(db, colName('quizzes'), quizId, 'questions'));
     qSnap.docs.forEach((d) => batch.delete(d.ref));
-    const aSnap = await getDocs(collection(db, 'quizzes', quizId, 'assignments'));
+    const aSnap = await getDocs(collection(db, colName('quizzes'), quizId, 'assignments'));
     aSnap.docs.forEach((d) => batch.delete(d.ref));
-    batch.delete(doc(db, 'quizzes', quizId));
+    batch.delete(doc(db, colName('quizzes'), quizId));
     await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
@@ -535,7 +554,7 @@ function mapSubmissionDoc(id: string, data: Record<string, unknown>): Submission
 }
 
 export async function fetchSubmissionsForTeacher(teacherId: string, isAdmin = false): Promise<Submission[]> {
-  const path = 'submissions';
+  const path = colName('submissions');
   try {
     const q = isAdmin
       ? query(collection(db, path), limit(500))
@@ -549,7 +568,7 @@ export async function fetchSubmissionsForTeacher(teacherId: string, isAdmin = fa
 }
 
 export async function fetchStudentSubmissionsForQuiz(studentId: string, quizId: string): Promise<Submission[]> {
-  const path = 'submissions';
+  const path = colName('submissions');
   try {
     const q = query(collection(db, path), where('studentId', '==', studentId), limit(200));
     const snap = await getDocs(q);
@@ -572,7 +591,7 @@ export async function createSubmission(params: {
   studentCode: string;
   totalPoints: number;
 }): Promise<string> {
-  const path = 'submissions';
+  const path = colName('submissions');
   try {
     const payload: Record<string, unknown> = {
       quizId: params.quizId,
@@ -607,11 +626,11 @@ export async function completeSubmission(params: {
   warningsCount?: number;
   warningHistory?: string;
 }): Promise<void> {
-  const path = `submissions/${params.submissionId}`;
+  const path = `${colName('submissions')}/${params.submissionId}`;
   try {
     const batch = writeBatch(db);
     for (const ans of params.answerRecords) {
-      const ansRef = doc(collection(db, 'submissions', params.submissionId, 'answers'));
+      const ansRef = doc(collection(db, colName('submissions'), params.submissionId, 'answers'));
       const ansPayload: Record<string, unknown> = {
         submissionId: params.submissionId,
         questionId: ans.questionId,
@@ -640,7 +659,7 @@ export async function completeSubmission(params: {
       updatePayload.warningHistory = params.warningHistory.slice(0, 2000);
     }
 
-    batch.update(doc(db, 'submissions', params.submissionId), updatePayload);
+    batch.update(doc(db, colName('submissions'), params.submissionId), updatePayload);
     await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
@@ -652,9 +671,9 @@ export async function recordSubmissionWarning(
   warningsCount: number,
   warningHistory: string
 ): Promise<void> {
-  const path = `submissions/${submissionId}`;
+  const path = `${colName('submissions')}/${submissionId}`;
   try {
-    await updateDoc(doc(db, 'submissions', submissionId), {
+    await updateDoc(doc(db, colName('submissions'), submissionId), {
       warningsCount: Math.max(0, Math.min(50, Math.round(warningsCount))),
       warningHistory: warningHistory.slice(0, 2000),
     });
@@ -669,7 +688,7 @@ export async function disqualifySubmission(
   warningsCount?: number,
   warningHistory?: string
 ): Promise<void> {
-  const path = `submissions/${submissionId}`;
+  const path = `${colName('submissions')}/${submissionId}`;
   try {
     const payload: Record<string, unknown> = {
       status: 'disqualified',
@@ -682,16 +701,16 @@ export async function disqualifySubmission(
     if (typeof warningHistory === 'string') {
       payload.warningHistory = warningHistory.slice(0, 2000);
     }
-    await updateDoc(doc(db, 'submissions', submissionId), payload);
+    await updateDoc(doc(db, colName('submissions'), submissionId), payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
 
 export async function grantExtraChance(submission: Submission): Promise<void> {
-  const path = `submissions/${submission.id}`;
+  const path = `${colName('submissions')}/${submission.id}`;
   try {
-    await updateDoc(doc(db, 'submissions', submission.id), {
+    await updateDoc(doc(db, colName('submissions'), submission.id), {
       status: 'reset',
       extraChanceGranted: true,
       extraChanceCount: (submission.extraChanceCount || 0) + 1,
@@ -707,22 +726,22 @@ export async function updateSubmissionStatus(
   submissionId: string,
   updates: { status?: Submission['status']; score?: number }
 ): Promise<void> {
-  const path = `submissions/${submissionId}`;
+  const path = `${colName('submissions')}/${submissionId}`;
   try {
-    await updateDoc(doc(db, 'submissions', submissionId), updates as Record<string, unknown>);
+    await updateDoc(doc(db, colName('submissions'), submissionId), updates as Record<string, unknown>);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
 
 export async function batchResetSubmissions(submissionIds: string[]): Promise<void> {
-  const path = 'submissions';
+  const path = colName('submissions');
   try {
     const chunkSize = 400;
     for (let i = 0; i < submissionIds.length; i += chunkSize) {
       const batch = writeBatch(db);
       submissionIds.slice(i, i + chunkSize).forEach((id) => {
-        batch.update(doc(db, 'submissions', id), { status: 'reset' });
+        batch.update(doc(db, colName('submissions'), id), { status: 'reset' });
       });
       await batch.commit();
     }
@@ -732,13 +751,13 @@ export async function batchResetSubmissions(submissionIds: string[]): Promise<vo
 }
 
 export async function clearSubmissionsForTeacher(submissionIds: string[]): Promise<void> {
-  const path = 'submissions';
+  const path = colName('submissions');
   try {
     const chunkSize = 400;
     for (let i = 0; i < submissionIds.length; i += chunkSize) {
       const batch = writeBatch(db);
       submissionIds.slice(i, i + chunkSize).forEach((id) => {
-        batch.delete(doc(db, 'submissions', id));
+        batch.delete(doc(db, colName('submissions'), id));
       });
       await batch.commit();
     }
@@ -748,9 +767,9 @@ export async function clearSubmissionsForTeacher(submissionIds: string[]): Promi
 }
 
 export async function fetchSubmissionAnswers(submissionId: string): Promise<StudentAnswer[]> {
-  const path = `submissions/${submissionId}/answers`;
+  const path = `${colName('submissions')}/${submissionId}/answers`;
   try {
-    const snap = await getDocs(query(collection(db, 'submissions', submissionId, 'answers'), limit(300)));
+    const snap = await getDocs(query(collection(db, colName('submissions'), submissionId, 'answers'), limit(300)));
     return snap.docs.map((d) => {
       const data = d.data();
       return {
@@ -778,14 +797,14 @@ export async function updateAnswerGrading(
   pointsEarned: number,
   newSubmissionScore: number
 ): Promise<void> {
-  const path = `submissions/${submissionId}/answers/${answerId}`;
+  const path = `${colName('submissions')}/${submissionId}/answers/${answerId}`;
   try {
     const batch = writeBatch(db);
-    batch.update(doc(db, 'submissions', submissionId, 'answers', answerId), {
+    batch.update(doc(db, colName('submissions'), submissionId, 'answers', answerId), {
       isCorrect,
       pointsEarned,
     });
-    batch.update(doc(db, 'submissions', submissionId), {
+    batch.update(doc(db, colName('submissions'), submissionId), {
       score: newSubmissionScore,
     });
     await batch.commit();
@@ -798,9 +817,9 @@ export async function updateAnswerGrading(
 // Teacher Settings
 // ====================
 export async function fetchTeacherSettings(teacherId: string): Promise<TeacherSettings> {
-  const path = `settings/${teacherId}`;
+  const path = `${colName('settings')}/${teacherId}`;
   try {
-    const snap = await getDoc(doc(db, 'settings', teacherId));
+    const snap = await getDoc(doc(db, colName('settings'), teacherId));
     if (!snap.exists()) {
       return {
         teacherId,
@@ -831,9 +850,9 @@ export async function fetchTeacherSettings(teacherId: string): Promise<TeacherSe
 }
 
 export async function saveTeacherSettings(settings: Omit<TeacherSettings, 'updatedAt'>): Promise<void> {
-  const path = `settings/${settings.teacherId}`;
+  const path = `${colName('settings')}/${settings.teacherId}`;
   try {
-    await setDoc(doc(db, 'settings', settings.teacherId), {
+    await setDoc(doc(db, colName('settings'), settings.teacherId), {
       teacherId: settings.teacherId,
       defaultPreventScreenshot: settings.defaultPreventScreenshot,
       defaultPreventCopyPaste: settings.defaultPreventCopyPaste,
@@ -853,17 +872,19 @@ export async function saveTeacherSettings(settings: Omit<TeacherSettings, 'updat
 // Admin: Approved Teachers & Teacher Role Management
 // ====================
 export async function fetchApprovedTeachers(): Promise<TeacherInvite[]> {
-  const path = 'approved_teachers';
+  const path = colName('approved_teachers');
   try {
     const snap = await getDocs(query(collection(db, path), limit(200)));
     const items: TeacherInvite[] = snap.docs.map((d) => {
       const data = d.data();
+      const role: 'admin' | 'teacher' = data.role === 'admin' ? 'admin' : 'teacher';
       return {
         id: d.id,
         email: String(data.email || d.id).toLowerCase(),
         name: String(data.name || ''),
-        role: data.role === 'admin' ? 'admin' : 'teacher',
+        role,
         active: data.active !== false,
+        canEditQuizzes: role === 'admin' ? true : data.canEditQuizzes === true,
         addedByUid: String(data.addedByUid || ''),
         addedByEmail: String(data.addedByEmail || ''),
         createdAt: toIso(data.createdAt),
@@ -877,18 +898,20 @@ export async function fetchApprovedTeachers(): Promise<TeacherInvite[]> {
 }
 
 export async function fetchAllTeachers(): Promise<TeacherProfile[]> {
-  const path = 'teachers';
+  const path = colName('teachers');
   try {
     const snap = await getDocs(query(collection(db, path), limit(200)));
     const items: TeacherProfile[] = snap.docs.map((d) => {
       const data = d.data();
+      const role: 'admin' | 'teacher' = data.role === 'admin' ? 'admin' : 'teacher';
       return {
         uid: String(data.uid || d.id),
         email: String(data.email || '').toLowerCase(),
         name: String(data.name || 'معلم'),
         photoUrl: data.photoUrl ? String(data.photoUrl) : undefined,
-        role: data.role === 'admin' ? 'admin' : 'teacher',
+        role,
         active: data.active !== false,
+        canEditQuizzes: role === 'admin' ? true : data.canEditQuizzes === true,
         createdAt: toIso(data.createdAt),
       };
     });
@@ -902,17 +925,20 @@ export async function addTeacherInvite(params: {
   email: string;
   name: string;
   role: 'teacher' | 'admin';
+  canEditQuizzes?: boolean;
   addedByUid: string;
   addedByEmail: string;
 }): Promise<void> {
   const cleanEmail = params.email.trim().toLowerCase();
-  const path = `approved_teachers/${cleanEmail}`;
+  const path = `${colName('approved_teachers')}/${cleanEmail}`;
+  const allowEdit = params.role === 'admin' ? true : Boolean(params.canEditQuizzes);
   try {
-    await setDoc(doc(db, 'approved_teachers', cleanEmail), {
+    await setDoc(doc(db, colName('approved_teachers'), cleanEmail), {
       email: cleanEmail,
       name: params.name.trim(),
       role: params.role,
       active: true,
+      canEditQuizzes: allowEdit,
       addedByUid: params.addedByUid,
       addedByEmail: params.addedByEmail.toLowerCase(),
       createdAt: serverTimestamp(),
@@ -925,12 +951,12 @@ export async function addTeacherInvite(params: {
 
 export async function updateTeacherInvite(
   email: string,
-  updates: { name?: string; role?: 'teacher' | 'admin'; active?: boolean }
+  updates: { name?: string; role?: 'teacher' | 'admin'; active?: boolean; canEditQuizzes?: boolean }
 ): Promise<void> {
   const cleanEmail = email.trim().toLowerCase();
-  const path = `approved_teachers/${cleanEmail}`;
+  const path = `${colName('approved_teachers')}/${cleanEmail}`;
   try {
-    await updateDoc(doc(db, 'approved_teachers', cleanEmail), {
+    await updateDoc(doc(db, colName('approved_teachers'), cleanEmail), {
       ...updates,
       updatedAt: serverTimestamp(),
     });
@@ -941,9 +967,9 @@ export async function updateTeacherInvite(
 
 export async function deleteTeacherInvite(email: string): Promise<void> {
   const cleanEmail = email.trim().toLowerCase();
-  const path = `approved_teachers/${cleanEmail}`;
+  const path = `${colName('approved_teachers')}/${cleanEmail}`;
   try {
-    await deleteDoc(doc(db, 'approved_teachers', cleanEmail));
+    await deleteDoc(doc(db, colName('approved_teachers'), cleanEmail));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
@@ -951,20 +977,20 @@ export async function deleteTeacherInvite(email: string): Promise<void> {
 
 export async function updateTeacherAccess(
   teacherId: string,
-  updates: { role?: 'teacher' | 'admin'; active?: boolean }
+  updates: { role?: 'teacher' | 'admin'; active?: boolean; canEditQuizzes?: boolean }
 ): Promise<void> {
-  const path = `teachers/${teacherId}`;
+  const path = `${colName('teachers')}/${teacherId}`;
   try {
-    await updateDoc(doc(db, 'teachers', teacherId), updates as Record<string, unknown>);
+    await updateDoc(doc(db, colName('teachers'), teacherId), updates as Record<string, unknown>);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
 
 export async function deleteTeacherAccount(teacherId: string): Promise<void> {
-  const path = `teachers/${teacherId}`;
+  const path = `${colName('teachers')}/${teacherId}`;
   try {
-    await deleteDoc(doc(db, 'teachers', teacherId));
+    await deleteDoc(doc(db, colName('teachers'), teacherId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
@@ -1002,7 +1028,7 @@ function mapNotificationDoc(id: string, data: Record<string, unknown>): AppNotif
 }
 
 export async function fetchNotificationsForTeacher(teacherId: string): Promise<AppNotification[]> {
-  const path = 'notifications';
+  const path = colName('notifications');
   try {
     const q = query(collection(db, path), where('teacherId', '==', teacherId), limit(100));
     const snap = await getDocs(q);
@@ -1015,7 +1041,7 @@ export async function fetchNotificationsForTeacher(teacherId: string): Promise<A
 }
 
 export async function fetchInboxNotificationsForTeacher(): Promise<AppNotification[]> {
-  const path = 'notifications';
+  const path = colName('notifications');
   try {
     const [allSnap, teachersSnap] = await Promise.all([
       getDocs(
@@ -1038,7 +1064,7 @@ export async function fetchNotificationsForStudent(
   teacherId: string,
   studentUid: string
 ): Promise<AppNotification[]> {
-  const path = 'notifications';
+  const path = colName('notifications');
   try {
     const [teacherAllSnap, globalAllSnap, globalStudentsSnap, targetedSnap] = await Promise.all([
       getDocs(
@@ -1079,7 +1105,7 @@ export async function createAppNotification(params: {
   targetType: AppNotification['targetType'];
   targetStudentIds: string[];
 }): Promise<void> {
-  const path = 'notifications';
+  const path = colName('notifications');
   const isGlobal =
     params.targetType === 'global_all' ||
     params.targetType === 'global_teachers' ||
@@ -1116,9 +1142,9 @@ export async function createAppNotification(params: {
 }
 
 export async function deleteAppNotification(notificationId: string): Promise<void> {
-  const path = `notifications/${notificationId}`;
+  const path = `${colName('notifications')}/${notificationId}`;
   try {
-    await deleteDoc(doc(db, 'notifications', notificationId));
+    await deleteDoc(doc(db, colName('notifications'), notificationId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
@@ -1128,9 +1154,9 @@ export async function deleteAppNotification(notificationId: string): Promise<voi
 // Android App Release Metadata (Auto-Update Alert)
 // ====================
 export async function fetchAndroidRelease(): Promise<AppRelease | null> {
-  const path = 'app_releases/android';
+  const path = `${colName('app_releases')}/android`;
   try {
-    const snap = await getDoc(doc(db, 'app_releases', 'android'));
+    const snap = await getDoc(doc(db, colName('app_releases'), 'android'));
     if (!snap.exists()) return null;
     const data = snap.data();
     return {
@@ -1156,13 +1182,13 @@ export async function saveAndroidRelease(params: {
   forceUpdate: boolean;
   updatedByUid: string;
 }): Promise<void> {
-  const path = 'app_releases/android';
+  const path = `${colName('app_releases')}/android`;
   const cleanUrl = params.apkDownloadUrl.trim();
   if (!cleanUrl.startsWith('https://')) {
     throw new Error('يجب أن يبدأ رابط تحميل ملف APK بـ https:// لضمان أمان التحديث.');
   }
   try {
-    await setDoc(doc(db, 'app_releases', 'android'), {
+    await setDoc(doc(db, colName('app_releases'), 'android'), {
       platform: 'android',
       latestVersionCode: Math.max(1, Math.round(params.latestVersionCode)),
       latestVersionName: params.latestVersionName.trim().slice(0, 32),

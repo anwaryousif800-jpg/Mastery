@@ -33,6 +33,9 @@
         "active": {
           "type": "boolean"
         },
+        "canEditQuizzes": {
+          "type": "boolean"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -61,6 +64,9 @@
           "enum": ["teacher", "admin"]
         },
         "active": {
+          "type": "boolean"
+        },
+        "canEditQuizzes": {
           "type": "boolean"
         },
         "addedByUid": {
@@ -708,6 +714,54 @@
     "/app_releases/{platform}": {
       "schema": { "$ref": "#/entities/AppRelease" },
       "description": "Latest Android APK release metadata published by admins."
+    },
+    "/beta_approved_teachers/{inviteEmail}": {
+      "schema": { "$ref": "#/entities/TeacherInvite" },
+      "description": "[BETA] Isolated allowlisted Google emails for beta/prova channel."
+    },
+    "/beta_teachers/{teacherId}": {
+      "schema": { "$ref": "#/entities/TeacherProfile" },
+      "description": "[BETA] Isolated teacher accounts for beta/prova channel."
+    },
+    "/beta_students/{studentId}": {
+      "schema": { "$ref": "#/entities/StudentAccount" },
+      "description": "[BETA] Isolated student accounts for beta/prova channel."
+    },
+    "/beta_question_bank/{questionId}": {
+      "schema": { "$ref": "#/entities/BankQuestion" },
+      "description": "[BETA] Isolated question bank for beta/prova channel."
+    },
+    "/beta_quizzes/{quizId}": {
+      "schema": { "$ref": "#/entities/Quiz" },
+      "description": "[BETA] Isolated quizzes for beta/prova channel."
+    },
+    "/beta_quizzes/{quizId}/questions/{questionId}": {
+      "schema": { "$ref": "#/entities/QuizQuestion" },
+      "description": "[BETA] Isolated quiz questions for beta/prova channel."
+    },
+    "/beta_quizzes/{quizId}/assignments/{studentId}": {
+      "schema": { "$ref": "#/entities/QuizAssignment" },
+      "description": "[BETA] Isolated private quiz student assignments for beta/prova channel."
+    },
+    "/beta_submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/Submission" },
+      "description": "[BETA] Isolated student exam attempts for beta/prova channel."
+    },
+    "/beta_submissions/{submissionId}/answers/{answerId}": {
+      "schema": { "$ref": "#/entities/StudentAnswer" },
+      "description": "[BETA] Isolated detailed answers for beta/prova channel."
+    },
+    "/beta_settings/{teacherId}": {
+      "schema": { "$ref": "#/entities/TeacherSettings" },
+      "description": "[BETA] Isolated teacher settings for beta/prova channel."
+    },
+    "/beta_notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "[BETA] Isolated notifications for beta/prova channel."
+    },
+    "/beta_app_releases/{platform}": {
+      "schema": { "$ref": "#/entities/AppRelease" },
+      "description": "[BETA] Isolated Android APK beta release metadata."
     }
   }
 }

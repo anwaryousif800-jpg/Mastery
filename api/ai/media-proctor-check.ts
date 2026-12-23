@@ -1,6 +1,5 @@
+import crypto from 'node:crypto';
 import { GoogleGenAI } from '@google/genai';
-import { initializeApp, getApps, getApp } from 'firebase-admin/app';
-import { getAuth as getAdminAuth } from 'firebase-admin/auth';
 
 interface ReqLike {
   method?: string;
@@ -28,9 +27,59 @@ const PROJECT_ID =
   process.env.VITE_FIREBASE_PROJECT_ID ||
   'turing-destination-tzp7b';
 
-const adminApp = getApps().length ? getApp() : initializeApp({ projectId: PROJECT_ID });
-const adminAuth = getAdminAuth(adminApp);
+const GOOGLE_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+let cachedCerts: { map: Record<string, string>; expiresAt: number } | null = null;
 const rateBuckets = new Map<string, number[]>();
+
+async function verifyFirebaseIdToken(token: string): Promise<void> {
+  const parts = token.split('.');
+  if (parts.length !== 3) throw new Error('MALFORMED_JWT');
+  const [headerB64, payloadB64, sigB64] = parts;
+  const header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8')) as {
+    alg?: string;
+    kid?: string;
+  };
+  if (header.alg !== 'RS256' || !header.kid) throw new Error('INVALID_ALG');
+  const now = Date.now();
+  const loadCerts = async (force = false) => {
+    if (!force && cachedCerts && now < cachedCerts.expiresAt) return cachedCerts.map;
+    const resp = await fetch(GOOGLE_CERTS_URL);
+    if (!resp.ok) throw new Error('CERT_FETCH_FAILED');
+    const map = (await resp.json()) as Record<string, string>;
+    const cc = resp.headers.get('cache-control') || '';
+    const match = cc.match(/max-age=(\d+)/i);
+    const maxAgeMs = match ? Math.max(60, Number(match[1])) * 1000 : 3600_000;
+    cachedCerts = { map, expiresAt: now + maxAgeMs };
+    return map;
+  };
+  let certs = await loadCerts(false);
+  let cert = certs[header.kid];
+  if (!cert) {
+    certs = await loadCerts(true);
+    cert = certs[header.kid];
+  }
+  if (!cert) throw new Error('UNKNOWN_KID');
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${headerB64}.${payloadB64}`);
+  verifier.end();
+  if (!verifier.verify(cert, Buffer.from(sigB64, 'base64url'))) throw new Error('BAD_SIGNATURE');
+  const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
+    sub?: string;
+    aud?: string;
+    iss?: string;
+    exp?: number;
+    iat?: number;
+    auth_time?: number;
+  };
+  const nowSec = Math.floor(now / 1000);
+  if (payload.aud !== PROJECT_ID) throw new Error('BAD_AUD');
+  if (payload.iss !== `https://securetoken.google.com/${PROJECT_ID}`) throw new Error('BAD_ISS');
+  if (typeof payload.sub !== 'string' || payload.sub.length === 0) throw new Error('BAD_SUB');
+  if (typeof payload.exp !== 'number' || payload.exp <= nowSec) throw new Error('EXPIRED');
+  if (typeof payload.iat !== 'number' || payload.iat > nowSec + 300) throw new Error('BAD_IAT');
+  if (typeof payload.auth_time === 'number' && payload.auth_time > nowSec + 300) throw new Error('BAD_AUTH_TIME');
+}
 
 function isAllowedOrigin(origin: string | undefined): boolean {
   if (!origin) return false;
@@ -41,10 +90,16 @@ function isAllowedOrigin(origin: string | undefined): boolean {
   const allowed = new Set([...DEFAULT_ORIGINS, ...envOrigins]);
   if (allowed.has(origin)) return true;
   if (process.env.VERCEL_URL && origin === `https://${process.env.VERCEL_URL}`) return true;
+  if (
+    process.env.VERCEL_PROJECT_PRODUCTION_URL &&
+    origin === `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+  ) {
+    return true;
+  }
   return false;
 }
 
-function isRateLimited(ip: string, maxPerMinute = 20): boolean {
+function isRateLimited(ip: string, maxPerMinute = 30): boolean {
   const now = Date.now();
   const recent = (rateBuckets.get(ip) || []).filter((ts) => now - ts < 60_000);
   if (recent.length >= maxPerMinute) return true;
@@ -111,7 +166,7 @@ export default async function handler(req: ReqLike, res: ResLike) {
   if (!token) return res.status(401).json({ error: 'يرجى تسجيل الدخول للمتابعة.' });
 
   try {
-    await adminAuth.verifyIdToken(token);
+    await verifyFirebaseIdToken(token);
   } catch {
     return res.status(401).json({ error: 'انتهت صلاحية الجلسة. يرجى إعادة تسجيل الدخول.' });
   }
@@ -166,24 +221,29 @@ export default async function handler(req: ReqLike, res: ResLike) {
     }
     blocks.push({
       type: 'text',
-      text: `أنت مراقب امتحانات ذكي وعادل في منصة "إتقان". افحص لقطة الكاميرا الحالية للطالب (إن وُجدت) وبيانات الميكروفون ثم أعد JSON فقط.
+      text: `أنت مراقب امتحانات ذكي ودقيق في منصة "إتقان". افحص لقطة الكاميرا الحالية للطالب (إن وُجدت) وبيانات الميكروفون ثم أعد JSON فقط.
 
 بيانات الميكروفون الحالية:
-- هل رُصد صوت كلام/ضوضاء مستمرة من الميكروفون؟ ${micSpeechDetected ? 'نعم' : 'لا'}
-- مستوى الصوت النسبي (0-100): ${micLevel}
+- هل رُصد كلام/صوت واضح من الميكروفون؟ ${micSpeechDetected ? 'نعم' : 'لا'}
+- مستوى الصوت الأقصى النسبي (0-100): ${micLevel}
 - التحذيرات المستخدمة حالياً: ${warningsUsed} / ${maxWarnings}
 
-معايير الفحص العادل:
-1. إذا كان وجه الطالب ظاهراً وحده بوضوح، ولا يوجد هاتف أو كتاب مفتوح أو شخص آخر، ولم يُرصد صوت كلام مستمر => violationDetected = false و violationType = "ok" و action = "ok".
-2. لا تعتبر ضعف الإضاءة الطفيف أو انحناءة بسيطة أو نظرة تفكير عابرة مخالفة.
-3. سجّل مخالفة فقط عند دليل واضح: camera_blocked, no_face, multiple_faces, phone_or_notes, voice_detected.
+معايير المراقبة الدقيقة:
+1. إذا كان "رُصد كلام/صوت واضح" = نعم ومستوى الصوت >= 16 => هذه مخالفة صوتية واضحة (احتمال حديث الطالب أو سؤال شخص بجانبه عن الإجابة). يجب إرجاع violationDetected = true و violationType = "voice_detected".
+2. افحص اتجاه رأس الطالب ونظره في الصورة بدقة:
+   - "looking_away": إذا كان الطالب يلتفت برأسه أو ينظر بعينيه بشكل واضح لليمين أو اليسار أو للأسفل أو بعيداً عن الشاشة (حتى بدون ظهور هاتف).
+   - "camera_blocked": الكاميرا مغطاة أو سوداء أو غير واضحة عمداً.
+   - "no_face": وجه الطالب غير ظاهر أو غادر الكادر.
+   - "multiple_faces": ظهور أكثر من شخص في الصورة.
+   - "phone_or_notes": هاتف أو ورقة/كتاب بيد الطالب أو أمامه.
+3. فقط إذا كان وجه الطالب موجّهاً مباشرة للشاشة وحده ولا يوجد هاتف/ملاحظات و"رُصد كلام/صوت" = لا => violationDetected = false و violationType = "ok" و action = "ok".
 4. عند وجود مخالفة: إذا كانت (${warningsUsed} + 1) >= ${maxWarnings} اجعل action = "disqualify" وإلا "warn".
-5. اكتب message قصيرة ومهنية بالعربية للطالب و reason مختصراً للمعلم.`,
+5. اكتب message عربية قصيرة ومباشرة للطالب توضّح السبب، وreason مختصراً للمعلم.`,
     });
 
     const ai = new GoogleGenAI({
       apiKey: process.env.GEMINI_API_KEY,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' }, timeout: 15_000 },
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' }, timeout: 11_000 },
     });
 
     const models: Array<{ model: string; level: 'minimal' }> = [
@@ -216,6 +276,7 @@ export default async function handler(req: ReqLike, res: ResLike) {
                     'no_face',
                     'multiple_faces',
                     'phone_or_notes',
+                    'looking_away',
                     'voice_detected',
                   ],
                 },
@@ -230,14 +291,22 @@ export default async function handler(req: ReqLike, res: ResLike) {
         });
         rawJson = extractText(interaction);
         if (rawJson) break;
-      } catch {
-        // try fallback model
+      } catch (err: unknown) {
+        const errName = err instanceof Error ? err.name : 'UnknownError';
+        console.warn(`[media-proctor-check] model ${m.model} failed (${errName})`);
       }
     }
 
-    if (!rawJson) return res.status(200).json(OK_RESPONSE);
+    if (!rawJson) {
+      return res.status(503).json({ error: 'تعذر تحليل لقطة الكاميرا عبر الخادم مؤقتاً.' });
+    }
 
-    const parsed = JSON.parse(rawJson) as {
+    const cleanedJson = rawJson
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+
+    const parsed = JSON.parse(cleanedJson) as {
       violationDetected?: boolean;
       violationType?: string;
       message?: string;
@@ -250,12 +319,21 @@ export default async function handler(req: ReqLike, res: ResLike) {
       'no_face',
       'multiple_faces',
       'phone_or_notes',
+      'looking_away',
       'voice_detected',
     ]);
-    const violationType = allowedTypes.has(parsed.violationType || '')
+    let violationType = allowedTypes.has(parsed.violationType || '')
       ? parsed.violationType!
       : 'ok';
-    if (!parsed.violationDetected || violationType === 'ok') {
+    let hasViolation = Boolean(parsed.violationDetected) && violationType !== 'ok';
+
+    // Safety net: sustained speech reported by client audio detector must not be silently dismissed
+    if (!hasViolation && micSpeechDetected && micLevel >= 18) {
+      hasViolation = true;
+      violationType = 'voice_detected';
+    }
+
+    if (!hasViolation) {
       return res.status(200).json(OK_RESPONSE);
     }
 
@@ -265,7 +343,8 @@ export default async function handler(req: ReqLike, res: ResLike) {
       no_face: 'عدم ظهور الطالب أمام الكاميرا',
       multiple_faces: 'ظهور أكثر من شخص في نطاق الكاميرا',
       phone_or_notes: 'رصد هاتف أو ملاحظات غير مسموح بها',
-      voice_detected: 'رصد صوت كلام مستمر أثناء الاختبار',
+      looking_away: 'إبعاد النظر أو الالتفات بعيداً عن شاشة الاختبار',
+      voice_detected: 'رصد صوت كلام أو همس أثناء الاختبار',
     };
     const reason =
       typeof parsed.reason === 'string' && parsed.reason.trim()

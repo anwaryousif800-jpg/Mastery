@@ -2,8 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { Routes, Route, Link, useNavigate, useParams, useLocation } from 'react-router-dom';
 import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { useAuth } from '../contexts/AuthContext';
+import { getChannelStorageItem, setChannelStorageItem } from '../lib/channel';
 import { db } from '../lib/firebase';
 import { scheduleLocalNotification, seedBackgroundSeenNotificationIds } from '../lib/capacitorBridge';
+import { saveExportedFile } from '../lib/fileDownload';
 import {
   batchResetSubmissions,
   bulkImportBankQuestions,
@@ -25,7 +27,7 @@ import {
   updateSubmissionStatus,
 } from '../lib/firestoreService';
 import { BankQuestion, QuestionType, Quiz, StudentAccount, Submission } from '../types';
-import { formatArabicDateTime, toLocalISO } from '../lib/utils';
+import { formatArabicDateTime, formatDurationArabic, toLocalISO } from '../lib/utils';
 import { format } from 'date-fns';
 import { ar } from 'date-fns/locale';
 // @ts-ignore
@@ -82,7 +84,7 @@ export function TeacherPortal() {
 
     const readIdSet = (key: string): Set<string> => {
       try {
-        const raw = localStorage.getItem(key);
+        const raw = getChannelStorageItem(key);
         const parsed = raw ? JSON.parse(raw) : [];
         return new Set(Array.isArray(parsed) ? parsed.map(String) : []);
       } catch {
@@ -91,11 +93,7 @@ export function TeacherPortal() {
     };
 
     const writeIdSet = (key: string, set: Set<string>) => {
-      try {
-        localStorage.setItem(key, JSON.stringify(Array.from(set).slice(-300)));
-      } catch {
-        // Ignore storage quota errors
-      }
+      setChannelStorageItem(key, JSON.stringify(Array.from(set).slice(-300)));
     };
 
     const itemsByKey = new Map<string, { id: string; title: string; body: string }>();
@@ -291,6 +289,8 @@ function Dashboard() {
   const [statusFilter, setStatusFilter] = useState<'all' | 'completed' | 'disqualified' | 'in_progress'>('all');
   const [subjectFilter, setSubjectFilter] = useState<string>('all');
   const [showOnlyRecent, setShowOnlyRecent] = useState(false);
+  const [exportingType, setExportingType] = useState<'pdf' | 'excel' | null>(null);
+  const [exportNotice, setExportNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
     if (teacherProfile) {
@@ -356,51 +356,103 @@ function Dashboard() {
     setSubmissions([]);
   }
 
-  function downloadPDF() {
+  async function downloadPDF() {
+    if (exportingType) return;
     const element = document.getElementById('submissions-report');
     if (!element) return;
 
-    const opt = {
-      margin: 10,
-      filename: `تقرير_نتائج_الطلاب_${format(new Date(), 'yyyy-MM-dd')}.pdf`,
-      image: { type: 'jpeg' as const, quality: 0.98 },
-      html2canvas: { scale: 2, useCORS: true, letterRendering: true },
-      jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' as const },
-    };
+    setExportNotice(null);
+    setExportingType('pdf');
+    const filename = `تقرير_نتائج_الطلاب_${format(new Date(), 'yyyy-MM-dd')}.pdf`;
+    const prevCssText = element.style.cssText;
 
-    element.style.display = 'block';
-    html2pdf()
-      .set(opt)
-      .from(element)
-      .save()
-      .then(() => {
-        element.style.display = 'none';
+    try {
+      // Force crisp A4 white light-mode layout offscreen so mobile widths and dark mode never break PDF output
+      element.style.display = 'block';
+      element.style.position = 'fixed';
+      element.style.top = '0';
+      element.style.left = '-9999px';
+      element.style.width = '794px';
+      element.style.backgroundColor = '#ffffff';
+      element.style.color = '#0f172a';
+      element.style.zIndex = '-1';
+
+      const opt = {
+        margin: 10,
+        filename,
+        image: { type: 'jpeg' as const, quality: 0.96 },
+        html2canvas: { scale: 2, useCORS: true, letterRendering: true, backgroundColor: '#ffffff' },
+        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' as const },
+      };
+
+      const pdfBlob = (await html2pdf().set(opt).from(element).outputPdf('blob')) as Blob;
+      const saved = await saveExportedFile({
+        filename,
+        mimeType: 'application/pdf',
+        blob: pdfBlob,
       });
+      setExportNotice({ type: 'success', text: saved.message });
+    } catch (err: unknown) {
+      setExportNotice({
+        type: 'error',
+        text: (err as Error)?.message || 'تعذر تصدير ملف PDF. يرجى المحاولة مرة أخرى.',
+      });
+    } finally {
+      element.style.cssText = prevCssText;
+      element.style.display = 'none';
+      setExportingType(null);
+    }
   }
 
-  function downloadExcel() {
-    const data = filteredSubmissions.map((sub, index) => ({
-      الترتيب: index + 1,
-      'اسم الطالب': sub.studentName,
-      الكود: sub.studentCode,
-      الاختبار: sub.quizTitle,
-      الدرجة: sub.score,
-      'الدرجة النهائية': sub.totalPoints,
-      الحالة:
-        sub.status === 'completed'
-          ? 'مكتمل'
-          : sub.status === 'disqualified'
-            ? 'مستبعد'
-            : 'قيد الحل',
-      'تاريخ البدء': sub.startedAt ? format(new Date(sub.startedAt), 'yyyy-MM-dd HH:mm:ss') : '-',
-      'تاريخ الانتهاء': sub.completedAt ? format(new Date(sub.completedAt), 'yyyy-MM-dd HH:mm:ss') : '-',
-      'سبب الاستبعاد': sub.disqualificationReason || '-',
-    }));
+  async function downloadExcel() {
+    if (exportingType) return;
+    setExportNotice(null);
+    setExportingType('excel');
+    const filename = `تقرير_نتائج_الطلاب_${format(new Date(), 'yyyy-MM-dd')}.xlsx`;
 
-    const worksheet = XLSX.utils.json_to_sheet(data);
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, 'نتائج الطلاب');
-    XLSX.writeFile(workbook, `تقرير_نتائج_الطلاب_${format(new Date(), 'yyyy-MM-dd')}.xlsx`);
+    try {
+      const data = filteredSubmissions.map((sub, index) => ({
+        الترتيب: index + 1,
+        'اسم الطالب': sub.studentName,
+        الكود: sub.studentCode,
+        الاختبار: sub.quizTitle,
+        الدرجة: sub.score,
+        'الدرجة النهائية': sub.totalPoints,
+        الحالة:
+          sub.status === 'completed'
+            ? 'مكتمل'
+            : sub.status === 'disqualified'
+              ? 'مستبعد'
+              : 'قيد الحل',
+        'تاريخ البدء': sub.startedAt ? format(new Date(sub.startedAt), 'yyyy-MM-dd HH:mm:ss') : '-',
+        'تاريخ الانتهاء': sub.completedAt ? format(new Date(sub.completedAt), 'yyyy-MM-dd HH:mm:ss') : '-',
+        'سبب الاستبعاد': sub.disqualificationReason || '-',
+      }));
+
+      const worksheet = XLSX.utils.json_to_sheet(data);
+      const workbook = XLSX.utils.book_new();
+      if (!workbook.Workbook) workbook.Workbook = {};
+      workbook.Workbook.Views = [{ RTL: true }];
+      XLSX.utils.book_append_sheet(workbook, worksheet, 'نتائج الطلاب');
+
+      const wbArray = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer;
+      const excelBlob = new Blob([wbArray], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
+      const saved = await saveExportedFile({
+        filename,
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        blob: excelBlob,
+      });
+      setExportNotice({ type: 'success', text: saved.message });
+    } catch (err: unknown) {
+      setExportNotice({
+        type: 'error',
+        text: (err as Error)?.message || 'تعذر تصدير ملف Excel. يرجى المحاولة مرة أخرى.',
+      });
+    } finally {
+      setExportingType(null);
+    }
   }
 
   if (loading) {
@@ -424,19 +476,21 @@ function Dashboard() {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={downloadPDF}
-              className="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold flex items-center gap-2 transition-colors whitespace-nowrap"
+              disabled={exportingType !== null}
+              onClick={() => void downloadPDF()}
+              className="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold flex items-center gap-2 transition-colors whitespace-nowrap disabled:opacity-50"
             >
               <FileDown className="w-4 h-4" />
-              تصدير PDF
+              {exportingType === 'pdf' ? 'جاري تجهيز PDF...' : 'تصدير PDF'}
             </button>
             <button
               type="button"
-              onClick={downloadExcel}
-              className="px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold flex items-center gap-2 transition-colors whitespace-nowrap"
+              disabled={exportingType !== null}
+              onClick={() => void downloadExcel()}
+              className="px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold flex items-center gap-2 transition-colors whitespace-nowrap disabled:opacity-50"
             >
               <FileDown className="w-4 h-4" />
-              تصدير Excel
+              {exportingType === 'excel' ? 'جاري تجهيز Excel...' : 'تصدير Excel'}
             </button>
             <button
               type="button"
@@ -447,6 +501,18 @@ function Dashboard() {
             </button>
           </div>
         </div>
+
+        {exportNotice && (
+          <div
+            className={`px-4 py-3 rounded-2xl text-xs font-bold border ${
+              exportNotice.type === 'success'
+                ? 'bg-teal-500/10 border-teal-500/25 text-teal-700 dark:text-teal-300'
+                : 'bg-red-500/10 border-red-500/25 text-red-600 dark:text-red-400'
+            }`}
+          >
+            {exportNotice.text}
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-3 pt-4 border-t border-slate-200/70 dark:border-white/[0.08]">
           <div className="relative flex-1 min-w-[200px]">
@@ -700,7 +766,7 @@ function Dashboard() {
 }
 
 function QuizList() {
-  const { teacherProfile } = useAuth();
+  const { teacherProfile, isAdmin, canEditQuizzes } = useAuth();
   const [quizzes, setQuizzes] = useState<Quiz[]>([]);
   const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
@@ -709,14 +775,14 @@ function QuizList() {
 
   useEffect(() => {
     if (teacherProfile) loadQuizzes();
-  }, [teacherProfile]);
+  }, [teacherProfile, isAdmin]);
 
   async function loadQuizzes() {
     if (!teacherProfile) return;
     setLoading(true);
     try {
-      // Strict teacher isolation: each teacher sees only their own quizzes across all their subjects
-      const data = await fetchQuizzesForTeacher(teacherProfile.uid, false);
+      // Admins have full visibility & control; regular teachers see only their own quizzes
+      const data = await fetchQuizzesForTeacher(teacherProfile.uid, isAdmin);
       setQuizzes(data);
     } finally {
       setLoading(false);
@@ -786,9 +852,11 @@ function QuizList() {
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                <span>المدة: {quiz.durationMinutes} دقيقة</span>
+                <span>المدة: {formatDurationArabic(quiz.durationMinutes)}</span>
                 <span aria-hidden="true">·</span>
                 <span>يبدأ: {formatArabicDateTime(quiz.startTime)}</span>
+                <span aria-hidden="true">·</span>
+                <span>يُغلق: {formatArabicDateTime(quiz.endTime)}</span>
                 <span aria-hidden="true">·</span>
                 <span>{quiz.questionCount || 0} سؤال</span>
                 <span aria-hidden="true">·</span>
@@ -803,14 +871,23 @@ function QuizList() {
             </div>
 
             <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
-              <button
-                type="button"
-                onClick={() => navigate(`/teacher/quizzes/edit/${quiz.id}`)}
-                className="p-2.5 rounded-xl glass-surface text-slate-500 hover:text-sky-500 transition-colors"
-                title="تعديل"
-              >
-                <Edit className="w-4 h-4" />
-              </button>
+              {canEditQuizzes ? (
+                <button
+                  type="button"
+                  onClick={() => navigate(`/teacher/quizzes/edit/${quiz.id}`)}
+                  className="p-2.5 rounded-xl glass-surface text-slate-500 hover:text-sky-500 transition-colors"
+                  title="تعديل"
+                >
+                  <Edit className="w-4 h-4" />
+                </button>
+              ) : (
+                <span
+                  className="px-2.5 py-1.5 rounded-xl glass-surface text-[11px] font-bold text-slate-400"
+                  title="تعديل الاختبارات يحتاج صلاحية من الأدمن"
+                >
+                  التعديل مقفول
+                </span>
+              )}
               <button
                 type="button"
                 onClick={() => handleDelete(quiz.id)}
@@ -836,15 +913,18 @@ function QuizList() {
 function QuizForm() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { teacherProfile } = useAuth();
+  const { teacherProfile, isAdmin, canEditQuizzes } = useAuth();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [ownerTeacherId, setOwnerTeacherId] = useState<string>('');
 
   const [title, setTitle] = useState('');
   const [subject, setSubject] = useState('عام');
   const [startTime, setStartTime] = useState('');
   const [endTime, setEndTime] = useState('');
   const [duration, setDuration] = useState(30);
+  const [durationUnit, setDurationUnit] = useState<'minutes' | 'seconds'>('minutes');
+  const [formError, setFormError] = useState('');
   const [questions, setQuestions] = useState<BankQuestion[]>([]);
   const [preventScreenshot, setPreventScreenshot] = useState(true);
   const [preventCopyPaste, setPreventCopyPaste] = useState(true);
@@ -891,8 +971,8 @@ function QuizForm() {
     setLoading(true);
     try {
       const [studentsList, bankList, settings] = await Promise.all([
-        fetchStudentsForTeacher(teacherProfile.uid, false),
-        fetchQuestionBank(teacherProfile.uid, false),
+        fetchStudentsForTeacher(teacherProfile.uid, isAdmin),
+        fetchQuestionBank(teacherProfile.uid, isAdmin),
         fetchTeacherSettings(teacherProfile.uid),
       ]);
       setAllStudents(studentsList);
@@ -905,11 +985,18 @@ function QuizForm() {
           fetchQuizAssignments(id),
         ]);
         if (quiz) {
+          setOwnerTeacherId(quiz.teacherId);
           setTitle(quiz.title);
           setSubject(quiz.subject || 'عام');
           setStartTime(toLocalISO(quiz.startTime));
           setEndTime(toLocalISO(quiz.endTime));
-          setDuration(quiz.durationMinutes);
+          if (quiz.durationMinutes > 0 && quiz.durationMinutes < 1) {
+            setDurationUnit('seconds');
+            setDuration(Math.max(15, Math.round(quiz.durationMinutes * 60)));
+          } else {
+            setDurationUnit('minutes');
+            setDuration(quiz.durationMinutes);
+          }
           setPreventScreenshot(quiz.preventScreenshot);
           setPreventCopyPaste(quiz.preventCopyPaste);
           setShowResultsImmediately(quiz.showResultsImmediately);
@@ -935,6 +1022,12 @@ function QuizForm() {
           );
         }
       } else {
+        const now = new Date();
+        const tomorrow = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+        setStartTime(toLocalISO(now));
+        setEndTime(toLocalISO(tomorrow));
+        setDurationUnit('minutes');
+        setDuration(30);
         setPreventScreenshot(settings.defaultPreventScreenshot);
         setPreventCopyPaste(settings.defaultPreventCopyPaste);
         setShowResultsImmediately(settings.defaultShowResults);
@@ -993,16 +1086,55 @@ function QuizForm() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!teacherProfile) return;
+    setFormError('');
+
+    const parsedStart = new Date(startTime);
+    const parsedEnd = new Date(endTime);
+    if (isNaN(parsedStart.getTime()) || isNaN(parsedEnd.getTime())) {
+      setFormError('يرجى تحديد تاريخ ووقت البداية والنهاية بشكل صحيح.');
+      return;
+    }
+    if (parsedEnd.getTime() <= parsedStart.getTime()) {
+      setFormError('وقت نهاية الاختبار يجب أن يكون بعد وقت البداية.');
+      return;
+    }
+
+    const rawDuration = Number(duration);
+    if (!Number.isFinite(rawDuration) || rawDuration <= 0) {
+      setFormError(
+        durationUnit === 'seconds'
+          ? 'يرجى إدخال مدة الاختبار بالثواني (من 15 إلى 3600 ثانية).'
+          : 'يرجى إدخال مدة الاختبار بالدقائق (من 1 إلى 1440 دقيقة).'
+      );
+      return;
+    }
+
+    const durationMinutes =
+      durationUnit === 'seconds'
+        ? Math.round((rawDuration / 60) * 1000) / 1000
+        : rawDuration;
+
+    if (durationMinutes < 0.25 || durationMinutes > 1440) {
+      setFormError('مدة الاختبار يجب أن تكون بين 15 ثانية و 1440 دقيقة (24 ساعة).');
+      return;
+    }
+
+    if (id && !canEditQuizzes) {
+      setFormError('لا تملك صلاحية تعديل الاختبارات حالياً. اطلب من الأدمن تفعيل صلاحية التعديل لحسابك.');
+      return;
+    }
+
     setSaving(true);
     try {
       await saveQuizWithDetails({
         quizId: id,
         teacherId: teacherProfile.uid,
+        ownerTeacherId: id ? ownerTeacherId || undefined : teacherProfile.uid,
         title,
         subject,
-        startTime: new Date(startTime).toISOString(),
-        endTime: new Date(endTime).toISOString(),
-        durationMinutes: duration,
+        startTime: parsedStart.toISOString(),
+        endTime: parsedEnd.toISOString(),
+        durationMinutes,
         preventScreenshot,
         preventCopyPaste,
         showResultsImmediately,
@@ -1018,7 +1150,7 @@ function QuizForm() {
       });
       navigate('/teacher/quizzes');
     } catch (err: unknown) {
-      alert('حدث خطأ أثناء حفظ الاختبار: ' + ((err as Error)?.message || 'حاول مجدداً'));
+      setFormError('حدث خطأ أثناء حفظ الاختبار: ' + ((err as Error)?.message || 'حاول مجدداً'));
     } finally {
       setSaving(false);
     }
@@ -1040,6 +1172,26 @@ function QuizForm() {
     );
   }
 
+  if (id && !canEditQuizzes) {
+    return (
+      <div className="glass-panel rounded-3xl p-10 text-center space-y-4">
+        <p className="text-lg font-extrabold text-slate-900 dark:text-white">
+          تعديل الاختبار غير متاح لحسابك حالياً
+        </p>
+        <p className="text-sm text-slate-500 dark:text-slate-400">
+          يمكنك إنشاء اختبارات جديدة، ولكن تعديل الاختبارات بعد إنشائها يتطلب منحك صلاحية من الأدمن.
+        </p>
+        <button
+          type="button"
+          onClick={() => navigate('/teacher/quizzes')}
+          className="px-6 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-sm"
+        >
+          العودة لقائمة الاختبارات
+        </button>
+      </div>
+    );
+  }
+
   return (
     <>
       <form onSubmit={handleSubmit} className="space-y-6 pb-24">
@@ -1047,6 +1199,12 @@ function QuizForm() {
           <h2 className="text-xl font-extrabold border-b border-slate-200/70 dark:border-white/[0.10] pb-4 text-slate-900 dark:text-white">
             {id ? 'تعديل الاختبار' : 'إعدادات الاختبار الجديد'}
           </h2>
+
+          {formError && (
+            <div className="bg-red-500/10 border border-red-500/25 text-red-600 dark:text-red-400 p-4 rounded-2xl text-sm font-semibold">
+              {formError}
+            </div>
+          )}
 
           <div className="grid md:grid-cols-2 gap-5">
             <div className="space-y-1.5">
@@ -1086,16 +1244,50 @@ function QuizForm() {
             <div className="space-y-1.5">
               <label className="flex items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
                 <Clock className="w-4 h-4 text-sky-500" />
-                مدة الاختبار (بالدقائق)
+                مدة الاختبار ({durationUnit === 'seconds' ? 'بالثواني — أقل حد 15 ثانية' : 'بالدقائق'})
               </label>
-              <input
-                type="number"
-                required
-                min={1}
-                value={isNaN(duration) ? '' : duration}
-                onChange={(e) => setDuration(Math.max(1, parseInt(e.target.value, 10) || 1))}
-                className="glass-input px-4 py-3 rounded-xl text-sm font-mono tabular-nums"
-              />
+              <div className="grid grid-cols-[minmax(0,1fr)_116px] gap-2">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  dir="ltr"
+                  placeholder={durationUnit === 'seconds' ? '30' : '30'}
+                  aria-label="مدة الاختبار"
+                  value={Number.isFinite(duration) ? String(duration) : ''}
+                  onChange={(e) => {
+                    const normalized = e.target.value
+                      .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+                      .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+                      .replace(/[^0-9]/g, '');
+                    if (!normalized) {
+                      setDuration(NaN);
+                      return;
+                    }
+                    const parsed = parseInt(normalized, 10);
+                    setDuration(Number.isFinite(parsed) ? parsed : NaN);
+                  }}
+                  className="glass-input min-w-0 px-4 py-3 rounded-xl text-base text-center font-mono font-bold tabular-nums"
+                />
+                <select
+                  value={durationUnit}
+                  onChange={(e) => {
+                    const nextUnit = e.target.value === 'seconds' ? 'seconds' : 'minutes';
+                    if (nextUnit !== durationUnit) {
+                      setDurationUnit(nextUnit);
+                      if (nextUnit === 'seconds') {
+                        setDuration(Math.max(15, Math.min(3600, Math.round((duration || 1) * 60))));
+                      } else {
+                        setDuration(Math.max(1, Math.round((duration || 60) / 60)));
+                      }
+                    }
+                  }}
+                  aria-label="وحدة مدة الاختبار"
+                  className="glass-input w-full px-3 py-3 rounded-xl text-sm font-bold"
+                >
+                  <option value="minutes">دقائق</option>
+                  <option value="seconds">ثواني</option>
+                </select>
+              </div>
             </div>
 
             <div className="space-y-1.5">
@@ -1380,6 +1572,12 @@ function QuizForm() {
             </div>
           )}
         </div>
+
+        {formError && (
+          <div className="bg-red-500/10 border border-red-500/25 text-red-600 dark:text-red-400 p-4 rounded-2xl text-sm font-semibold">
+            {formError}
+          </div>
+        )}
 
         <div className="flex items-center gap-3 justify-end">
           <button
