@@ -697,7 +697,7 @@ function Dashboard() {
 }
 
 function QuizList() {
-  const { teacherProfile } = useAuth();
+  const { teacherProfile, isAdmin, canEditQuizzes } = useAuth();
   const [quizzes, setQuizzes] = useState<Quiz[]>([]);
   const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
@@ -706,14 +706,14 @@ function QuizList() {
 
   useEffect(() => {
     if (teacherProfile) loadQuizzes();
-  }, [teacherProfile]);
+  }, [teacherProfile, isAdmin]);
 
   async function loadQuizzes() {
     if (!teacherProfile) return;
     setLoading(true);
     try {
-      // Strict teacher isolation: each teacher sees only their own quizzes across all their subjects
-      const data = await fetchQuizzesForTeacher(teacherProfile.uid, false);
+      // Admins have full visibility & control; regular teachers see only their own quizzes
+      const data = await fetchQuizzesForTeacher(teacherProfile.uid, isAdmin);
       setQuizzes(data);
     } finally {
       setLoading(false);
@@ -802,14 +802,23 @@ function QuizList() {
             </div>
 
             <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
-              <button
-                type="button"
-                onClick={() => navigate(`/teacher/quizzes/edit/${quiz.id}`)}
-                className="p-2.5 rounded-xl glass-surface text-slate-500 hover:text-sky-500 transition-colors"
-                title="تعديل"
-              >
-                <Edit className="w-4 h-4" />
-              </button>
+              {canEditQuizzes ? (
+                <button
+                  type="button"
+                  onClick={() => navigate(`/teacher/quizzes/edit/${quiz.id}`)}
+                  className="p-2.5 rounded-xl glass-surface text-slate-500 hover:text-sky-500 transition-colors"
+                  title="تعديل"
+                >
+                  <Edit className="w-4 h-4" />
+                </button>
+              ) : (
+                <span
+                  className="px-2.5 py-1.5 rounded-xl glass-surface text-[11px] font-bold text-slate-400"
+                  title="تعديل الاختبارات يحتاج صلاحية من الأدمن"
+                >
+                  التعديل مقفول
+                </span>
+              )}
               <button
                 type="button"
                 onClick={() => handleDelete(quiz.id)}
@@ -835,9 +844,10 @@ function QuizList() {
 function QuizForm() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { teacherProfile } = useAuth();
+  const { teacherProfile, isAdmin, canEditQuizzes } = useAuth();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [ownerTeacherId, setOwnerTeacherId] = useState<string>('');
 
   const [title, setTitle] = useState('');
   const [subject, setSubject] = useState('عام');
@@ -892,8 +902,8 @@ function QuizForm() {
     setLoading(true);
     try {
       const [studentsList, bankList, settings] = await Promise.all([
-        fetchStudentsForTeacher(teacherProfile.uid, false),
-        fetchQuestionBank(teacherProfile.uid, false),
+        fetchStudentsForTeacher(teacherProfile.uid, isAdmin),
+        fetchQuestionBank(teacherProfile.uid, isAdmin),
         fetchTeacherSettings(teacherProfile.uid),
       ]);
       setAllStudents(studentsList);
@@ -906,6 +916,7 @@ function QuizForm() {
           fetchQuizAssignments(id),
         ]);
         if (quiz) {
+          setOwnerTeacherId(quiz.teacherId);
           setTitle(quiz.title);
           setSubject(quiz.subject || 'عام');
           setStartTime(toLocalISO(quiz.startTime));
@@ -1039,11 +1050,17 @@ function QuizForm() {
       return;
     }
 
+    if (id && !canEditQuizzes) {
+      setFormError('لا تملك صلاحية تعديل الاختبارات حالياً. اطلب من الأدمن تفعيل صلاحية التعديل لحسابك.');
+      return;
+    }
+
     setSaving(true);
     try {
       await saveQuizWithDetails({
         quizId: id,
         teacherId: teacherProfile.uid,
+        ownerTeacherId: id ? ownerTeacherId || undefined : teacherProfile.uid,
         title,
         subject,
         startTime: parsedStart.toISOString(),
@@ -1082,6 +1099,26 @@ function QuizForm() {
     return (
       <div className="flex items-center justify-center py-20">
         <div className="w-10 h-10 border-4 border-sky-500 border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (id && !canEditQuizzes) {
+    return (
+      <div className="glass-panel rounded-3xl p-10 text-center space-y-4">
+        <p className="text-lg font-extrabold text-slate-900 dark:text-white">
+          تعديل الاختبار غير متاح لحسابك حالياً
+        </p>
+        <p className="text-sm text-slate-500 dark:text-slate-400">
+          يمكنك إنشاء اختبارات جديدة، ولكن تعديل الاختبارات بعد إنشائها يتطلب منحك صلاحية من الأدمن.
+        </p>
+        <button
+          type="button"
+          onClick={() => navigate('/teacher/quizzes')}
+          className="px-6 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-sm"
+        >
+          العودة لقائمة الاختبارات
+        </button>
       </div>
     );
   }

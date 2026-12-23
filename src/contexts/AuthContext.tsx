@@ -47,6 +47,7 @@ interface AuthContextValue {
   studentProfile: StudentAccount | null;
   isAdmin: boolean;
   isRootAdmin: boolean;
+  canEditQuizzes: boolean;
   signInTeacherWithGoogle: () => Promise<TeacherProfile>;
   signInStudentWithCredentials: (identifier: string, password: string) => Promise<StudentAccount>;
   signOut: () => Promise<void>;
@@ -100,13 +101,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
+      const resolvedRole: 'admin' | 'teacher' = isRoot ? 'admin' : data.role === 'admin' ? 'admin' : 'teacher';
       const resolved: TeacherProfile = {
         uid: data.uid || firebaseUser.uid,
         email: (data.email || emailLower).toLowerCase(),
         name: data.name || firebaseUser.displayName || 'معلم',
         photoUrl: data.photoUrl || firebaseUser.photoURL || undefined,
-        role: isRoot ? 'admin' : data.role === 'admin' ? 'admin' : 'teacher',
+        role: resolvedRole,
         active: true,
+        canEditQuizzes: resolvedRole === 'admin' ? true : data.canEditQuizzes === true,
         createdAt: data.createdAt,
       };
       setTeacherProfile(resolved);
@@ -118,9 +121,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // First-time sign-in: root admin bootstraps directly, everyone else must be on approved_teachers
     let assignedRole: 'admin' | 'teacher' = 'teacher';
     let inviteName = '';
+    let inviteCanEdit = false;
 
     if (isRoot) {
       assignedRole = 'admin';
+      inviteCanEdit = true;
     } else {
       const inviteRef = doc(db, colName('approved_teachers'), emailLower);
       let inviteSnap;
@@ -157,6 +162,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       assignedRole = invite.role === 'admin' ? 'admin' : 'teacher';
       inviteName = invite.name || '';
+      inviteCanEdit = assignedRole === 'admin' ? true : invite.canEditQuizzes === true;
     }
 
     const displayName = firebaseUser.displayName || inviteName || 'معلم';
@@ -166,6 +172,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       name: displayName,
       role: assignedRole,
       active: true,
+      canEditQuizzes: inviteCanEdit,
       createdAt: serverTimestamp(),
     };
     if (firebaseUser.photoURL) {
@@ -186,6 +193,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       photoUrl: firebaseUser.photoURL || undefined,
       role: assignedRole,
       active: true,
+      canEditQuizzes: inviteCanEdit,
     };
     setTeacherProfile(resolved);
     setStudentProfile(null);
@@ -391,6 +399,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     role === 'teacher' &&
     Boolean(teacherProfile?.email && teacherProfile.email.toLowerCase() === ROOT_ADMIN_EMAIL);
   const isAdmin = role === 'teacher' && (isRootAdmin || teacherProfile?.role === 'admin');
+  const canEditQuizzes =
+    role === 'teacher' && (isAdmin || teacherProfile?.canEditQuizzes === true);
 
   return (
     <AuthContext.Provider
@@ -402,6 +412,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         studentProfile,
         isAdmin,
         isRootAdmin,
+        canEditQuizzes,
         signInTeacherWithGoogle,
         signInStudentWithCredentials,
         signOut,

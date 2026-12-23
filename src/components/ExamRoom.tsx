@@ -92,6 +92,9 @@ export function ExamRoom() {
   const [mediaError, setMediaError] = useState('');
   const [mediaRequesting, setMediaRequesting] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
+  const [proctorStatus, setProctorStatus] = useState<'idle' | 'checking' | 'ok' | 'error'>('idle');
+  const [lastProctorCheckTime, setLastProctorCheckTime] = useState<string>('');
+  const [proctorErrorText, setProctorErrorText] = useState<string>('');
 
   const isDisqualifiedRef = useRef(false);
   const isSubmittedRef = useRef(false);
@@ -407,14 +410,14 @@ export function ExamRoom() {
         await finalizeExamStart(quizRef.current, questions);
       }
 
-      // Start responsive AI camera snapshot inspection every 10s (first check after 4s)
+      // Start responsive AI camera snapshot inspection every 6s (first check after 2.5s)
       if (snapshotIntervalRef.current) clearInterval(snapshotIntervalRef.current);
       snapshotIntervalRef.current = setInterval(() => {
         void runMediaProctorCheck(false);
-      }, 10_000);
+      }, 6_000);
       setTimeout(() => {
         void runMediaProctorCheck(false);
-      }, 4_000);
+      }, 2_500);
     } catch (err: unknown) {
       stopMediaProctoring();
       const errName = err instanceof Error ? err.name : '';
@@ -446,7 +449,7 @@ export function ExamRoom() {
     if (isSubmittedRef.current || isDisqualifiedRef.current) return;
     if (mediaCheckInFlightRef.current) return;
     const now = Date.now();
-    const minCooldownMs = micSpeechDetected ? 6_000 : 9_000;
+    const minCooldownMs = micSpeechDetected ? 4_000 : 5_500;
     if (now - lastMediaCheckAtRef.current < minCooldownMs) return;
 
     const video = previewVideoRef.current;
@@ -454,12 +457,12 @@ export function ExamRoom() {
     if (video && video.readyState >= 2 && video.videoWidth > 0) {
       try {
         const canvas = document.createElement('canvas');
-        canvas.width = 480;
-        canvas.height = Math.max(270, Math.round((video.videoHeight / video.videoWidth) * 480));
+        canvas.width = 512;
+        canvas.height = Math.max(288, Math.round((video.videoHeight / video.videoWidth) * 512));
         const ctx = canvas.getContext('2d');
         if (ctx) {
           ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-          imageBase64 = canvas.toDataURL('image/jpeg', 0.65);
+          imageBase64 = canvas.toDataURL('image/jpeg', 0.72);
         }
       } catch {
         // Ignore transient canvas capture failures
@@ -470,6 +473,7 @@ export function ExamRoom() {
 
     mediaCheckInFlightRef.current = true;
     lastMediaCheckAtRef.current = now;
+    setProctorStatus('checking');
     const reportedMicLevel = Math.max(micLevelRef.current, peakLevelOverride || 0);
     try {
       const token = await auth.currentUser.getIdToken();
@@ -488,8 +492,20 @@ export function ExamRoom() {
           maxWarnings: Math.max(1, Math.min(10, Math.round(q.maxWarnings ?? 3))),
         }),
       });
-      if (!resp.ok) return;
+      if (!resp.ok) {
+        setProctorStatus('error');
+        setProctorErrorText(`تعذر فحص المراقبة (${resp.status})`);
+        return;
+      }
       const result = (await resp.json()) as MediaProctorResult;
+      const checkLabel = new Date().toLocaleTimeString('ar-EG', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+      setLastProctorCheckTime(checkLabel);
+      setProctorStatus('ok');
+      setProctorErrorText('');
       if (!result.violationDetected || result.action === 'ok') return;
       if (isSubmittedRef.current || isDisqualifiedRef.current) return;
 
@@ -523,7 +539,8 @@ export function ExamRoom() {
         }
       }
     } catch {
-      // Transient network error — never falsely punish student
+      setProctorStatus('error');
+      setProctorErrorText('تعذر الاتصال بخادم المراقبة');
     } finally {
       mediaCheckInFlightRef.current = false;
     }
@@ -1167,11 +1184,29 @@ export function ExamRoom() {
             </div>
             <div className="min-w-0">
               <p className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                <Camera className="w-3.5 h-3.5 text-teal-500 shrink-0" />
-                <span>المراقبة الذكية نشطة</span>
+                <Camera
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    proctorStatus === 'error'
+                      ? 'text-red-500'
+                      : proctorStatus === 'checking'
+                        ? 'text-sky-500 animate-pulse'
+                        : 'text-teal-500'
+                  }`}
+                />
+                <span>
+                  {proctorStatus === 'error'
+                    ? proctorErrorText || 'تعذر الاتصال بالمراقب'
+                    : proctorStatus === 'checking'
+                      ? 'جاري فحص اللقطة الآن...'
+                      : 'المراقبة الذكية نشطة'}
+                </span>
               </p>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                فحص لحظي دون حفظ الفيديو أو الصوت
+                {proctorStatus === 'error'
+                  ? 'تحقق من الاتصال بالخادم أو صلاحية المراقبة'
+                  : lastProctorCheckTime
+                    ? `آخر فحص ناجح: ${lastProctorCheckTime} · كل 6 ثوانٍ دون حفظ الفيديو`
+                    : 'فحص لحظي كل 6 ثوانٍ وعند رصد كلام دون حفظ الفيديو'}
               </p>
             </div>
           </div>

@@ -62,6 +62,14 @@ service cloud.firestore {
       );
     }
 
+    function canEditQuizzes() {
+      return isAdmin() || (
+        isTeacher()
+        && exists(/databases/$(database)/documents/teachers/$(request.auth.uid))
+        && get(/databases/$(database)/documents/teachers/$(request.auth.uid)).data.get('canEditQuizzes', false) == true
+      );
+    }
+
     function isStudent() {
       return isSignedIn()
         && exists(/databases/$(database)/documents/students/$(request.auth.uid));
@@ -84,23 +92,25 @@ service cloud.firestore {
     // ====================
     function isValidTeacher(data) {
       return data.keys().hasAll(['uid', 'email', 'name', 'role', 'active', 'createdAt'])
-        && data.keys().hasOnly(['uid', 'email', 'name', 'photoUrl', 'role', 'active', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'name', 'photoUrl', 'role', 'active', 'canEditQuizzes', 'createdAt'])
         && isValidId(data.uid)
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
         && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500))
         && data.role in ['teacher', 'admin']
         && data.active is bool
+        && (!('canEditQuizzes' in data) || data.canEditQuizzes is bool)
         && data.createdAt is timestamp;
     }
 
     function isValidTeacherInvite(data) {
       return data.keys().hasAll(['email', 'name', 'role', 'active', 'addedByUid', 'addedByEmail', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['email', 'name', 'role', 'active', 'addedByUid', 'addedByEmail', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'name', 'role', 'active', 'canEditQuizzes', 'addedByUid', 'addedByEmail', 'createdAt', 'updatedAt'])
         && isValidEmailId(data.email)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
         && data.role in ['teacher', 'admin']
         && data.active is bool
+        && (!('canEditQuizzes' in data) || data.canEditQuizzes is bool)
         && isValidId(data.addedByUid)
         && data.addedByEmail is string && data.addedByEmail.size() >= 3 && data.addedByEmail.size() <= 200
         && data.createdAt is timestamp
@@ -339,7 +349,7 @@ service cloud.firestore {
         && incoming().addedByEmail == existing().addedByEmail
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'canEditQuizzes', 'updatedAt']);
       allow delete: if isAdmin()
         && isValidEmailId(inviteEmail)
         && existing().email.lower() != 'anwaryousif800@gmail.com';
@@ -363,6 +373,10 @@ service cloud.firestore {
             exists(/databases/$(database)/documents/approved_teachers/$(request.auth.token.email.lower()))
             && get(/databases/$(database)/documents/approved_teachers/$(request.auth.token.email.lower())).data.active == true
             && incoming().role == get(/databases/$(database)/documents/approved_teachers/$(request.auth.token.email.lower())).data.role
+            && (
+              incoming().role == 'admin'
+              || incoming().get('canEditQuizzes', false) == get(/databases/$(database)/documents/approved_teachers/$(request.auth.token.email.lower())).data.get('canEditQuizzes', false)
+            )
           )
         );
       allow update: if isSignedIn()
@@ -374,13 +388,14 @@ service cloud.firestore {
         && (
           (isAdmin()
             && (existing().email.lower() != 'anwaryousif800@gmail.com' || isRootAdmin())
-            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'active', 'name', 'photoUrl'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'active', 'canEditQuizzes', 'name', 'photoUrl'])
           )
           || (
             request.auth.uid == teacherId
             && existing().active == true
             && incoming().role == existing().role
             && incoming().active == existing().active
+            && incoming().get('canEditQuizzes', false) == existing().get('canEditQuizzes', false)
             && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'photoUrl'])
           )
         );
@@ -451,7 +466,7 @@ service cloud.firestore {
         && isValidQuiz(incoming())
         && (incoming().teacherId == request.auth.uid || isAdmin())
         && incoming().createdAt == request.time;
-      allow update: if isTeacher()
+      allow update: if canEditQuizzes()
         && isValidId(quizId)
         && isValidQuiz(incoming())
         && (existing().teacherId == request.auth.uid || isAdmin())
@@ -487,9 +502,13 @@ service cloud.firestore {
           && isValidId(questionId)
           && isValidQuizQuestion(incoming())
           && exists(/databases/$(database)/documents/quizzes/$(quizId))
-          && (getQuiz(quizId).teacherId == request.auth.uid || isAdmin())
+          && (
+            (isAdmin())
+            || (canEditQuizzes() && getQuiz(quizId).teacherId == request.auth.uid)
+            || (getQuiz(quizId).teacherId == request.auth.uid && getQuiz(quizId).createdAt > request.time - duration.value(5, 'm'))
+          )
           && incoming().teacherId == getQuiz(quizId).teacherId;
-        allow update: if isTeacher()
+        allow update: if canEditQuizzes()
           && isValidId(quizId)
           && isValidId(questionId)
           && isValidQuizQuestion(incoming())
@@ -499,7 +518,7 @@ service cloud.firestore {
             'sourceBankId', 'questionText', 'questionType', 'options',
             'correctAnswer', 'points', 'subject', 'orderIndex'
           ]);
-        allow delete: if isTeacher()
+        allow delete: if canEditQuizzes()
           && isValidId(quizId)
           && isValidId(questionId)
           && (getQuiz(quizId).teacherId == request.auth.uid || isAdmin());
@@ -516,12 +535,16 @@ service cloud.firestore {
           && isValidId(studentId)
           && isValidQuizAssignment(incoming())
           && exists(/databases/$(database)/documents/quizzes/$(quizId))
-          && (getQuiz(quizId).teacherId == request.auth.uid || isAdmin())
+          && (
+            (isAdmin())
+            || (canEditQuizzes() && getQuiz(quizId).teacherId == request.auth.uid)
+            || (getQuiz(quizId).teacherId == request.auth.uid && getQuiz(quizId).createdAt > request.time - duration.value(5, 'm'))
+          )
           && incoming().quizId == quizId
           && incoming().studentId == studentId
           && incoming().teacherId == getQuiz(quizId).teacherId
           && incoming().assignedAt == request.time;
-        allow delete: if isTeacher()
+        allow delete: if canEditQuizzes()
           && isValidId(quizId)
           && isValidId(studentId)
           && (getQuiz(quizId).teacherId == request.auth.uid || isAdmin());
@@ -709,6 +732,14 @@ service cloud.firestore {
       );
     }
 
+    function betaCanEditQuizzes() {
+      return isBetaAdmin() || (
+        isBetaTeacher()
+        && exists(/databases/$(database)/documents/beta_teachers/$(request.auth.uid))
+        && get(/databases/$(database)/documents/beta_teachers/$(request.auth.uid)).data.get('canEditQuizzes', false) == true
+      );
+    }
+
     function isBetaStudent() {
       return isSignedIn()
         && exists(/databases/$(database)/documents/beta_students/$(request.auth.uid));
@@ -748,7 +779,7 @@ service cloud.firestore {
         && incoming().addedByEmail == existing().addedByEmail
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'canEditQuizzes', 'updatedAt']);
       allow delete: if isBetaAdmin()
         && isValidEmailId(inviteEmail)
         && existing().email.lower() != 'anwaryousif800@gmail.com';
@@ -772,6 +803,10 @@ service cloud.firestore {
             exists(/databases/$(database)/documents/beta_approved_teachers/$(request.auth.token.email.lower()))
             && get(/databases/$(database)/documents/beta_approved_teachers/$(request.auth.token.email.lower())).data.active == true
             && incoming().role == get(/databases/$(database)/documents/beta_approved_teachers/$(request.auth.token.email.lower())).data.role
+            && (
+              incoming().role == 'admin'
+              || incoming().get('canEditQuizzes', false) == get(/databases/$(database)/documents/beta_approved_teachers/$(request.auth.token.email.lower())).data.get('canEditQuizzes', false)
+            )
           )
         );
       allow update: if isSignedIn()
@@ -783,13 +818,14 @@ service cloud.firestore {
         && (
           (isBetaAdmin()
             && (existing().email.lower() != 'anwaryousif800@gmail.com' || isRootAdmin())
-            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'active', 'name', 'photoUrl'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'active', 'canEditQuizzes', 'name', 'photoUrl'])
           )
           || (
             request.auth.uid == teacherId
             && existing().active == true
             && incoming().role == existing().role
             && incoming().active == existing().active
+            && incoming().get('canEditQuizzes', false) == existing().get('canEditQuizzes', false)
             && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'photoUrl'])
           )
         );
@@ -860,7 +896,7 @@ service cloud.firestore {
         && isValidQuiz(incoming())
         && (incoming().teacherId == request.auth.uid || isBetaAdmin())
         && incoming().createdAt == request.time;
-      allow update: if isBetaTeacher()
+      allow update: if betaCanEditQuizzes()
         && isValidId(quizId)
         && isValidQuiz(incoming())
         && (existing().teacherId == request.auth.uid || isBetaAdmin())
@@ -896,9 +932,13 @@ service cloud.firestore {
           && isValidId(questionId)
           && isValidQuizQuestion(incoming())
           && exists(/databases/$(database)/documents/beta_quizzes/$(quizId))
-          && (getBetaQuiz(quizId).teacherId == request.auth.uid || isBetaAdmin())
+          && (
+            (isBetaAdmin())
+            || (betaCanEditQuizzes() && getBetaQuiz(quizId).teacherId == request.auth.uid)
+            || (getBetaQuiz(quizId).teacherId == request.auth.uid && getBetaQuiz(quizId).createdAt > request.time - duration.value(5, 'm'))
+          )
           && incoming().teacherId == getBetaQuiz(quizId).teacherId;
-        allow update: if isBetaTeacher()
+        allow update: if betaCanEditQuizzes()
           && isValidId(quizId)
           && isValidId(questionId)
           && isValidQuizQuestion(incoming())
@@ -908,7 +948,7 @@ service cloud.firestore {
             'sourceBankId', 'questionText', 'questionType', 'options',
             'correctAnswer', 'points', 'subject', 'orderIndex'
           ]);
-        allow delete: if isBetaTeacher()
+        allow delete: if betaCanEditQuizzes()
           && isValidId(quizId)
           && isValidId(questionId)
           && (getBetaQuiz(quizId).teacherId == request.auth.uid || isBetaAdmin());
@@ -925,12 +965,16 @@ service cloud.firestore {
           && isValidId(studentId)
           && isValidQuizAssignment(incoming())
           && exists(/databases/$(database)/documents/beta_quizzes/$(quizId))
-          && (getBetaQuiz(quizId).teacherId == request.auth.uid || isBetaAdmin())
+          && (
+            (isBetaAdmin())
+            || (betaCanEditQuizzes() && getBetaQuiz(quizId).teacherId == request.auth.uid)
+            || (getBetaQuiz(quizId).teacherId == request.auth.uid && getBetaQuiz(quizId).createdAt > request.time - duration.value(5, 'm'))
+          )
           && incoming().quizId == quizId
           && incoming().studentId == studentId
           && incoming().teacherId == getBetaQuiz(quizId).teacherId
           && incoming().assignedAt == request.time;
-        allow delete: if isBetaTeacher()
+        allow delete: if betaCanEditQuizzes()
           && isValidId(quizId)
           && isValidId(studentId)
           && (getBetaQuiz(quizId).teacherId == request.auth.uid || isBetaAdmin());

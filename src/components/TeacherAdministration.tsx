@@ -961,10 +961,12 @@ function TeacherAccessManagement() {
     name: string;
     email: string;
     role: 'teacher' | 'admin';
+    canEditQuizzes: boolean;
   }>({
     name: '',
     email: '',
     role: 'teacher',
+    canEditQuizzes: false,
   });
 
   useEffect(() => {
@@ -1008,21 +1010,27 @@ function TeacherAccessManagement() {
 
     setSaving(true);
     try {
+      const effectiveCanEdit = form.role === 'admin' ? true : form.canEditQuizzes;
       await addTeacherInvite({
         email: cleanEmail,
         name: cleanName,
         role: form.role,
+        canEditQuizzes: effectiveCanEdit,
         addedByUid: teacherProfile.uid,
         addedByEmail: teacherProfile.email,
       });
 
-      // If teacher already registered before, keep their profile role & active synced
+      // If teacher already registered before, keep their profile role, active & edit permission synced
       const existingTeacher = teachers.find((t) => t.email === cleanEmail);
       if (existingTeacher && (cleanEmail !== ROOT_ADMIN_EMAIL || isRootAdmin)) {
-        await updateTeacherAccess(existingTeacher.uid, { role: form.role, active: true });
+        await updateTeacherAccess(existingTeacher.uid, {
+          role: form.role,
+          active: true,
+          canEditQuizzes: effectiveCanEdit,
+        });
       }
 
-      setForm({ name: '', email: '', role: 'teacher' });
+      setForm({ name: '', email: '', role: 'teacher', canEditQuizzes: false });
       setSuccess(`تمت إضافة ${cleanName} إلى قائمة المصرح لهم بنجاح.`);
       await loadAll();
     } catch (err: unknown) {
@@ -1035,10 +1043,25 @@ function TeacherAccessManagement() {
   async function handleToggleInviteRole(invite: TeacherInvite) {
     if (invite.email === ROOT_ADMIN_EMAIL) return;
     const nextRole: 'teacher' | 'admin' = invite.role === 'admin' ? 'teacher' : 'admin';
-    await updateTeacherInvite(invite.email, { role: nextRole });
+    const updates =
+      nextRole === 'admin'
+        ? { role: nextRole, canEditQuizzes: true }
+        : { role: nextRole };
+    await updateTeacherInvite(invite.email, updates);
     const existingTeacher = teachers.find((t) => t.email === invite.email);
     if (existingTeacher) {
-      await updateTeacherAccess(existingTeacher.uid, { role: nextRole });
+      await updateTeacherAccess(existingTeacher.uid, updates);
+    }
+    await loadAll();
+  }
+
+  async function handleToggleInviteEditQuizzes(invite: TeacherInvite) {
+    if (invite.email === ROOT_ADMIN_EMAIL || invite.role === 'admin') return;
+    const nextCanEdit = !(invite.canEditQuizzes === true);
+    await updateTeacherInvite(invite.email, { canEditQuizzes: nextCanEdit });
+    const existingTeacher = teachers.find((t) => t.email === invite.email);
+    if (existingTeacher) {
+      await updateTeacherAccess(existingTeacher.uid, { canEditQuizzes: nextCanEdit });
     }
     await loadAll();
   }
@@ -1064,10 +1087,25 @@ function TeacherAccessManagement() {
   async function handleToggleTeacherRole(t: TeacherProfile) {
     if (t.email === ROOT_ADMIN_EMAIL) return;
     const nextRole: 'teacher' | 'admin' = t.role === 'admin' ? 'teacher' : 'admin';
-    await updateTeacherAccess(t.uid, { role: nextRole });
+    const updates =
+      nextRole === 'admin'
+        ? { role: nextRole, canEditQuizzes: true }
+        : { role: nextRole };
+    await updateTeacherAccess(t.uid, updates);
     const matchingInvite = invites.find((i) => i.email === t.email);
     if (matchingInvite) {
-      await updateTeacherInvite(t.email, { role: nextRole });
+      await updateTeacherInvite(t.email, updates);
+    }
+    await loadAll();
+  }
+
+  async function handleToggleTeacherEditQuizzes(t: TeacherProfile) {
+    if (t.email === ROOT_ADMIN_EMAIL || t.role === 'admin') return;
+    const nextCanEdit = !(t.canEditQuizzes === true);
+    await updateTeacherAccess(t.uid, { canEditQuizzes: nextCanEdit });
+    const matchingInvite = invites.find((i) => i.email === t.email);
+    if (matchingInvite) {
+      await updateTeacherInvite(t.email, { canEditQuizzes: nextCanEdit });
     }
     await loadAll();
   }
@@ -1153,9 +1191,14 @@ function TeacherAccessManagement() {
           />
           <select
             value={form.role}
-            onChange={(e) =>
-              setForm({ ...form, role: e.target.value === 'admin' ? 'admin' : 'teacher' })
-            }
+            onChange={(e) => {
+              const nextRole = e.target.value === 'admin' ? 'admin' : 'teacher';
+              setForm({
+                ...form,
+                role: nextRole,
+                canEditQuizzes: nextRole === 'admin' ? true : form.canEditQuizzes,
+              });
+            }}
             className="glass-input sm:col-span-2 px-3 py-3 rounded-xl text-sm font-bold"
           >
             <option value="teacher">معلم عادي</option>
@@ -1169,6 +1212,25 @@ function TeacherAccessManagement() {
             {saving ? 'جاري الحفظ...' : 'إضافة'}
           </button>
         </div>
+
+        {form.role === 'teacher' && (
+          <label className="glass-surface rounded-2xl px-4 py-3 flex items-center justify-between gap-3 cursor-pointer">
+            <div>
+              <p className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                السماح لهذا المعلم بتعديل الاختبارات بعد إنشائها
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                الأدمن يملك كامل الصلاحيات دائماً، ويمكنك تغيير هذا الخيار للمعلم في أي وقت.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={form.canEditQuizzes}
+              onChange={(e) => setForm({ ...form, canEditQuizzes: e.target.checked })}
+              className="w-5 h-5 accent-sky-600 rounded shrink-0"
+            />
+          </label>
+        )}
 
         <p className="text-[11px] text-slate-500 dark:text-slate-400">
           طريقة الدخول السرية للوحة الإدارة: اضغط <span className="font-bold">5 ضغطات متتالية على شعار إتقان</span> أو استخدم الاختصار <span className="font-mono font-bold">Ctrl+Shift+L</span> (أو <span className="font-mono font-bold">/#/teacher/login</span>).
@@ -1233,12 +1295,38 @@ function TeacherAccessManagement() {
                         >
                           {t.active ? 'مفعّل' : 'موقوف'}
                         </span>
+                        <span aria-hidden="true">·</span>
+                        <span
+                          className={
+                            isOwner || t.role === 'admin' || t.canEditQuizzes
+                              ? 'text-sky-600 dark:text-sky-400 font-semibold'
+                              : 'text-slate-400 font-semibold'
+                          }
+                        >
+                          {isOwner || t.role === 'admin' || t.canEditQuizzes
+                            ? 'يحق له تعديل الاختبارات'
+                            : 'بدون صلاحية تعديل'}
+                        </span>
                       </div>
                     </div>
                   </div>
 
                   {!isOwner && (
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {t.role !== 'admin' && (
+                        <button
+                          type="button"
+                          onClick={() => handleToggleTeacherEditQuizzes(t)}
+                          className={`px-3 py-2 rounded-xl glass-surface text-xs font-bold flex items-center gap-1.5 ${
+                            t.canEditQuizzes
+                              ? 'text-sky-600 dark:text-sky-400 hover:bg-sky-500/10'
+                              : 'text-slate-600 dark:text-slate-300 hover:bg-sky-500/10'
+                          }`}
+                        >
+                          <Shield className="w-3.5 h-3.5" />
+                          {t.canEditQuizzes ? 'سحب صلاحية التعديل' : 'منح صلاحية التعديل'}
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => handleToggleTeacherRole(t)}
@@ -1321,10 +1409,31 @@ function TeacherAccessManagement() {
                       >
                         {inv.active ? 'مسموح بالدخول' : 'معطّل'}
                       </span>
+                      <span aria-hidden="true">·</span>
+                      <span
+                        className={
+                          isOwner || inv.role === 'admin' || inv.canEditQuizzes
+                            ? 'text-sky-600 dark:text-sky-400 font-semibold'
+                            : 'text-slate-400 font-semibold'
+                        }
+                      >
+                        {isOwner || inv.role === 'admin' || inv.canEditQuizzes
+                          ? 'تعديل: مسموح'
+                          : 'تعديل: مقفول'}
+                      </span>
                     </div>
                   </div>
                   {!isOwner && (
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {inv.role !== 'admin' && (
+                        <button
+                          type="button"
+                          onClick={() => handleToggleInviteEditQuizzes(inv)}
+                          className="px-3 py-1.5 rounded-xl glass-surface text-xs font-bold text-sky-600 dark:text-sky-400 hover:bg-sky-500/10"
+                        >
+                          {inv.canEditQuizzes ? 'سحب التعديل' : 'منح التعديل'}
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => handleToggleInviteRole(inv)}

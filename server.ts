@@ -1188,7 +1188,7 @@ ${extraInstructions ? `تعليمات إضافية من المعلم: ${extraIns
   // ============================================
   app.post(
     '/api/ai/media-proctor-check',
-    createRateLimiter('ai_media_proctor', 20),
+    createRateLimiter('ai_media_proctor', 30),
     requireSignedInUser,
     async (req: Request, res: Response) => {
       try {
@@ -1315,18 +1315,18 @@ ${extraInstructions ? `تعليمات إضافية من المعلم: ${extraIns
 
         const rawJson = interaction.output_text?.trim();
         if (!rawJson) {
-          res.json({
-            violationDetected: false,
-            violationType: 'ok',
-            action: 'ok',
-            severity: 'low',
-            message: '',
-            reason: '',
+          res.status(503).json({
+            error: 'تعذر تحليل لقطة الكاميرا عبر الخادم مؤقتاً.',
           });
           return;
         }
 
-        const parsed = JSON.parse(rawJson) as {
+        const cleanedJson = rawJson
+          .replace(/^```(?:json)?\s*/i, '')
+          .replace(/\s*```$/i, '')
+          .trim();
+
+        const parsed = JSON.parse(cleanedJson) as {
           violationDetected?: boolean;
           violationType?: string;
           action?: string;

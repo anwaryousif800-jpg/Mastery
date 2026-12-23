@@ -364,6 +364,7 @@ export async function checkStudentQuizAssignment(quizId: string, studentId: stri
 export async function saveQuizWithDetails(params: {
   quizId?: string;
   teacherId: string;
+  ownerTeacherId?: string;
   title: string;
   subject?: string;
   description?: string;
@@ -391,8 +392,24 @@ export async function saveQuizWithDetails(params: {
   const safeEntryWindow = Math.max(0, Math.min(60, Math.round(params.entryBatchWindowSeconds ?? 8)));
 
   let targetQuizId = params.quizId;
+  let ownerTeacherId = params.ownerTeacherId || params.teacherId;
+
   if (targetQuizId) {
     const path = `${colName('quizzes')}/${targetQuizId}`;
+    // Always preserve the quiz's real owner teacherId so Admin edits pass Firestore subcollection rules
+    if (!params.ownerTeacherId) {
+      try {
+        const existingQuizSnap = await getDoc(doc(db, colName('quizzes'), targetQuizId));
+        if (existingQuizSnap.exists()) {
+          const existingOwner = existingQuizSnap.data()?.teacherId;
+          if (typeof existingOwner === 'string' && existingOwner.trim()) {
+            ownerTeacherId = existingOwner.trim();
+          }
+        }
+      } catch {
+        // Fall back to caller teacherId
+      }
+    }
     try {
       await updateDoc(doc(db, colName('quizzes'), targetQuizId), {
         title: params.title.trim(),
@@ -443,6 +460,7 @@ export async function saveQuizWithDetails(params: {
         createdAt: serverTimestamp(),
       });
       targetQuizId = ref.id;
+      ownerTeacherId = params.teacherId;
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, path);
     }
@@ -458,11 +476,11 @@ export async function saveQuizWithDetails(params: {
     params.questions.forEach((q, idx) => {
       const newQRef = doc(collection(db, colName('quizzes'), targetQuizId!, 'questions'));
       batch.set(newQRef, {
-        teacherId: params.teacherId,
-        sourceBankId: q.id,
+        teacherId: ownerTeacherId,
+        sourceBankId: String(q.id || '').slice(0, 128),
         questionText: q.questionText,
         questionType: q.questionType,
-        options: q.options,
+        options: q.options ?? [],
         correctAnswer: q.correctAnswer || '',
         points: Math.max(0.5, Number(q.points) || 1),
         subject: q.subject || 'عام',
@@ -480,7 +498,7 @@ export async function saveQuizWithDetails(params: {
         batch.set(assignRef, {
           quizId: targetQuizId,
           studentId: sid,
-          teacherId: params.teacherId,
+          teacherId: ownerTeacherId,
           assignedAt: serverTimestamp(),
         });
       });
@@ -859,12 +877,14 @@ export async function fetchApprovedTeachers(): Promise<TeacherInvite[]> {
     const snap = await getDocs(query(collection(db, path), limit(200)));
     const items: TeacherInvite[] = snap.docs.map((d) => {
       const data = d.data();
+      const role: 'admin' | 'teacher' = data.role === 'admin' ? 'admin' : 'teacher';
       return {
         id: d.id,
         email: String(data.email || d.id).toLowerCase(),
         name: String(data.name || ''),
-        role: data.role === 'admin' ? 'admin' : 'teacher',
+        role,
         active: data.active !== false,
+        canEditQuizzes: role === 'admin' ? true : data.canEditQuizzes === true,
         addedByUid: String(data.addedByUid || ''),
         addedByEmail: String(data.addedByEmail || ''),
         createdAt: toIso(data.createdAt),
@@ -883,13 +903,15 @@ export async function fetchAllTeachers(): Promise<TeacherProfile[]> {
     const snap = await getDocs(query(collection(db, path), limit(200)));
     const items: TeacherProfile[] = snap.docs.map((d) => {
       const data = d.data();
+      const role: 'admin' | 'teacher' = data.role === 'admin' ? 'admin' : 'teacher';
       return {
         uid: String(data.uid || d.id),
         email: String(data.email || '').toLowerCase(),
         name: String(data.name || 'معلم'),
         photoUrl: data.photoUrl ? String(data.photoUrl) : undefined,
-        role: data.role === 'admin' ? 'admin' : 'teacher',
+        role,
         active: data.active !== false,
+        canEditQuizzes: role === 'admin' ? true : data.canEditQuizzes === true,
         createdAt: toIso(data.createdAt),
       };
     });
@@ -903,17 +925,20 @@ export async function addTeacherInvite(params: {
   email: string;
   name: string;
   role: 'teacher' | 'admin';
+  canEditQuizzes?: boolean;
   addedByUid: string;
   addedByEmail: string;
 }): Promise<void> {
   const cleanEmail = params.email.trim().toLowerCase();
   const path = `${colName('approved_teachers')}/${cleanEmail}`;
+  const allowEdit = params.role === 'admin' ? true : Boolean(params.canEditQuizzes);
   try {
     await setDoc(doc(db, colName('approved_teachers'), cleanEmail), {
       email: cleanEmail,
       name: params.name.trim(),
       role: params.role,
       active: true,
+      canEditQuizzes: allowEdit,
       addedByUid: params.addedByUid,
       addedByEmail: params.addedByEmail.toLowerCase(),
       createdAt: serverTimestamp(),
@@ -926,7 +951,7 @@ export async function addTeacherInvite(params: {
 
 export async function updateTeacherInvite(
   email: string,
-  updates: { name?: string; role?: 'teacher' | 'admin'; active?: boolean }
+  updates: { name?: string; role?: 'teacher' | 'admin'; active?: boolean; canEditQuizzes?: boolean }
 ): Promise<void> {
   const cleanEmail = email.trim().toLowerCase();
   const path = `${colName('approved_teachers')}/${cleanEmail}`;
@@ -952,7 +977,7 @@ export async function deleteTeacherInvite(email: string): Promise<void> {
 
 export async function updateTeacherAccess(
   teacherId: string,
-  updates: { role?: 'teacher' | 'admin'; active?: boolean }
+  updates: { role?: 'teacher' | 'admin'; active?: boolean; canEditQuizzes?: boolean }
 ): Promise<void> {
   const path = `${colName('teachers')}/${teacherId}`;
   try {

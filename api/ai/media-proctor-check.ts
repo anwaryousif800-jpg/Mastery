@@ -86,7 +86,7 @@ function isAllowedOrigin(origin: string | undefined): boolean {
   return false;
 }
 
-function isRateLimited(ip: string, maxPerMinute = 20): boolean {
+function isRateLimited(ip: string, maxPerMinute = 30): boolean {
   const now = Date.now();
   const recent = (rateBuckets.get(ip) || []).filter((ts) => now - ts < 60_000);
   if (recent.length >= maxPerMinute) return true;
@@ -278,14 +278,22 @@ export default async function handler(req: ReqLike, res: ResLike) {
         });
         rawJson = extractText(interaction);
         if (rawJson) break;
-      } catch {
-        // try fallback model
+      } catch (err: unknown) {
+        const errName = err instanceof Error ? err.name : 'UnknownError';
+        console.warn(`[media-proctor-check] model ${m.model} failed (${errName})`);
       }
     }
 
-    if (!rawJson) return res.status(200).json(OK_RESPONSE);
+    if (!rawJson) {
+      return res.status(503).json({ error: 'تعذر تحليل لقطة الكاميرا عبر الخادم مؤقتاً.' });
+    }
 
-    const parsed = JSON.parse(rawJson) as {
+    const cleanedJson = rawJson
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+
+    const parsed = JSON.parse(cleanedJson) as {
       violationDetected?: boolean;
       violationType?: string;
       message?: string;
