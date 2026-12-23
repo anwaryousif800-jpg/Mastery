@@ -1019,10 +1019,20 @@ function QuizForm() {
       return;
     }
 
+    const rawDuration = Number(duration);
+    if (!Number.isFinite(rawDuration) || rawDuration <= 0) {
+      setFormError(
+        durationUnit === 'seconds'
+          ? 'يرجى إدخال مدة الاختبار بالثواني (من 15 إلى 3600 ثانية).'
+          : 'يرجى إدخال مدة الاختبار بالدقائق (من 1 إلى 1440 دقيقة).'
+      );
+      return;
+    }
+
     const durationMinutes =
       durationUnit === 'seconds'
-        ? Math.round((Math.max(15, Number(duration) || 30) / 60) * 1000) / 1000
-        : Math.max(1, Number(duration) || 1);
+        ? Math.round((rawDuration / 60) * 1000) / 1000
+        : rawDuration;
 
     if (durationMinutes < 0.25 || durationMinutes > 1440) {
       setFormError('مدة الاختبار يجب أن تكون بين 15 ثانية و 1440 دقيقة (24 ساعة).');
@@ -1130,18 +1140,27 @@ function QuizForm() {
                 <Clock className="w-4 h-4 text-sky-500" />
                 مدة الاختبار ({durationUnit === 'seconds' ? 'بالثواني — أقل حد 15 ثانية' : 'بالدقائق'})
               </label>
-              <div className="flex items-center gap-2">
+              <div className="grid grid-cols-[minmax(0,1fr)_116px] gap-2">
                 <input
-                  type="number"
-                  required
-                  min={durationUnit === 'seconds' ? 15 : 1}
-                  max={durationUnit === 'seconds' ? 3600 : 1440}
-                  value={isNaN(duration) ? '' : duration}
+                  type="text"
+                  inputMode="numeric"
+                  dir="ltr"
+                  placeholder={durationUnit === 'seconds' ? '30' : '30'}
+                  aria-label="مدة الاختبار"
+                  value={Number.isFinite(duration) ? String(duration) : ''}
                   onChange={(e) => {
-                    const parsed = parseInt(e.target.value, 10);
-                    setDuration(Number.isNaN(parsed) ? NaN : parsed);
+                    const normalized = e.target.value
+                      .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+                      .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+                      .replace(/[^0-9]/g, '');
+                    if (!normalized) {
+                      setDuration(NaN);
+                      return;
+                    }
+                    const parsed = parseInt(normalized, 10);
+                    setDuration(Number.isFinite(parsed) ? parsed : NaN);
                   }}
-                  className="glass-input flex-1 px-4 py-3 rounded-xl text-sm font-mono tabular-nums"
+                  className="glass-input min-w-0 px-4 py-3 rounded-xl text-base text-center font-mono font-bold tabular-nums"
                 />
                 <select
                   value={durationUnit}
@@ -1157,7 +1176,7 @@ function QuizForm() {
                     }
                   }}
                   aria-label="وحدة مدة الاختبار"
-                  className="glass-input w-28 px-3 py-3 rounded-xl text-sm font-bold shrink-0"
+                  className="glass-input w-full px-3 py-3 rounded-xl text-sm font-bold"
                 >
                   <option value="minutes">دقائق</option>
                   <option value="seconds">ثواني</option>
@@ -1447,6 +1466,12 @@ function QuizForm() {
             </div>
           )}
         </div>
+
+        {formError && (
+          <div className="bg-red-500/10 border border-red-500/25 text-red-600 dark:text-red-400 p-4 rounded-2xl text-sm font-semibold">
+            {formError}
+          </div>
+        )}
 
         <div className="flex items-center gap-3 justify-end">
           <button
