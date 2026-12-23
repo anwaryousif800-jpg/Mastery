@@ -241,19 +241,18 @@ export default async function handler(req: ReqLike, res: ResLike) {
 5. اكتب message عربية قصيرة ومباشرة للطالب توضّح السبب، وreason مختصراً للمعلم.`,
     });
 
-    const ai = new GoogleGenAI({
-      apiKey: process.env.GEMINI_API_KEY,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' }, timeout: 11_000 },
-    });
-
-    const models: Array<{ model: string; level: 'minimal' }> = [
-      { model: 'gemini-3.5-flash-lite', level: 'minimal' },
-      { model: 'gemini-helium', level: 'minimal' },
+    const models: Array<{ model: string; level: 'minimal'; timeoutMs: number }> = [
+      { model: 'gemini-3.5-flash-lite', level: 'minimal', timeoutMs: 10_000 },
+      { model: 'gemini-helium', level: 'minimal', timeoutMs: 16_000 },
     ];
 
     let rawJson = '';
     for (const m of models) {
       try {
+        const ai = new GoogleGenAI({
+          apiKey: process.env.GEMINI_API_KEY,
+          httpOptions: { headers: { 'User-Agent': 'aistudio-build' }, timeout: m.timeoutMs },
+        });
         const interaction = await ai.interactions.create({
           model: m.model,
           system_instruction:

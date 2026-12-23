@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
-import { setChannelStorageItem } from '../lib/channel';
+import { APP_CHANNEL, IS_BETA, setChannelStorageItem } from '../lib/channel';
+import { resolveApiUrl } from '../lib/api';
+import { auth } from '../lib/firebase';
 import {
   createAppNotification,
   deleteAppNotification,
@@ -44,12 +46,35 @@ export function NotificationsManager() {
   const [priority, setPriority] = useState<'normal' | 'important' | 'urgent'>('normal');
   const [targetType, setTargetType] = useState<AppNotification['targetType']>('all');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [fcmConfigured, setFcmConfigured] = useState<boolean | null>(null);
 
   useEffect(() => {
     if (teacherProfile) {
       loadData();
     }
   }, [teacherProfile]);
+
+  useEffect(() => {
+    let cancelled = false;
+    resolveApiUrl('/api/notifications/send')
+      .then((url) => fetch(url, { method: 'GET', cache: 'no-store' }))
+      .then(async (resp) => {
+        if (!resp.ok) return null;
+        const ct = resp.headers.get('content-type') || '';
+        if (!ct.includes('application/json')) return null;
+        return (await resp.json()) as { production?: boolean; beta?: boolean; fcmConfigured?: boolean };
+      })
+      .then((data) => {
+        if (cancelled || !data) return;
+        setFcmConfigured(Boolean(IS_BETA ? data.beta : data.production));
+      })
+      .catch(() => {
+        if (!cancelled) setFcmConfigured(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   async function loadData(skipSeedInbox = false) {
     if (!teacherProfile) return;
@@ -138,6 +163,39 @@ export function NotificationsManager() {
         targetStudentIds: targetType === 'selected' ? selectedIds : [],
       });
 
+      let pushResult: { pushed?: boolean; configured?: boolean; message?: string } | null = null;
+      try {
+        const idToken = await auth.currentUser?.getIdToken();
+        if (idToken) {
+          const pushUrl = await resolveApiUrl('/api/notifications/send');
+          const resp = await fetch(pushUrl, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${idToken}`,
+            },
+            body: JSON.stringify({
+              channel: APP_CHANNEL,
+              title: title.trim(),
+              body: body.trim(),
+              priority,
+              targetType,
+              targetStudentIds: targetType === 'selected' ? selectedIds : [],
+            }),
+          });
+          const ct = resp.headers.get('content-type') || '';
+          if (ct.includes('application/json')) {
+            pushResult = (await resp.json()) as {
+              pushed?: boolean;
+              configured?: boolean;
+              message?: string;
+            };
+          }
+        }
+      } catch {
+        pushResult = null;
+      }
+
       const sentTarget = targetType;
       const sentCount = selectedIds.length;
 
@@ -148,18 +206,29 @@ export function NotificationsManager() {
       setTargetType('all');
       setSelectedIds([]);
 
+      const pushNote =
+        pushResult?.pushed === true
+          ? ' وتم إرساله فوراً عبر إشعارات النظام (يصل للهاتف حتى والتطبيق مقفول).'
+          : pushResult?.configured === false
+            ? ' (تنبيه: مفتاح FCM_SERVICE_ACCOUNT_JSON غير مضاف في Vercel بعد، فسيصل فقط عبر خدمة الخلفية عند تشغيلها).'
+            : ' (تم الحفظ في السجل، وللوصول الفوري والتطبيق مغلق تأكد من ضبط FCM في Vercel ونشر آخر نسخة).';
+
       if (sentTarget === 'global_all') {
-        setSuccess('تم إرسال الإشعار العام إلى جميع مستخدمي التطبيق (الطلاب والمعلمين) وسيصل خارج التطبيق خلال ثوانٍ.');
+        setSuccess(`تم إرسال الإشعار العام إلى جميع مستخدمي التطبيق.${pushNote}`);
       } else if (sentTarget === 'global_teachers') {
-        setSuccess('تم إرسال الإشعار إلى جميع المعلمين وسيصل كإشعار خارج التطبيق خلال ثوانٍ.');
+        setSuccess(`تم إرسال الإشعار إلى جميع المعلمين.${pushNote}`);
       } else if (sentTarget === 'global_students') {
-        setSuccess('تم إرسال الإشعار إلى جميع طلاب المنصة وسيصل كإشعار خارج التطبيق خلال ثوانٍ.');
+        setSuccess(`تم إرسال الإشعار إلى جميع طلاب المنصة.${pushNote}`);
       } else if (students.length === 0) {
         setSuccess('تم حفظ الإشعار في السجل، لكن لا يوجد طلاب مسجلون في قائمتك حالياً لاستلامه.');
       } else if (sentTarget === 'all') {
-        setSuccess(`تم إرسال الإشعار إلى جميع طلابك (${students.length}) وسيصل كإشعار خارج التطبيق خلال ثوانٍ.`);
+        setSuccess(`تم إرسال الإشعار إلى جميع طلابك (${students.length}).${pushNote}`);
       } else {
-        setSuccess(`تم إرسال الإشعار إلى (${sentCount}) طالب محدد وسيصل كإشعار خارج التطبيق خلال ثوانٍ.`);
+        setSuccess(`تم إرسال الإشعار إلى (${sentCount}) طالب محدد.${pushNote}`);
+      }
+
+      if (pushResult && typeof pushResult.configured === 'boolean') {
+        setFcmConfigured(pushResult.configured);
       }
 
       if (isGlobal) {
@@ -202,11 +271,22 @@ export function NotificationsManager() {
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               {isRootAdmin
-                ? 'بصفتك المسؤول الرئيسي، يمكنك إرسال الإشعارات لجميع المستخدمين (الطلاب والمعلمين) أو لطلابك فقط.'
-                : 'يصل الإشعار كإشعار خارج التطبيق فقط للأجهزة المسجلة بحسابات طلابك.'}
+                ? 'بصفتك المسؤول الرئيسي، يمكنك إرسال الإشعارات الفورية لجميع المستخدمين (الطلاب والمعلمين) أو لطلابك فقط.'
+                : 'يصل الإشعار فورياً كإشعار نظام على هواتف طلابك المسجلين حتى والتطبيق مقفول.'}
             </p>
           </div>
         </div>
+
+        {isRootAdmin && fcmConfigured === false && (
+          <div className="bg-amber-500/10 border border-amber-500/25 text-amber-700 dark:text-amber-300 p-3.5 rounded-xl flex items-start gap-2.5 text-xs font-semibold leading-relaxed">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>
+              الإرسال الفوري للهواتف المقفولة (FCM) يحتاج إضافة متغير{' '}
+              <span dir="ltr" className="font-mono">FCM_SERVICE_ACCOUNT_JSON</span>{' '}
+              في إعدادات Vercel (مع ملف <span dir="ltr" className="font-mono">google-services.json</span> في GitHub Secrets عند بناء APK)؛ بدونه ستصل الإشعارات فقط عند تشغيل خدمة الخلفية.
+            </span>
+          </div>
+        )}
 
         {error && (
           <div className="bg-red-500/10 border border-red-500/25 text-red-600 dark:text-red-400 p-3.5 rounded-xl flex items-start gap-2.5 text-xs font-semibold">

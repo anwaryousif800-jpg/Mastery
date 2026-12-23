@@ -9,6 +9,7 @@ import { initializeApp, getApps, getApp } from 'firebase-admin/app';
 import { getAuth as getAdminAuth } from 'firebase-admin/auth';
 import mammoth from 'mammoth';
 import * as XLSX from 'xlsx';
+import notificationsSendHandler from './api/notifications/send.ts';
 
 dotenv.config();
 
@@ -1405,6 +1406,13 @@ ${extraInstructions ? `تعليمات إضافية من المعلم: ${extraIns
       }
     }
   );
+
+  // ============================================
+  // Push Notifications Endpoint (FCM HTTP v1)
+  // ============================================
+  app.all('/api/notifications/send', async (req: Request, res: Response) => {
+    await notificationsSendHandler(req, res);
+  });
 
   // Unknown API route JSON 404 (never leak HTML or stack traces)
   app.use('/api', (_req: Request, res: Response) => {

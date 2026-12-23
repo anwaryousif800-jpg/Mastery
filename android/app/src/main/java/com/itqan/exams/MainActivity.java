@@ -168,10 +168,10 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
         FirebaseApp.initializeApp(this);
       }
       if (FirebaseApp.getApps(this).isEmpty()) return;
-      String topic = isBetaBuild()
-        ? "itqan_beta_updates"
-        : "itqan_updates";
-      FirebaseMessaging.getInstance().subscribeToTopic(topic);
+      String prefix = isBetaBuild() ? "itqan_beta" : "itqan";
+      FirebaseMessaging messaging = FirebaseMessaging.getInstance();
+      messaging.subscribeToTopic(prefix + "_updates");
+      messaging.subscribeToTopic(prefix + "_all");
     } catch (Throwable ignored) {
       // Do not crash if Firebase Messaging / google-services.json is not configured yet
     }

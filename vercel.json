@@ -21,6 +21,9 @@
   "functions": {
     "api/ai/*.ts": {
       "maxDuration": 30
+    },
+    "api/notifications/*.ts": {
+      "maxDuration": 20
     }
   },
   "rewrites": [
