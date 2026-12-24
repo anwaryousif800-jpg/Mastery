@@ -126,3 +126,162 @@ test('timestamp wrapper detection and allowed-key filtering work cleanly', () =>
   assert.deepEqual(pickAllowedKeys({ a: 1, b: 2, c: undefined, secret: 9 }, ['a', 'c']), { a: 1 });
 });
 
+test('low-battery shutdown before exit is excused when reconnected or critically low', () => {
+  const decision = evaluateProctorPolicy({
+    eventType: 'app_exit_return',
+    warningsUsed: 1,
+    maxWarnings: 3,
+    durationAwayMs: 65_000,
+    isNativeMobile: true,
+    signals: {
+      batteryLevelBefore: 6,
+      batteryChargingBefore: false,
+      batteryLevelNow: 10,
+      batteryChargingNow: true,
+      previousGraceCount: 0,
+    },
+  });
+  assert.equal(decision.action, 'allow_call_grace');
+  assert.equal(decision.classification, 'excuse_battery');
+  assert.equal(decision.nextWarningsCount, 1);
+});
+
+test('network drop or very slow connection is excused without deducting a warning', () => {
+  const offlineDecision = evaluateProctorPolicy({
+    eventType: 'app_exit_return',
+    warningsUsed: 0,
+    maxWarnings: 2,
+    durationAwayMs: 25_000,
+    signals: {
+      wasOfflineDuringAway: true,
+      previousGraceCount: 0,
+    },
+  });
+  assert.equal(offlineDecision.action, 'allow_call_grace');
+  assert.equal(offlineDecision.classification, 'excuse_network');
+
+  const slowDecision = evaluateProctorPolicy({
+    eventType: 'visibility_hidden',
+    warningsUsed: 0,
+    maxWarnings: 2,
+    durationAwayMs: 12_000,
+    signals: {
+      connectionEffectiveType: 'slow-2g',
+      previousGraceCount: 1,
+    },
+  });
+  assert.equal(slowDecision.action, 'allow_call_grace');
+  assert.equal(slowDecision.classification, 'excuse_network');
+});
+
+test('audio interruption during incoming call is excused even with prior non-grace warning', () => {
+  const decision = evaluateProctorPolicy({
+    eventType: 'app_background',
+    warningsUsed: 1,
+    maxWarnings: 3,
+    durationAwayMs: 18_000,
+    isNativeMobile: true,
+    signals: {
+      audioInterrupted: true,
+      previousGraceCount: 0,
+    },
+  });
+  assert.equal(decision.action, 'allow_call_grace');
+  assert.equal(decision.classification, 'excuse_call');
+  assert.equal(decision.nextWarningsCount, 1);
+});
+
+test('multi-tab violation is never excused even during network or battery issues', () => {
+  const decision = evaluateProctorPolicy({
+    eventType: 'multi_tab',
+    warningsUsed: 0,
+    maxWarnings: 2,
+    durationAwayMs: 0,
+    signals: {
+      multiTabDetected: true,
+      wasOfflineDuringAway: true,
+      batteryLevelBefore: 5,
+      batteryChargingBefore: false,
+      batteryChargingNow: true,
+      audioInterrupted: true,
+      previousGraceCount: 0,
+    },
+  });
+  assert.equal(decision.action, 'warn');
+  assert.equal(decision.classification, 'multi_tab');
+  assert.equal(decision.nextWarningsCount, 1);
+});
+
+test('intentional exit with healthy signals warns then disqualifies, and grace limit caps at 2', () => {
+  const intentional = evaluateProctorPolicy({
+    eventType: 'app_exit_return',
+    warningsUsed: 0,
+    maxWarnings: 2,
+    durationAwayMs: 20_000,
+    isNativeMobile: true,
+    signals: {
+      isOnline: true,
+      batteryLevelBefore: 80,
+      batteryLevelNow: 79,
+      batteryChargingBefore: false,
+      audioInterrupted: false,
+      previousGraceCount: 0,
+    },
+  });
+  assert.equal(intentional.action, 'warn');
+  assert.equal(intentional.classification, 'intentional_exit');
+  assert.equal(intentional.nextWarningsCount, 1);
+
+  const graceExhausted = evaluateProctorPolicy({
+    eventType: 'app_exit_return',
+    warningsUsed: 1,
+    maxWarnings: 2,
+    durationAwayMs: 20_000,
+    signals: {
+      wasOfflineDuringAway: true,
+      previousGraceCount: 2,
+    },
+  });
+  assert.equal(graceExhausted.action, 'disqualify');
+  assert.equal(graceExhausted.classification, 'intentional_exit');
+  assert.equal(graceExhausted.nextWarningsCount, 2);
+});
+
+test('appendWarningHistory includes clear Arabic classification labels for teachers', () => {
+  let h = '';
+  h = appendWarningHistory(h, {
+    reason: 'انقطع النت',
+    action: 'allow_call_grace',
+    classification: 'excuse_network',
+    atIso: '2026-12-01T10:00:00.000Z',
+  });
+  h = appendWarningHistory(h, {
+    reason: 'بطارية منخفضة',
+    action: 'allow_call_grace',
+    classification: 'excuse_battery',
+    atIso: '2026-12-01T10:01:00.000Z',
+  });
+  h = appendWarningHistory(h, {
+    reason: 'مكالمة',
+    action: 'allow_call_grace',
+    classification: 'excuse_call',
+    atIso: '2026-12-01T10:02:00.000Z',
+  });
+  h = appendWarningHistory(h, {
+    reason: 'تبويب آخر',
+    action: 'warn',
+    classification: 'multi_tab',
+    atIso: '2026-12-01T10:03:00.000Z',
+  });
+  h = appendWarningHistory(h, {
+    reason: 'خروج متكرر',
+    action: 'disqualify',
+    classification: 'intentional_exit',
+    atIso: '2026-12-01T10:04:00.000Z',
+  });
+  assert.ok(h.includes('عذر نت'));
+  assert.ok(h.includes('عذر بطارية'));
+  assert.ok(h.includes('عذر مكالمة'));
+  assert.ok(h.includes('تبويب ثانٍ'));
+  assert.ok(h.includes('استبعاد (خروج متعمد)'));
+});

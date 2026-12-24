@@ -15,6 +15,7 @@ import {
   grantExtraChance,
   saveTeacherSettings,
   updateAnswerGrading,
+  updateStudentAccount,
   updateSubmissionStatus,
   updateTeacherAccess,
   updateTeacherInvite,
@@ -26,6 +27,7 @@ import {
   Users,
   UserPlus,
   Trash2,
+  Pencil,
   Shield,
   ShieldCheck,
   Crown,
@@ -128,12 +130,25 @@ export function TeacherAdministration() {
 }
 
 function StudentManagement() {
-  const { teacherProfile } = useAuth();
+  const { teacherProfile, isAdmin, isRootAdmin } = useAuth();
+  const canManageAll = isRootAdmin || isAdmin;
   const [students, setStudents] = useState<StudentAccount[]>([]);
+  const [teacherNames, setTeacherNames] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [showAddModal, setShowAddModal] = useState(false);
+  const [editingStudent, setEditingStudent] = useState<StudentAccount | null>(null);
+  const [editForm, setEditForm] = useState({
+    name: '',
+    code: '',
+    username: '',
+    email: '',
+    contactEmail: '',
+    subjectTag: '',
+  });
+  const [editError, setEditError] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
   const [formError, setFormError] = useState('');
   const [newStudent, setNewStudent] = useState({
     name: '',
@@ -148,17 +163,72 @@ function StudentManagement() {
     if (teacherProfile) {
       loadStudents();
     }
-  }, [teacherProfile]);
+  }, [teacherProfile, canManageAll]);
 
   async function loadStudents() {
     if (!teacherProfile) return;
     setLoading(true);
     try {
-      // Strict teacher-student isolation: every teacher manages only their own students
-      const data = await fetchStudentsForTeacher(teacherProfile.uid, false);
+      const data = await fetchStudentsForTeacher(teacherProfile.uid, canManageAll);
       setStudents(data);
+      if (canManageAll) {
+        try {
+          const allTeachers = await fetchAllTeachers();
+          const map: Record<string, string> = {};
+          allTeachers.forEach((t) => {
+            map[t.uid] = t.name;
+          });
+          setTeacherNames(map);
+        } catch {
+          // Non-fatal: still display students
+        }
+      }
     } finally {
       setLoading(false);
+    }
+  }
+
+  function openEditStudent(student: StudentAccount) {
+    setEditError('');
+    setSuccessMsg('');
+    setEditingStudent(student);
+    setEditForm({
+      name: student.name || '',
+      code: student.code || '',
+      username: student.username || '',
+      email: student.email || '',
+      contactEmail: student.contactEmail || '',
+      subjectTag: student.subjectTag || '',
+    });
+  }
+
+  async function handleSaveEditStudent(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingStudent) return;
+    setEditError('');
+    setSuccessMsg('');
+    setSaving(true);
+    try {
+      const updated = await updateStudentAccount({
+        studentId: editingStudent.id,
+        teacherId: editingStudent.teacherId,
+        name: editForm.name,
+        code: editForm.code,
+        username: editForm.username,
+        email: editForm.email,
+        contactEmail: editForm.contactEmail,
+        subjectTag: editForm.subjectTag,
+        existingRoster: students,
+      });
+      setStudents((prev) =>
+        prev.map((s) => (s.id === updated.id ? { ...s, ...updated } : s))
+      );
+      setEditingStudent(null);
+      setSuccessMsg(`تم تحديث بيانات الطالب "${updated.name}" بنجاح.`);
+    } catch (err: unknown) {
+      setEditError(err instanceof Error ? err.message : 'تعذر تحديث بيانات الطالب.');
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -166,6 +236,7 @@ function StudentManagement() {
     e.preventDefault();
     if (!teacherProfile) return;
     setFormError('');
+    setSuccessMsg('');
 
     if (newStudent.password.length < 6) {
       setFormError('كلمة المرور يجب أن تتكون من 6 أحرف على الأقل.');
@@ -189,6 +260,7 @@ function StudentManagement() {
       });
       setShowAddModal(false);
       setNewStudent({ name: '', code: '', username: '', contactEmail: '', subjectTag: '', password: '' });
+      setSuccessMsg('تم إنشاء حساب الطالب بنجاح.');
       await loadStudents();
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
@@ -215,11 +287,14 @@ function StudentManagement() {
     await loadStudents();
   }
 
+  const qLower = searchTerm.toLowerCase();
   const filteredStudents = students.filter(
     (s) =>
-      s.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      s.username.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      s.code.toLowerCase().includes(searchTerm.toLowerCase())
+      s.name.toLowerCase().includes(qLower) ||
+      s.username.toLowerCase().includes(qLower) ||
+      s.code.toLowerCase().includes(qLower) ||
+      s.email.toLowerCase().includes(qLower) ||
+      (s.contactEmail || '').toLowerCase().includes(qLower)
   );
 
   return (
@@ -228,7 +303,7 @@ function StudentManagement() {
         <div className="relative flex-1 sm:max-w-sm">
           <input
             type="text"
-            placeholder="بحث بالاسم أو الكود أو اسم المستخدم..."
+            placeholder="بحث بالاسم أو الكود أو البريد أو اسم المستخدم..."
             className="glass-input pr-10 pl-4 py-3 rounded-xl text-sm"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
@@ -247,6 +322,22 @@ function StudentManagement() {
           إضافة طالب جديد
         </button>
       </div>
+
+      {successMsg && (
+        <div className="bg-teal-500/10 border border-teal-500/25 text-teal-700 dark:text-teal-300 px-4 py-3 rounded-2xl flex items-center justify-between gap-3 text-xs font-bold">
+          <span className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            {successMsg}
+          </span>
+          <button
+            type="button"
+            onClick={() => setSuccessMsg('')}
+            className="text-teal-600/70 hover:text-teal-600"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {loading ? (
         <div className="flex items-center justify-center py-16">
@@ -285,19 +376,183 @@ function StudentManagement() {
                     )}
                     <span aria-hidden="true">·</span>
                     <span className="font-mono truncate">{student.email}</span>
+                    {student.contactEmail && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono text-amber-600 dark:text-amber-400 truncate">
+                          {student.contactEmail}
+                        </span>
+                      </>
+                    )}
+                    {canManageAll && teacherNames[student.teacherId] && student.teacherId !== teacherProfile?.uid && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-slate-500 dark:text-slate-400 font-semibold">
+                          المعلم: {teacherNames[student.teacherId]}
+                        </span>
+                      </>
+                    )}
                   </div>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => handleDeleteStudent(student.id)}
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-400 hover:text-red-500 hover:bg-red-500/10 transition-colors shrink-0"
-                title="حذف الطالب"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => openEditStudent(student)}
+                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-400 hover:text-sky-500 hover:bg-sky-500/10 transition-colors shrink-0"
+                  title="تعديل بيانات الطالب"
+                >
+                  <Pencil className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteStudent(student.id)}
+                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-400 hover:text-red-500 hover:bg-red-500/10 transition-colors shrink-0"
+                  title="حذف الطالب"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {editingStudent && (
+        <div className="fixed inset-0 bg-black/65 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="glass-panel w-full max-w-md rounded-3xl p-6 sm:p-8 space-y-5 bg-white/95 dark:bg-slate-900/90 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xl font-extrabold flex items-center gap-2.5 text-slate-900 dark:text-white">
+                <Pencil className="text-sky-500 w-5 h-5" />
+                تعديل بيانات الطالب
+              </h2>
+              <button
+                type="button"
+                onClick={() => setEditingStudent(null)}
+                className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {editError && (
+              <div className="bg-red-500/10 border border-red-500/25 text-red-600 dark:text-red-400 p-3.5 rounded-xl flex items-start gap-2.5 text-xs font-semibold">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{editError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSaveEditStudent} className="space-y-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                  الاسم الكامل للطالب
+                </label>
+                <input
+                  autoFocus
+                  required
+                  minLength={2}
+                  maxLength={120}
+                  type="text"
+                  className="glass-input px-4 py-3 rounded-xl text-sm"
+                  value={editForm.name}
+                  onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                    كود الطالب
+                  </label>
+                  <input
+                    required
+                    minLength={2}
+                    maxLength={64}
+                    type="text"
+                    className="glass-input px-4 py-3 rounded-xl text-sm font-mono"
+                    value={editForm.code}
+                    onChange={(e) => setEditForm({ ...editForm, code: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                    اسم المستخدم
+                  </label>
+                  <input
+                    required
+                    minLength={2}
+                    maxLength={100}
+                    type="text"
+                    className="glass-input px-4 py-3 rounded-xl text-sm font-mono"
+                    value={editForm.username}
+                    onChange={(e) => setEditForm({ ...editForm, username: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                  البريد الإلكتروني الشخصي / للتواصل (اختياري)
+                </label>
+                <input
+                  type="email"
+                  maxLength={200}
+                  placeholder="student@example.com"
+                  className="glass-input px-4 py-3 rounded-xl text-sm font-mono"
+                  value={editForm.contactEmail}
+                  onChange={(e) => setEditForm({ ...editForm, contactEmail: e.target.value })}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                  البريد الإلكتروني المسجّل بالحساب
+                </label>
+                <input
+                  required
+                  type="email"
+                  maxLength={200}
+                  className="glass-input px-4 py-3 rounded-xl text-sm font-mono"
+                  value={editForm.email}
+                  onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
+                />
+                <p className="text-[11px] text-amber-600 dark:text-amber-400 leading-relaxed">
+                  ملاحظة: تعديل هذا البريد يحدّث سجل الطالب بالمنصة فقط؛ أما بريد تسجيل الدخول نفسه فيتغير من لوحة Firebase Authentication.
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                  المادة / المجموعة (اختياري)
+                </label>
+                <input
+                  type="text"
+                  maxLength={100}
+                  placeholder="رياضيات / فيزياء..."
+                  className="glass-input px-4 py-3 rounded-xl text-sm"
+                  value={editForm.subjectTag}
+                  onChange={(e) => setEditForm({ ...editForm, subjectTag: e.target.value })}
+                />
+              </div>
+
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="flex-1 bg-sky-600 hover:bg-sky-500 text-white px-5 py-3 rounded-xl font-bold text-sm transition-colors disabled:opacity-50"
+                >
+                  {saving ? 'جاري الحفظ...' : 'حفظ التعديلات'}
+                </button>
+                <button
+                  onClick={() => setEditingStudent(null)}
+                  type="button"
+                  className="px-5 py-3 rounded-xl glass-surface text-slate-600 dark:text-slate-300 font-bold text-sm"
+                >
+                  إلغاء
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 

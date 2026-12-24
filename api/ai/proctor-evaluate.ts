@@ -133,43 +133,135 @@ function extractText(interaction: unknown): string {
   return '';
 }
 
+type ProctorClassification =
+  | 'excuse_network'
+  | 'excuse_battery'
+  | 'excuse_call'
+  | 'intentional_exit'
+  | 'multi_tab'
+  | 'security_violation';
+
+interface DeviceSignals {
+  isOnline?: boolean;
+  wasOfflineDuringAway?: boolean;
+  offlineBeforeExit?: boolean;
+  connectionEffectiveType?: string;
+  connectionRttMs?: number;
+  batteryLevelBefore?: number | null;
+  batteryLevelNow?: number | null;
+  batteryChargingBefore?: boolean | null;
+  batteryChargingNow?: boolean | null;
+  audioInterrupted?: boolean;
+  multiTabDetected?: boolean;
+  previousGraceCount?: number;
+  exitCount?: number;
+}
+
+function numOrNull(value: unknown, min: number, max: number): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  return Math.max(min, Math.min(max, Math.round(value)));
+}
+
 function fallbackDecision(input: {
   eventType: string;
   warningsUsed: number;
   maxWarnings: number;
   durationAwayMs: number;
   isNativeMobile: boolean;
+  signals: DeviceSignals;
 }) {
   const maxWarnings = Math.max(1, Math.min(10, Math.round(input.maxWarnings || 3)));
   const current = Math.max(0, Math.round(input.warningsUsed || 0));
+  const graceCount = Math.max(0, input.signals.previousGraceCount ?? 0);
 
   if (input.eventType === 'screenshot_shortcut' || input.eventType === 'devtools_shortcut') {
     const next = current + 1;
     const isFinal = next >= maxWarnings;
     return {
-      action: isFinal ? 'disqualify' : 'warn',
+      action: isFinal ? ('disqualify' as const) : ('warn' as const),
       severity: 'high' as const,
+      classification: 'security_violation' as ProctorClassification,
       reason:
         input.eventType === 'screenshot_shortcut'
           ? 'محاولة أخذ لقطة شاشة أثناء الاختبار'
           : 'محاولة فتح أدوات المطور أثناء الاختبار',
       message: isFinal
-        ? `تم استبعادك بعد استنفاد عدد التحذيرات المسموح (${maxWarnings}).`
+        ? `تم إغلاق الاختبار واستبعادك بعد استنفاد عدد التحذيرات المسموح (${maxWarnings}).`
         : `تحذير أمني (${next}/${maxWarnings}): يُمنع تصوير الشاشة أو استخدام أدوات المطور.`,
     };
   }
 
+  if (input.eventType === 'multi_tab' || input.signals.multiTabDetected) {
+    const next = current + 1;
+    const isFinal = next >= maxWarnings;
+    return {
+      action: isFinal ? ('disqualify' as const) : ('warn' as const),
+      severity: 'high' as const,
+      classification: 'multi_tab' as ProctorClassification,
+      reason: 'فتح تبويب ثانٍ لنفس الاختبار أثناء المحاولة',
+      message: isFinal
+        ? `تم إغلاق الاختبار واستبعادك بسبب فتح أكثر من تبويب للاختبار (${maxWarnings}/${maxWarnings}).`
+        : `تحذير (${next}/${maxWarnings}): تم رصد فتح تبويب ثانٍ للاختبار. يُمنع فتح الاختبار في أكثر من نافذة.`,
+    };
+  }
+
+  const batteryBefore = input.signals.batteryLevelBefore;
+  const batteryNow = input.signals.batteryLevelNow;
+  const wasLowBattery =
+    typeof batteryBefore === 'number' &&
+    batteryBefore >= 0 &&
+    batteryBefore <= 12 &&
+    input.signals.batteryChargingBefore !== true;
   if (
-    input.isNativeMobile &&
-    (input.eventType === 'app_background' || input.eventType === 'window_blur') &&
-    input.durationAwayMs > 0 &&
-    input.durationAwayMs <= 12_000 &&
-    current === 0
+    wasLowBattery &&
+    (input.signals.batteryChargingNow === true ||
+      (typeof batteryNow === 'number' && batteryNow <= 15) ||
+      input.durationAwayMs >= 30_000) &&
+    graceCount < 2
   ) {
     return {
       action: 'allow_call_grace' as const,
       severity: 'low' as const,
-      reason: 'انقطاع قصير محتمل (مكالمة واردة أو تنبيه نظام)',
+      classification: 'excuse_battery' as ProctorClassification,
+      reason: 'انقطاع بسبب نفاد البطارية أو انخفاض شديد في الشحن',
+      message:
+        'رصد النظام انخفاضاً حرجاً في البطارية قبل الانقطاع. سُمح لك بالاستكمال دون خصم تحذير مع توثيق السبب للمعلم.',
+    };
+  }
+
+  const eff = (input.signals.connectionEffectiveType || '').toLowerCase();
+  const hasNetworkIssue =
+    Boolean(input.signals.wasOfflineDuringAway || input.signals.offlineBeforeExit) ||
+    input.signals.isOnline === false ||
+    eff === 'slow-2g' ||
+    eff === '2g' ||
+    (typeof input.signals.connectionRttMs === 'number' && input.signals.connectionRttMs >= 900);
+  if (hasNetworkIssue && graceCount < 2) {
+    return {
+      action: 'allow_call_grace' as const,
+      severity: 'low' as const,
+      classification: 'excuse_network' as ProctorClassification,
+      reason: 'انقطاع أو ضعف شديد في اتصال الإنترنت',
+      message:
+        'رصد النظام انقطاعاً أو ضعفاً شديداً في الإنترنت أثناء المحاولة. سُمح لك بالاستكمال دون خصم تحذير مع توثيق السبب للمعلم.',
+    };
+  }
+
+  const realCall = Boolean(input.signals.audioInterrupted) && input.durationAwayMs <= 45_000;
+  const briefMobileInterrupt =
+    input.isNativeMobile &&
+    (input.eventType === 'app_background' || input.eventType === 'window_blur') &&
+    input.durationAwayMs > 0 &&
+    input.durationAwayMs <= 12_000 &&
+    current === 0;
+  if ((realCall || briefMobileInterrupt) && graceCount < 2) {
+    return {
+      action: 'allow_call_grace' as const,
+      severity: 'low' as const,
+      classification: 'excuse_call' as ProctorClassification,
+      reason: realCall
+        ? 'انقطاع بسبب مكالمة هاتفية واردة (توقف الصوت مؤقتاً)'
+        : 'انقطاع قصير محتمل (مكالمة واردة أو تنبيه نظام)',
       message:
         'لاحظنا انقطاعاً قصيراً (قد يكون مكالمة واردة أو إشعار هاتف). سُمح لك بالعودة هذه المرة دون خصم تحذير.',
     };
@@ -180,10 +272,16 @@ function fallbackDecision(input: {
   return {
     action: isFinal ? ('disqualify' as const) : ('warn' as const),
     severity: isFinal ? ('high' as const) : ('medium' as const),
-    reason: 'مغادرة شاشة الاختبار أثناء المحاولة',
+    classification: 'intentional_exit' as ProctorClassification,
+    reason:
+      input.eventType === 'app_exit_return'
+        ? 'إغلاق التطبيق أو الخروج منه ثم العودة للاختبار بدون عذر تقني'
+        : input.eventType === 'visibility_hidden'
+          ? 'التبديل إلى تبويب آخر أو إخفاء شاشة الاختبار'
+          : 'مغادرة شاشة الاختبار بدون عذر تقني',
     message: isFinal
-      ? `تم استبعادك من الاختبار بعد الوصول للحد الأقصى من التحذيرات (${maxWarnings}/${maxWarnings}).`
-      : `تحذير (${next}/${maxWarnings}): يرجى عدم مغادرة شاشة الاختبار لتجنب الاستبعاد.`,
+      ? `تم إغلاق الاختبار واستبعادك بعد الوصول للحد الأقصى من التحذيرات (${maxWarnings}/${maxWarnings}).`
+      : `تحذير (${next}/${maxWarnings}): تم رصد خروج من شاشة الاختبار بدون عذر تقني (النت والبطارية سليمان). تكرار الخروج سيغلق الاختبار نهائياً.`,
   };
 }
 
@@ -224,12 +322,15 @@ export default async function handler(req: ReqLike, res: ResLike) {
     isNativeMobile?: unknown;
     studentNote?: unknown;
     previousHistory?: unknown;
+    signals?: Record<string, unknown>;
   };
 
   const allowedEvents = new Set([
     'visibility_hidden',
     'window_blur',
     'app_background',
+    'app_exit_return',
+    'multi_tab',
     'resize',
     'screenshot_shortcut',
     'devtools_shortcut',
@@ -248,7 +349,7 @@ export default async function handler(req: ReqLike, res: ResLike) {
       : 3;
   const durationAwayMs =
     typeof body?.durationAwayMs === 'number' && Number.isFinite(body.durationAwayMs)
-      ? Math.max(0, Math.min(600_000, Math.round(body.durationAwayMs)))
+      ? Math.max(0, Math.min(3_600_000, Math.round(body.durationAwayMs)))
       : 0;
   const isNativeMobile = Boolean(body?.isNativeMobile);
   const studentNote =
@@ -256,49 +357,83 @@ export default async function handler(req: ReqLike, res: ResLike) {
   const previousHistory =
     typeof body?.previousHistory === 'string' ? body.previousHistory.trim().slice(0, 800) : '';
 
+  const rawSignals = body?.signals && typeof body.signals === 'object' ? body.signals : {};
+  const signals: DeviceSignals = {
+    isOnline: typeof rawSignals.isOnline === 'boolean' ? rawSignals.isOnline : undefined,
+    wasOfflineDuringAway: Boolean(rawSignals.wasOfflineDuringAway),
+    offlineBeforeExit: Boolean(rawSignals.offlineBeforeExit),
+    connectionEffectiveType:
+      typeof rawSignals.connectionEffectiveType === 'string'
+        ? rawSignals.connectionEffectiveType.trim().slice(0, 20)
+        : '',
+    connectionRttMs: numOrNull(rawSignals.connectionRttMs, 0, 60_000) ?? undefined,
+    batteryLevelBefore: numOrNull(rawSignals.batteryLevelBefore, 0, 100),
+    batteryLevelNow: numOrNull(rawSignals.batteryLevelNow, 0, 100),
+    batteryChargingBefore:
+      typeof rawSignals.batteryChargingBefore === 'boolean'
+        ? rawSignals.batteryChargingBefore
+        : null,
+    batteryChargingNow:
+      typeof rawSignals.batteryChargingNow === 'boolean' ? rawSignals.batteryChargingNow : null,
+    audioInterrupted: Boolean(rawSignals.audioInterrupted),
+    multiTabDetected: Boolean(rawSignals.multiTabDetected),
+    previousGraceCount: numOrNull(rawSignals.previousGraceCount, 0, 20) ?? 0,
+    exitCount: numOrNull(rawSignals.exitCount, 0, 50) ?? 1,
+  };
+
   const fallback = fallbackDecision({
     eventType,
     warningsUsed,
     maxWarnings,
     durationAwayMs,
     isNativeMobile,
+    signals,
   });
 
   if (
     eventType === 'screenshot_shortcut' ||
     eventType === 'devtools_shortcut' ||
-    warningsUsed + 1 > maxWarnings ||
+    eventType === 'multi_tab' ||
+    signals.multiTabDetected ||
     !process.env.GEMINI_API_KEY
   ) {
     return res.status(200).json(fallback);
   }
 
   try {
-    const ai = new GoogleGenAI({
-      apiKey: process.env.GEMINI_API_KEY,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' }, timeout: 11_000 },
-    });
+    const prompt = `أنت مساعد ومراقب امتحانات ذكي وعادل في منصة "إتقان". مهمتك الفصل بدقة بين:
+- خروج الطالب المتعمد للغش (فتح تطبيق آخر، تبديل تبويب، إغلاق التطبيق والعودة)
+- الأعذار التقنية الحقيقية غير المقصودة (انقطاع أو ضعف الإنترنت، نفاد شحن البطارية، أو مكالمة هاتفية واردة غصب عنه).
 
-    const prompt = `أنت مراقب امتحانات ذكي وعادل في منصة "إتقان". قيّم الحدث التالي وأصدر قراراً منظماً بصيغة JSON فقط.
+أعد JSON فقط مطابقاً للمخطط.
 
-تفاصيل الحدث:
+بيانات الحدث والأجهزة الحقيقية:
 - نوع الحدث: ${eventType}
-- التحذيرات المستخدمة حتى الآن: ${warningsUsed}
-- الحد الأقصى للتحذيرات قبل الاستبعاد: ${maxWarnings}
-- مدة الابتعاد عن شاشة الاختبار بالملي ثانية: ${durationAwayMs}
+- مدة الابتعاد بالملي ثانية: ${durationAwayMs} (${Math.round(durationAwayMs / 1000)} ثانية)
+- عدد مرات الخروج في هذه المحاولة: ${signals.exitCount}
+- عدد الأعذار المقبولة سابقاً في هذه المحاولة: ${signals.previousGraceCount}
+- التحذيرات المستخدمة حالياً: ${warningsUsed} / ${maxWarnings}
 - هل الطالب على تطبيق أندرويد أصلي: ${isNativeMobile ? 'نعم' : 'لا'}
-- توضيح الطالب (إن وجد): ${studentNote || 'لا يوجد'}
+- حالة الإنترنت الآن: ${signals.isOnline === false ? 'مقطوع' : 'متصل'}
+- انقطع الإنترنت قبل الخروج مباشرة: ${signals.offlineBeforeExit ? 'نعم' : 'لا'}
+- انقطع الإنترنت أثناء فترة الغياب: ${signals.wasOfflineDuringAway ? 'نعم' : 'لا'}
+- نوع/سرعة الشبكة: ${signals.connectionEffectiveType || 'غير معروف'} | زمن الاستجابة (RTT): ${signals.connectionRttMs ?? 'غير معروف'}ms
+- البطارية قبل الخروج: ${signals.batteryLevelBefore ?? 'غير متاح'}% (يشحن: ${signals.batteryChargingBefore === true ? 'نعم' : signals.batteryChargingBefore === false ? 'لا' : 'غير معروف'})
+- البطارية بعد العودة: ${signals.batteryLevelNow ?? 'غير متاح'}% (يشحن: ${signals.batteryChargingNow === true ? 'نعم' : signals.batteryChargingNow === false ? 'لا' : 'غير معروف'})
+- انقطاع الميكروفون/الصوت من النظام (مؤشر مكالمة واردة): ${signals.audioInterrupted ? 'نعم' : 'لا'}
+- توضيح الطالب (لا تصدقه وحده بدون دليل من الإشارات أعلاه): ${studentNote || 'لا يوجد'}
 - سجل الأحداث السابق: ${previousHistory || 'لا يوجد'}
 
-قواعد الحكم العادل:
-1. إذا بدا أن الحدث ناتج عن مكالمة هاتفية واردة غير مقصودة أو تنبيه نظام عابر (انقطاع قصير أقل من 15 ثانية مع عدم وجود سوابق أول مرة)، اختر action = "allow_call_grace" و severity = "low".
-2. إذا كان هناك شك بمغادرة الاختبار أو تشتت، اختر action = "warn" و severity = "medium".
-3. إذا كانت التحذيرات المستخدمة + 1 وصلت إلى أو تجاوزت ${maxWarnings}، اختر action = "disqualify" و severity = "high".
-4. اكتب message قصيرة ومهنية بالعربية للطالب و reason مختصراً جداً بالعربية للمعلم.`;
+قواعد الحكم الصارمة والعادلة:
+1. عذر بطارية (excuse_battery): فقط إذا كانت البطارية قبل الخروج <= 12% وغير مشحونة، وعاد يشحن أو ما زالت <= 15% أو غاب >= 30 ثانية، وعدد الأعذار السابقة < 2 => allow_call_grace.
+2. عذر إنترنت (excuse_network): فقط إذا ثبت انقطاع الإنترنت (offlineBeforeExit أو wasOfflineDuringAway أو isOnline=false) أو شبكة ضعيفة جداً (slow-2g/2g أو RTT >= 900ms)، وعدد الأعذار السابقة < 2 => allow_call_grace.
+3. عذر مكالمة (excuse_call): إذا انقطع الصوت/الميكروفون بسبب النظام (audioInterrupted=true ومدة <= 45 ثانية) أو انقطاع قصير <= 12 ثانية على أندرويد أول مرة بدون سوابق، وعدد الأعذار السابقة < 2 => allow_call_grace.
+4. خروج متعمد (intentional_exit): إذا كانت الشبكة سليمة والبطارية طبيعية ولا يوجد مؤشر مكالمة، أو استُنفدت الأعذار (>= 2) => إذا (${warningsUsed} + 1 >= ${maxWarnings}) اختر disqualify و severity="high"، وإلا warn و severity="medium".
+5. اكتب message قصيرة وواضحة بالعربية للطالب توضح سبب القرار، و reason موجزاً للمعلم يذكر الدليل التقني الفعلي (مثل: نسبة البطارية أو حالة النت أو مدة الغياب).`;
 
     const models: Array<{ model: string; level: 'minimal'; timeoutMs: number }> = [
-      { model: 'gemini-3.5-flash-lite', level: 'minimal', timeoutMs: 10_000 },
-      { model: 'gemini-helium', level: 'minimal', timeoutMs: 16_000 },
+      { model: 'gemini-3.5-flash-lite', level: 'minimal', timeoutMs: 8_000 },
+      { model: 'gemini-helium', level: 'minimal', timeoutMs: 11_000 },
     ];
 
     let rawJson = '';
@@ -311,7 +446,7 @@ export default async function handler(req: ReqLike, res: ResLike) {
         const interaction = await ai.interactions.create({
           model: m.model,
           system_instruction:
-            'أنت نظام مراقبة اختبارات عادل ودقيق يفرّق بين المكالمات الواردة العارضة ومخالفات الغش المتعمدة ويعيد JSON مطابق للمخطط.',
+            'أنت نظام مراقبة اختبارات ذكي وعادل في منصة إتقان يعتمد على الأدلة التقنية الحقيقية (النت، البطارية، انقطاع الصوت، مدة الغياب) للتمييز بين الأعذار الحقيقية والخروج المتعمد ويعيد JSON فقط.',
           input: prompt,
           generation_config: { thinking_level: m.level },
           store: false,
@@ -323,10 +458,21 @@ export default async function handler(req: ReqLike, res: ResLike) {
               properties: {
                 action: { type: 'string', enum: ['allow_call_grace', 'warn', 'disqualify'] },
                 severity: { type: 'string', enum: ['low', 'medium', 'high'] },
+                classification: {
+                  type: 'string',
+                  enum: [
+                    'excuse_network',
+                    'excuse_battery',
+                    'excuse_call',
+                    'intentional_exit',
+                    'multi_tab',
+                    'security_violation',
+                  ],
+                },
                 message: { type: 'string' },
                 reason: { type: 'string' },
               },
-              required: ['action', 'severity', 'message', 'reason'],
+              required: ['action', 'severity', 'classification', 'message', 'reason'],
             },
           },
         });
@@ -338,27 +484,55 @@ export default async function handler(req: ReqLike, res: ResLike) {
     }
 
     if (!rawJson) return res.status(200).json(fallback);
-    const parsed = JSON.parse(rawJson) as {
+    const cleanedJson = rawJson
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+    const parsed = JSON.parse(cleanedJson) as {
       action?: string;
+      classification?: string;
       message?: string;
       reason?: string;
     };
+
     const validActions = new Set(['allow_call_grace', 'warn', 'disqualify']);
-    const action = validActions.has(parsed.action || '')
+    const validClasses = new Set([
+      'excuse_network',
+      'excuse_battery',
+      'excuse_call',
+      'intentional_exit',
+      'multi_tab',
+      'security_violation',
+    ]);
+
+    let action = validActions.has(parsed.action || '')
       ? (parsed.action as 'allow_call_grace' | 'warn' | 'disqualify')
       : fallback.action;
-    const enforcedAction =
-      action === 'warn' && warningsUsed + 1 >= maxWarnings ? 'disqualify' : action;
+    let classification = validClasses.has(parsed.classification || '')
+      ? (parsed.classification as ProctorClassification)
+      : fallback.classification;
+
+    // Hard server invariant: never grant unlimited graces or excuse deliberate exits without evidence
+    const graceCount = Math.max(0, signals.previousGraceCount ?? 0);
+    if (action === 'allow_call_grace' && graceCount >= 2) {
+      action = warningsUsed + 1 >= maxWarnings ? 'disqualify' : 'warn';
+      classification = 'intentional_exit';
+    }
+    if (action === 'allow_call_grace' && fallback.action !== 'allow_call_grace' && !signals.audioInterrupted) {
+      action = fallback.action;
+      classification = fallback.classification;
+    }
+    if (action === 'warn' && warningsUsed + 1 >= maxWarnings) {
+      action = 'disqualify';
+    }
+
     const severity =
-      enforcedAction === 'disqualify'
-        ? 'high'
-        : enforcedAction === 'allow_call_grace'
-          ? 'low'
-          : 'medium';
+      action === 'disqualify' ? 'high' : action === 'allow_call_grace' ? 'low' : 'medium';
 
     return res.status(200).json({
-      action: enforcedAction,
+      action,
       severity,
+      classification,
       message:
         typeof parsed.message === 'string' && parsed.message.trim()
           ? parsed.message.trim().slice(0, 350)

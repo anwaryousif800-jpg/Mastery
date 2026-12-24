@@ -184,6 +184,13 @@ export interface Announcement {
 export interface ProctorEvaluationResult {
   action: 'allow_call_grace' | 'warn' | 'disqualify';
   severity: 'low' | 'medium' | 'high';
+  classification?:
+    | 'excuse_network'
+    | 'excuse_battery'
+    | 'excuse_call'
+    | 'intentional_exit'
+    | 'multi_tab'
+    | 'security_violation';
   message: string;
   reason: string;
 }

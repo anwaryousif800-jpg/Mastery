@@ -135,6 +135,89 @@ export async function createStudentAccount(params: {
   }
 }
 
+export async function updateStudentAccount(params: {
+  studentId: string;
+  teacherId: string;
+  name: string;
+  code: string;
+  username: string;
+  email: string;
+  contactEmail?: string;
+  subjectTag?: string;
+  existingRoster?: StudentAccount[];
+}): Promise<StudentAccount> {
+  const cleanName = params.name.trim().slice(0, 120);
+  const cleanCode = params.code.trim();
+  const cleanUsername = params.username.trim().toLowerCase();
+  const cleanEmail = params.email.trim().toLowerCase();
+  const cleanContactEmail = (params.contactEmail || '').trim().slice(0, 200);
+  const cleanSubjectTag = (params.subjectTag || '').trim().slice(0, 100);
+
+  if (cleanName.length < 2) {
+    throw new Error('اسم الطالب يجب أن يتكون من حرفين على الأقل.');
+  }
+  if (!/^[a-zA-Z0-9_-]{2,64}$/.test(cleanCode)) {
+    throw new Error('كود الطالب يجب أن يتكون من 2 إلى 64 حرفاً إنجليزياً أو أرقاماً أو شرطة فقط.');
+  }
+  if (cleanUsername.length < 2 || cleanUsername.length > 100) {
+    throw new Error('اسم المستخدم يجب أن يكون بين حرفين و100 حرف.');
+  }
+  if (
+    cleanEmail.length < 3 ||
+    cleanEmail.length > 200 ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)
+  ) {
+    throw new Error('يرجى إدخال بريد إلكتروني صحيح.');
+  }
+  if (cleanContactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanContactEmail)) {
+    throw new Error('البريد الإلكتروني الشخصي غير صحيح.');
+  }
+
+  // Check duplicate username or code within the same teacher's roster
+  const roster =
+    params.existingRoster?.filter((s) => s.teacherId === params.teacherId) ??
+    (await fetchStudentsForTeacher(params.teacherId, false));
+  if (
+    roster.some(
+      (s) => s.id !== params.studentId && s.username.toLowerCase() === cleanUsername
+    )
+  ) {
+    throw new Error('اسم المستخدم مستخدم بالفعل لطالب آخر لدى نفس المعلم.');
+  }
+  if (
+    roster.some(
+      (s) => s.id !== params.studentId && s.code.toLowerCase() === cleanCode.toLowerCase()
+    )
+  ) {
+    throw new Error('كود الطالب مستخدم بالفعل لطالب آخر لدى نفس المعلم.');
+  }
+
+  const path = `${colName('students')}/${params.studentId}`;
+  try {
+    await updateDoc(doc(db, colName('students'), params.studentId), {
+      name: cleanName,
+      code: cleanCode,
+      username: cleanUsername,
+      email: cleanEmail,
+      contactEmail: cleanContactEmail,
+      subjectTag: cleanSubjectTag,
+    });
+    return {
+      id: params.studentId,
+      uid: params.studentId,
+      name: cleanName,
+      code: cleanCode,
+      username: cleanUsername,
+      email: cleanEmail,
+      contactEmail: cleanContactEmail || undefined,
+      subjectTag: cleanSubjectTag || undefined,
+      teacherId: params.teacherId,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
 export async function deleteStudentAccount(studentId: string): Promise<void> {
   const path = `${colName('students')}/${studentId}`;
   try {
@@ -385,11 +468,16 @@ export async function saveQuizWithDetails(params: {
   assignedStudentIds: string[];
 }): Promise<string> {
   const totalPoints = params.questions.reduce((acc, q) => acc + (Number(q.points) || 1), 0);
-  const safeSubject = (params.subject || 'عام').trim().slice(0, 100);
+  const safeTitle = params.title.trim().slice(0, 200) || 'اختبار بدون عنوان';
+  const safeDescription = (params.description || '').trim().slice(0, 1000);
+  const safeSubject = (params.subject || 'عام').trim().slice(0, 100) || 'عام';
+  const safeDuration = Math.max(0.25, Math.min(1440, Number(params.durationMinutes) || 30));
+  const safeMaxAttempts = Math.max(0, Math.min(100, Math.round(Number(params.maxAttempts) || 0)));
   const safeMaxWarnings = Math.max(1, Math.min(10, Math.round(params.maxWarnings ?? 3)));
   const safeAiProctoring = params.aiProctoringEnabled !== false;
   const safeCameraMicProctoring = Boolean(params.cameraMicProctoringEnabled);
   const safeEntryWindow = Math.max(0, Math.min(60, Math.round(params.entryBatchWindowSeconds ?? 8)));
+  const safeTotalPoints = Math.max(0, Math.min(100000, totalPoints));
 
   let targetQuizId = params.quizId;
   let ownerTeacherId = params.ownerTeacherId || params.teacherId;
@@ -397,39 +485,37 @@ export async function saveQuizWithDetails(params: {
   if (targetQuizId) {
     const path = `${colName('quizzes')}/${targetQuizId}`;
     // Always preserve the quiz's real owner teacherId so Admin edits pass Firestore subcollection rules
-    if (!params.ownerTeacherId) {
-      try {
-        const existingQuizSnap = await getDoc(doc(db, colName('quizzes'), targetQuizId));
-        if (existingQuizSnap.exists()) {
-          const existingOwner = existingQuizSnap.data()?.teacherId;
-          if (typeof existingOwner === 'string' && existingOwner.trim()) {
-            ownerTeacherId = existingOwner.trim();
-          }
+    try {
+      const existingQuizSnap = await getDoc(doc(db, colName('quizzes'), targetQuizId));
+      if (existingQuizSnap.exists()) {
+        const existingOwner = existingQuizSnap.data()?.teacherId;
+        if (typeof existingOwner === 'string' && existingOwner.trim()) {
+          ownerTeacherId = existingOwner.trim();
         }
-      } catch {
-        // Fall back to caller teacherId
       }
+    } catch {
+      // Fall back to provided ownerTeacherId / teacherId
     }
     try {
       await updateDoc(doc(db, colName('quizzes'), targetQuizId), {
-        title: params.title.trim(),
+        title: safeTitle,
         subject: safeSubject,
-        description: (params.description || '').trim(),
-        startTime: params.startTime,
-        endTime: params.endTime,
-        durationMinutes: params.durationMinutes,
-        preventScreenshot: params.preventScreenshot,
-        preventCopyPaste: params.preventCopyPaste,
-        showResultsImmediately: params.showResultsImmediately,
-        isPrivate: params.isPrivate,
-        isRandomized: params.isRandomized,
-        maxAttempts: params.maxAttempts,
+        description: safeDescription,
+        startTime: String(params.startTime).slice(0, 64),
+        endTime: String(params.endTime).slice(0, 64),
+        durationMinutes: safeDuration,
+        preventScreenshot: Boolean(params.preventScreenshot),
+        preventCopyPaste: Boolean(params.preventCopyPaste),
+        showResultsImmediately: Boolean(params.showResultsImmediately),
+        isPrivate: Boolean(params.isPrivate),
+        isRandomized: Boolean(params.isRandomized),
+        maxAttempts: safeMaxAttempts,
         maxWarnings: safeMaxWarnings,
         aiProctoringEnabled: safeAiProctoring,
         cameraMicProctoringEnabled: safeCameraMicProctoring,
         entryBatchWindowSeconds: safeEntryWindow,
-        questionCount: params.questions.length,
-        totalPoints,
+        questionCount: Math.min(1000, params.questions.length),
+        totalPoints: safeTotalPoints,
       });
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, path);
@@ -439,24 +525,24 @@ export async function saveQuizWithDetails(params: {
     try {
       const ref = await addDoc(collection(db, path), {
         teacherId: params.teacherId,
-        title: params.title.trim(),
+        title: safeTitle,
         subject: safeSubject,
-        description: (params.description || '').trim(),
-        startTime: params.startTime,
-        endTime: params.endTime,
-        durationMinutes: params.durationMinutes,
-        preventScreenshot: params.preventScreenshot,
-        preventCopyPaste: params.preventCopyPaste,
-        showResultsImmediately: params.showResultsImmediately,
-        isPrivate: params.isPrivate,
-        isRandomized: params.isRandomized,
-        maxAttempts: params.maxAttempts,
+        description: safeDescription,
+        startTime: String(params.startTime).slice(0, 64),
+        endTime: String(params.endTime).slice(0, 64),
+        durationMinutes: safeDuration,
+        preventScreenshot: Boolean(params.preventScreenshot),
+        preventCopyPaste: Boolean(params.preventCopyPaste),
+        showResultsImmediately: Boolean(params.showResultsImmediately),
+        isPrivate: Boolean(params.isPrivate),
+        isRandomized: Boolean(params.isRandomized),
+        maxAttempts: safeMaxAttempts,
         maxWarnings: safeMaxWarnings,
         aiProctoringEnabled: safeAiProctoring,
         cameraMicProctoringEnabled: safeCameraMicProctoring,
         entryBatchWindowSeconds: safeEntryWindow,
-        questionCount: params.questions.length,
-        totalPoints,
+        questionCount: Math.min(1000, params.questions.length),
+        totalPoints: safeTotalPoints,
         createdAt: serverTimestamp(),
       });
       targetQuizId = ref.id;
@@ -475,34 +561,49 @@ export async function saveQuizWithDetails(params: {
 
     params.questions.forEach((q, idx) => {
       const newQRef = doc(collection(db, colName('quizzes'), targetQuizId!, 'questions'));
+      const cleanOptions = Array.isArray(q.options)
+        ? q.options.slice(0, 20).map((opt) => String(opt ?? ''))
+        : q.options && typeof q.options === 'object' && Array.isArray(q.options.pairs)
+          ? { pairs: q.options.pairs.slice(0, 20) }
+          : [];
       batch.set(newQRef, {
         teacherId: ownerTeacherId,
         sourceBankId: String(q.id || '').slice(0, 128),
-        questionText: q.questionText,
+        questionText: String(q.questionText || '').trim().slice(0, 2000) || 'سؤال',
         questionType: q.questionType,
-        options: q.options ?? [],
-        correctAnswer: q.correctAnswer || '',
-        points: Math.max(0.5, Number(q.points) || 1),
-        subject: q.subject || 'عام',
-        orderIndex: idx,
+        options: cleanOptions,
+        correctAnswer: String(q.correctAnswer || '').slice(0, 2000),
+        points: Math.max(0.5, Math.min(1000, Number(q.points) || 1)),
+        subject: String(q.subject || 'عام').trim().slice(0, 100) || 'عام',
+        orderIndex: Math.min(1000, idx),
       });
     });
 
-    // Sync assignments
+    // Sync assignments via diff so unchanged assignments don't trigger update on delete+set
     const existingAssignSnap = await getDocs(collection(db, colName('quizzes'), targetQuizId, 'assignments'));
-    existingAssignSnap.docs.forEach((d) => batch.delete(d.ref));
+    const desiredIds = new Set(
+      params.isPrivate
+        ? params.assignedStudentIds.map((sid) => String(sid || '').trim()).filter(Boolean)
+        : []
+    );
+    const existingAssignIds = new Set<string>();
+    existingAssignSnap.docs.forEach((d) => {
+      existingAssignIds.add(d.id);
+      if (!desiredIds.has(d.id)) {
+        batch.delete(d.ref);
+      }
+    });
 
-    if (params.isPrivate) {
-      params.assignedStudentIds.forEach((sid) => {
-        const assignRef = doc(db, colName('quizzes'), targetQuizId!, 'assignments', sid);
-        batch.set(assignRef, {
-          quizId: targetQuizId,
-          studentId: sid,
-          teacherId: ownerTeacherId,
-          assignedAt: serverTimestamp(),
-        });
+    desiredIds.forEach((cleanSid) => {
+      if (existingAssignIds.has(cleanSid)) return;
+      const assignRef = doc(db, colName('quizzes'), targetQuizId!, 'assignments', cleanSid);
+      batch.set(assignRef, {
+        quizId: targetQuizId,
+        studentId: cleanSid,
+        teacherId: ownerTeacherId,
+        assignedAt: serverTimestamp(),
       });
-    }
+    });
 
     await batch.commit();
   } catch (err) {
