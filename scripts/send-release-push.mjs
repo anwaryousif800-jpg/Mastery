@@ -78,6 +78,8 @@ async function sendTopicPush() {
   const accessToken = await getAccessToken();
   const isBetaTopic = topic.toLowerCase().includes('beta');
   const channelId = isBetaTopic ? 'itqan_beta_updates' : 'itqan_updates';
+  const channelName = isBetaTopic ? 'beta' : 'production';
+  const accentColor = isBetaTopic ? '#F59E0B' : '#0284C7';
   const payload = {
     message: {
       topic,
@@ -90,6 +92,8 @@ async function sendTopicPush() {
         ttl: '86400s',
         notification: {
           channel_id: channelId,
+          icon: 'ic_stat_itqan',
+          color: accentColor,
           sound: 'default',
           default_vibrate_timings: true,
           notification_priority: 'PRIORITY_HIGH',
@@ -97,6 +101,7 @@ async function sendTopicPush() {
       },
       data: {
         type: messageType,
+        channel: channelName,
         priority,
         title,
         body: body || 'اضغط لتحميل أحدث نسخة من التطبيق وتثبيتها.',

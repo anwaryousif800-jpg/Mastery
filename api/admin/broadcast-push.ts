@@ -328,6 +328,7 @@ export default async function handler(req: ReqLike, res: ResLike) {
 
     const accessToken = await getOAuthAccessToken(sa);
     const androidChannelId = channel === 'beta' ? 'itqan_beta_updates' : 'itqan_updates';
+    const accentColor = channel === 'beta' ? '#F59E0B' : '#0284C7';
     const fcmPayload = {
       message: {
         topic,
@@ -340,6 +341,8 @@ export default async function handler(req: ReqLike, res: ResLike) {
           ttl: '86400s',
           notification: {
             channel_id: androidChannelId,
+            icon: 'ic_stat_itqan',
+            color: accentColor,
             sound: 'default',
             default_vibrate_timings: true,
             notification_priority: 'PRIORITY_HIGH',

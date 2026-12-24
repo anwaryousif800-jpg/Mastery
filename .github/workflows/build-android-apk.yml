@@ -115,6 +115,7 @@ jobs:
         run: npm ci
 
       - name: Restore optional google-services.json
+        id: gs
         env:
           TARGET_ENV: ${{ steps.meta.outputs.target_env }}
           APP_ID: ${{ steps.meta.outputs.app_id }}
@@ -142,9 +143,13 @@ jobs:
             if [ "$HAS_MATCH" != "yes" ]; then
               echo "::warning::google-services.json does not contain package_name '$APP_ID' (status=$HAS_MATCH). Removing it for this build so Gradle does not fail."
               rm -f android/app/google-services.json
+              echo "status=mismatch" >> "$GITHUB_OUTPUT"
             else
               echo "Verified google-services.json contains package_name '$APP_ID'"
+              echo "status=matched" >> "$GITHUB_OUTPUT"
             fi
+          else
+            echo "status=missing" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Build web assets & sync Capacitor
@@ -356,7 +361,11 @@ jobs:
           make_latest: ${{ steps.meta.outputs.is_prerelease == 'false' }}
 
       - name: Send real FCM background push notification
+        id: fcm_push
         env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
           TARGET_ENV: ${{ steps.meta.outputs.target_env }}
           API_BASE: ${{ steps.meta.outputs.target_env == 'production' && vars.VITE_API_BASE_URL_PROD || vars.VITE_API_BASE_URL_STAGING }}
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ steps.meta.outputs.target_env == 'beta' && (secrets.FIREBASE_STAGING_SERVICE_ACCOUNT_JSON || secrets.FIREBASE_SERVICE_ACCOUNT_JSON || secrets.FCM_SERVICE_ACCOUNT_JSON) || (secrets.FIREBASE_SERVICE_ACCOUNT_JSON || secrets.FCM_SERVICE_ACCOUNT_JSON) }}
@@ -368,24 +377,56 @@ jobs:
           FCM_TYPE: "app_update"
           FCM_PRIORITY: "important"
         run: |
-          if [ -z "$FIREBASE_SERVICE_ACCOUNT_JSON" ] || [ -z "$API_BASE" ]; then
-            echo "Skipping FCM push (configure FIREBASE_SERVICE_ACCOUNT_JSON and VITE_API_BASE_URL_* to send closed-app push notifications)."
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT_JSON" ]; then
+            echo "::warning::FIREBASE_SERVICE_ACCOUNT_JSON is not set; skipped closed-app FCM push notification."
+            echo "status=skipped_missing_sa" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          DOWNLOAD_URL="${API_BASE%/}/api/app-update/latest?channel=${TARGET_ENV}"
-          LATEST_JSON=$(curl -sf "$DOWNLOAD_URL" || true)
-          ASSET_PATH=$(node -e "try{const d=JSON.parse(process.argv[1]);console.log(d.downloadUrl||'')}catch{}" "$LATEST_JSON")
-          if [ -n "$ASSET_PATH" ]; then
-            export FCM_DOWNLOAD_URL="${API_BASE%/}${ASSET_PATH}"
-            node scripts/send-release-push.mjs
+
+          # Prefer optional server proxy URL if it exists & returns JSON,
+          # otherwise ALWAYS fall back to the direct public GitHub Release APK download URL.
+          DIRECT_APK_URL=$(gh api "repos/${REPO}/releases/tags/${RELEASE_TAG}" --jq '.assets[] | select(.name | ascii_downcase | endswith(".apk")) | .browser_download_url' 2>/dev/null | head -n1 || true)
+          if [ -z "$DIRECT_APK_URL" ] && [ -n "${APK_FILE:-}" ]; then
+            DIRECT_APK_URL="https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${APK_FILE}"
+          fi
+
+          FINAL_DOWNLOAD_URL=""
+          if [ -n "$API_BASE" ]; then
+            LATEST_JSON=$(curl -sf "${API_BASE%/}/api/app-update/latest?channel=${TARGET_ENV}" || true)
+            ASSET_PATH=$(node -e "try{const d=JSON.parse(process.argv[1]);console.log(d.downloadUrl||'')}catch{}" "$LATEST_JSON")
+            if [ -n "$ASSET_PATH" ]; then
+              if [[ "$ASSET_PATH" == https://* ]] || [[ "$ASSET_PATH" == http://* ]]; then
+                FINAL_DOWNLOAD_URL="$ASSET_PATH"
+              else
+                FINAL_DOWNLOAD_URL="${API_BASE%/}${ASSET_PATH}"
+              fi
+            fi
+          fi
+          if [ -z "$FINAL_DOWNLOAD_URL" ]; then
+            FINAL_DOWNLOAD_URL="$DIRECT_APK_URL"
+          fi
+
+          if [ -z "$FINAL_DOWNLOAD_URL" ]; then
+            echo "::warning::Could not resolve APK download URL for $RELEASE_TAG; skipped FCM push."
+            echo "status=skipped_no_url" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          export FCM_DOWNLOAD_URL="$FINAL_DOWNLOAD_URL"
+          echo "Sending closed-app FCM push to topic '$FCM_TOPIC' with download URL: $FCM_DOWNLOAD_URL"
+          if node scripts/send-release-push.mjs; then
+            echo "status=sent" >> "$GITHUB_OUTPUT"
+            echo "download_url=$FCM_DOWNLOAD_URL" >> "$GITHUB_OUTPUT"
           else
-            echo "Could not resolve proxied APK downloadUrl from $DOWNLOAD_URL; skipped FCM push."
+            echo "::warning::FCM push send failed; check FIREBASE_SERVICE_ACCOUNT_JSON and Cloud Messaging API."
+            echo "status=failed" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Write build summary with SHA-1 / SHA-256
         env:
           HAS_API_BASE: ${{ (steps.meta.outputs.target_env == 'production' && vars.VITE_API_BASE_URL_PROD != '') || (steps.meta.outputs.target_env == 'beta' && vars.VITE_API_BASE_URL_STAGING != '') }}
-          HAS_GS_JSON: ${{ (steps.meta.outputs.target_env == 'production' && (secrets.ANDROID_GOOGLE_SERVICES_JSON != '' || secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 != '')) || (steps.meta.outputs.target_env == 'beta' && (secrets.ANDROID_STAGING_GOOGLE_SERVICES_JSON != '' || secrets.ANDROID_STAGING_GOOGLE_SERVICES_JSON_BASE64 != '' || secrets.ANDROID_GOOGLE_SERVICES_JSON != '' || secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 != '')) }}
+          GS_STATUS: ${{ steps.gs.outputs.status }}
+          FCM_STATUS: ${{ steps.fcm_push.outputs.status }}
           HAS_FCM_SA: ${{ (steps.meta.outputs.target_env == 'production' && (secrets.FIREBASE_SERVICE_ACCOUNT_JSON != '' || secrets.FCM_SERVICE_ACCOUNT_JSON != '')) || (steps.meta.outputs.target_env == 'beta' && (secrets.FIREBASE_STAGING_SERVICE_ACCOUNT_JSON != '' || secrets.FIREBASE_SERVICE_ACCOUNT_JSON != '' || secrets.FCM_SERVICE_ACCOUNT_JSON != '')) }}
         run: |
           {
@@ -398,10 +439,10 @@ jobs:
             echo "- **قناة الإشعارات (FCM Topic):** \`${{ steps.meta.outputs.fcm_topic }}\`"
             echo ""
             echo "#### حالة إعدادات التحديث التلقائي والإشعارات (بدون عرض أي أسرار)"
-            if [ "${{ steps.signing.outputs.has_persistent_key }}" = "true" ]; then echo "- ✅ مفتاح التوقيع الثابت (Keystore)"; else echo "- ❌ مفتاح التوقيع الثابت (\`ANDROID_KEYSTORE_BASE64\` / \`ANDROID_STAGING_KEYSTORE_BASE64\`) — غير مضاف"; fi
-            if [ "$HAS_API_BASE" = "true" ]; then echo "- ✅ رابط الخادم (\`VITE_API_BASE_URL_*\`)"; else echo "- ❌ رابط الخادم (\`VITE_API_BASE_URL_STAGING\` / \`VITE_API_BASE_URL_PROD\`) — غير مضاف"; fi
-            if [ "$HAS_GS_JSON" = "true" ]; then echo "- ✅ ملف \`google-services.json\`"; else echo "- ❌ ملف \`google-services.json\` (\`ANDROID_*_GOOGLE_SERVICES_JSON_BASE64\`) — غير مضاف"; fi
-            if [ "$HAS_FCM_SA" = "true" ]; then echo "- ✅ إشعارات الخلفية FCM (\`FIREBASE_*_SERVICE_ACCOUNT_JSON\`)"; else echo "- ❌ إشعارات الخلفية FCM (\`FIREBASE_*_SERVICE_ACCOUNT_JSON\`) — غير مضاف"; fi
+            if [ "${{ steps.signing.outputs.has_persistent_key }}" = "true" ]; then echo "- ✅ مفتاح التوقيع الثابت (Keystore) — SHA-1 محمي بشكل دائم"; else echo "- ⚠️ مفتاح التوقيع الثابت (\`ANDROID_KEYSTORE_BASE64\` / \`ANDROID_STAGING_KEYSTORE_BASE64\`) — غير مضاف (يستخدم بديل مؤقت)"; fi
+            if [ "$HAS_API_BASE" = "true" ]; then echo "- ✅ رابط الخادم (\`VITE_API_BASE_URL_*\`)"; else echo "- ⚠️ رابط الخادم (\`VITE_API_BASE_URL_STAGING\` / \`VITE_API_BASE_URL_PROD\`) — غير مضاف (تم استخدام رابط التحميل المباشر من GitHub Releases)"; fi
+            if [ "$GS_STATUS" = "matched" ]; then echo "- ✅ ملف \`google-services.json\` مطابق للحزمة \`${{ steps.meta.outputs.app_id }}\`"; elif [ "$GS_STATUS" = "mismatch" ]; then echo "- ❌ ملف \`google-services.json\` لا يحتوي على الحزمة \`${{ steps.meta.outputs.app_id }}\` — إشعارات FCM والتطبيق مقفول لن تعمل"; else echo "- ❌ ملف \`google-services.json\` غير مضاف في GitHub Secrets — إشعارات FCM والتطبيق مقفول لن تعمل"; fi
+            if [ "$FCM_STATUS" = "sent" ]; then echo "- ✅ تم إرسال إشعار التحديث الفوري عبر FCM إلى القناة \`${{ steps.meta.outputs.fcm_topic }}\`"; elif [ "$FCM_STATUS" = "failed" ]; then echo "- ❌ فشل إرسال إشعار التحديث عبر FCM (راجع سجل خطوة الإرسال)"; elif [ "$HAS_FCM_SA" = "true" ]; then echo "- ⚠️ تم تخطي إرسال FCM ($FCM_STATUS)"; else echo "- ❌ مفتاح \`FIREBASE_SERVICE_ACCOUNT_JSON\` غير مضاف في GitHub Secrets"; fi
             echo ""
             echo "#### بصمات التوقيع لتفعيل دخول Google داخل Firebase Console"
             echo "أضف هذه البصمات داخل **Firebase Console → Project Settings → Your apps → Android (${{ steps.meta.outputs.app_id }})**:"
@@ -409,6 +450,6 @@ jobs:
             echo "- **SHA-256:** \`$APK_SHA256\`"
             if [ "${{ steps.signing.outputs.has_persistent_key }}" != "true" ]; then
               echo ""
-              echo "> **هام جداً لمنع رسالة «التطبيق ليس مثبتاً»:** لم يتم ضبط مفتاح التوقيع الثابت (\`ANDROID_KEYSTORE_BASE64\` أو \`ANDROID_STAGING_KEYSTORE_BASE64\`)، لذلك يتولد مفتاح مؤقت مختلف في كل بناء. أضف الأسرار الأربعة في GitHub Secrets لكي تتثبت التحديثات فوق النسخة القديمة بدون حذفها ويثبت الـ SHA-1 لدخول Google."
+              echo "> **هام جداً للنسخة الأصلية:** لتثبيت SHA-1 بشكل دائم مدى الحياة ومنع رسالة «التطبيق ليس مثبتاً» مع كل تحديث، أضف أسرار \`ANDROID_KEYSTORE_BASE64\` و\`ANDROID_KEYSTORE_PASSWORD\` و\`ANDROID_KEY_ALIAS\` و\`ANDROID_KEY_PASSWORD\` في GitHub Secrets."
             fi
           } >> "$GITHUB_STEP_SUMMARY"

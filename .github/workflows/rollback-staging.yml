@@ -94,6 +94,13 @@ jobs:
           elif [ -n "$PROD_GOOGLE_SERVICES_B64" ]; then
             printf '%s' "$PROD_GOOGLE_SERVICES_B64" | base64 -d > android/app/google-services.json
           fi
+          if [ -f android/app/google-services.json ]; then
+            HAS_MATCH=$(node -e "const fs=require('fs');try{const j=JSON.parse(fs.readFileSync('android/app/google-services.json','utf8'));console.log((j.client||[]).some(c=>c?.client_info?.android_client_info?.package_name==='com.itqan.exams.beta')?'yes':'no')}catch{console.log('invalid')}")
+            if [ "$HAS_MATCH" != "yes" ]; then
+              echo "::warning::google-services.json does not contain com.itqan.exams.beta (status=$HAS_MATCH); removing it."
+              rm -f android/app/google-services.json
+            fi
+          fi
 
       - name: Build isolated staging web assets & sync Capacitor
         env:
@@ -131,10 +138,6 @@ jobs:
           STAGING_KS_PASS: ${{ secrets.ANDROID_STAGING_KEYSTORE_PASSWORD }}
           STAGING_KEY_ALIAS: ${{ secrets.ANDROID_STAGING_KEY_ALIAS }}
           STAGING_KEY_PASS: ${{ secrets.ANDROID_STAGING_KEY_PASSWORD }}
-          PROD_KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          PROD_KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          PROD_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          PROD_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ -n "$STAGING_KS_B64" ] && [ -n "$STAGING_KS_PASS" ] && [ -n "$STAGING_KEY_ALIAS" ] && [ -n "$STAGING_KEY_PASS" ]; then
             echo "$STAGING_KS_B64" | base64 -d > android/app/itqan-beta.jks
@@ -186,6 +189,9 @@ jobs:
 
       - name: Send FCM rollback push to beta phones
         env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
           API_BASE: ${{ vars.VITE_API_BASE_URL_STAGING }}
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_STAGING_SERVICE_ACCOUNT_JSON || secrets.FIREBASE_SERVICE_ACCOUNT_JSON || secrets.FCM_SERVICE_ACCOUNT_JSON }}
           FCM_TOPIC: itqan_beta_updates
@@ -194,13 +200,26 @@ jobs:
           FCM_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
           FCM_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
         run: |
-          if [ -z "$FIREBASE_SERVICE_ACCOUNT_JSON" ] || [ -z "$API_BASE" ]; then
-            echo "Skipping FCM push (configure FIREBASE_SERVICE_ACCOUNT_JSON and VITE_API_BASE_URL_STAGING)."
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT_JSON" ]; then
+            echo "Skipping FCM push; FIREBASE_SERVICE_ACCOUNT_JSON is not configured."
             exit 0
           fi
-          LATEST_JSON=$(curl -sf "${API_BASE%/}/api/app-update/latest?channel=beta" || true)
-          ASSET_PATH=$(node -e "try{const d=JSON.parse(process.argv[1]);console.log(d.downloadUrl||'')}catch{}" "$LATEST_JSON")
-          if [ -n "$ASSET_PATH" ]; then
-            export FCM_DOWNLOAD_URL="${API_BASE%/}${ASSET_PATH}"
+          DIRECT_APK_URL=$(gh api "repos/${REPO}/releases/tags/${RELEASE_TAG}" --jq '.assets[] | select(.name | ascii_downcase | endswith(".apk")) | .browser_download_url' 2>/dev/null | head -n1 || true)
+          if [ -z "$DIRECT_APK_URL" ] && [ -n "${APK_FILE:-}" ]; then
+            DIRECT_APK_URL="https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${APK_FILE}"
+          fi
+          FINAL_DOWNLOAD_URL=""
+          if [ -n "$API_BASE" ]; then
+            LATEST_JSON=$(curl -sf "${API_BASE%/}/api/app-update/latest?channel=beta" || true)
+            ASSET_PATH=$(node -e "try{const d=JSON.parse(process.argv[1]);console.log(d.downloadUrl||'')}catch{}" "$LATEST_JSON")
+            if [ -n "$ASSET_PATH" ]; then
+              FINAL_DOWNLOAD_URL="${API_BASE%/}${ASSET_PATH}"
+            fi
+          fi
+          if [ -z "$FINAL_DOWNLOAD_URL" ]; then
+            FINAL_DOWNLOAD_URL="$DIRECT_APK_URL"
+          fi
+          if [ -n "$FINAL_DOWNLOAD_URL" ]; then
+            export FCM_DOWNLOAD_URL="$FINAL_DOWNLOAD_URL"
             node _main_helpers/scripts/send-release-push.mjs
           fi

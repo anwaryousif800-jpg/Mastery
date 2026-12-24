@@ -170,7 +170,7 @@ export function NotificationsManager() {
         targetStudentIds: targetType === 'selected' ? selectedIds : [],
       });
 
-      let pushResult: { pushed?: boolean; configured?: boolean; message?: string } | null = null;
+      let pushResult: { pushed?: boolean; configured?: boolean; message?: string; error?: string } | null = null;
       try {
         const idToken = await auth.currentUser?.getIdToken();
         if (idToken) {
@@ -196,6 +196,7 @@ export function NotificationsManager() {
               pushed?: boolean;
               configured?: boolean;
               message?: string;
+              error?: string;
             };
           }
         }
@@ -215,10 +216,12 @@ export function NotificationsManager() {
 
       const pushNote =
         pushResult?.pushed === true
-          ? ' وتم إرساله فوراً عبر إشعارات النظام (يصل للهاتف حتى والتطبيق مقفول).'
+          ? ` وتم إرساله فوراً عبر إشعارات النظام إلى تطبيق ${IS_BETA ? 'إتقان بروفا' : 'إتقان'} (يصل للهاتف حتى والتطبيق مقفول).`
           : pushResult?.configured === false
-            ? ' (تنبيه: مفتاح FCM_SERVICE_ACCOUNT_JSON غير مضاف في Vercel بعد، فسيصل فقط عبر خدمة الخلفية عند تشغيلها).'
-            : ' (تم الحفظ في السجل، وللوصول الفوري والتطبيق مغلق تأكد من ضبط FCM في Vercel ونشر آخر نسخة).';
+            ? ' (تنبيه: مفتاح FIREBASE_SERVICE_ACCOUNT_JSON غير مضاف في Vercel بعد، فسيصل فقط عبر خدمة الخلفية عند تشغيلها).'
+            : pushResult?.error
+              ? ` (تم الحفظ في السجل داخل التطبيق. سبب عدم وصول FCM: ${pushResult.error})`
+              : ' (تم الحفظ في السجل، وللوصول الفوري والتطبيق مغلق تأكد من ضبط FIREBASE_SERVICE_ACCOUNT_JSON في Vercel ونشر آخر نسخة).';
 
       if (sentTarget === 'global_all') {
         setSuccess(`تم إرسال الإشعار العام إلى جميع مستخدمي التطبيق.${pushNote}`);

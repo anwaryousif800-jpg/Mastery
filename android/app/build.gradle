@@ -52,12 +52,15 @@ android {
         versionName configuredVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 
-        // Always isolate app identity, deep-link scheme, and FCM notification channel per app
+        def configuredNotificationAccent = isBetaBuild ? "#F59E0B" : "#0284C7"
+
+        // Always isolate app identity, deep-link scheme, and FCM notification channel/color per app
         resValue "string", "app_name", configuredAppName
         resValue "string", "title_activity_main", configuredAppName
         resValue "string", "package_name", configuredAppId
         resValue "string", "custom_url_scheme", configuredAppId
         resValue "string", "default_notification_channel_id", configuredNotificationChannelId
+        resValue "color", "notification_accent", configuredNotificationAccent
 
         aaptOptions {
             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

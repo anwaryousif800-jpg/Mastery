@@ -246,13 +246,32 @@ public class ItqanPrefsPlugin extends Plugin {
                 if (!desired.contains(oldTopic)
                     && !oldTopic.equals(prefix + "_updates")
                     && !oldTopic.equals(prefix + "_all")) {
-                    messaging.unsubscribeFromTopic(oldTopic);
+                    final String topicToRemove = oldTopic;
+                    messaging.unsubscribeFromTopic(topicToRemove).addOnCompleteListener(task -> {
+                        if (task.isSuccessful()) {
+                            Set<String> current = new HashSet<>(
+                                prefs.getStringSet("subscribed_fcm_topics", new HashSet<>())
+                            );
+                            if (current.remove(topicToRemove)) {
+                                prefs.edit().putStringSet("subscribed_fcm_topics", current).apply();
+                            }
+                        }
+                    });
                 }
             }
             for (String topic : desired) {
-                messaging.subscribeToTopic(topic);
+                final String topicToAdd = topic;
+                messaging.subscribeToTopic(topicToAdd).addOnCompleteListener(task -> {
+                    if (task.isSuccessful()) {
+                        Set<String> current = new HashSet<>(
+                            prefs.getStringSet("subscribed_fcm_topics", new HashSet<>())
+                        );
+                        if (current.add(topicToAdd)) {
+                            prefs.edit().putStringSet("subscribed_fcm_topics", current).apply();
+                        }
+                    }
+                });
             }
-            prefs.edit().putStringSet("subscribed_fcm_topics", desired).apply();
         } catch (Throwable ignored) {
             // Do not crash if Play Services or FCM is unavailable
         }

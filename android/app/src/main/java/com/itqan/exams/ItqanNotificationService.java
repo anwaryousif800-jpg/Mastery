@@ -203,8 +203,10 @@ public class ItqanNotificationService extends Service {
         boolean isBeta = isBetaBuild();
         String title = isBeta ? "إتقان بروفا" : "إتقان";
 
+        int accentColor = isBeta ? 0xFFF59E0B : 0xFF0284C7;
         return new NotificationCompat.Builder(this, getStatusChannelId())
-            .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
+            .setSmallIcon(R.drawable.ic_stat_itqan)
+            .setColor(accentColor)
             .setContentTitle(title)
             .setContentText("استقبال الإشعارات الفورية مفعّل")
             .setContentIntent(pendingIntent)
@@ -440,8 +442,10 @@ public class ItqanNotificationService extends Service {
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
+        int accentColor = isBetaBuild() ? 0xFFF59E0B : 0xFF0284C7;
         Notification notification = new NotificationCompat.Builder(this, getUpdatesChannelId())
-            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setSmallIcon(R.drawable.ic_stat_itqan)
+            .setColor(accentColor)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
@@ -752,8 +756,10 @@ public class ItqanNotificationService extends Service {
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
+        int accentColor = isBetaBuild() ? 0xFFF59E0B : 0xFF0284C7;
         Notification notification = new NotificationCompat.Builder(this, getUpdatesChannelId())
-            .setSmallIcon(android.R.drawable.ic_popup_reminder)
+            .setSmallIcon(R.drawable.ic_stat_itqan)
+            .setColor(accentColor)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
