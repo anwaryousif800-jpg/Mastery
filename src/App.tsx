@@ -11,6 +11,7 @@ import {
   AnnouncementsProvider,
   TopAnnouncementBanner,
 } from './components/AnnouncementsHub';
+import { CopyrightModal } from './components/CopyrightModal';
 import {
   ensureBackgroundNotificationService,
   getInstalledAppVersion,
@@ -69,6 +70,7 @@ function AppShell() {
     versionName: String(import.meta.env.VITE_APP_VERSION_NAME || '1.0.0'),
     versionCode: Number(import.meta.env.VITE_APP_VERSION_CODE || 1),
   });
+  const [showCopyright, setShowCopyright] = useState(false);
   const tapCountRef = useRef(0);
   const tapTimerRef = useRef<number | null>(null);
   const lastUpdateCheckRef = useRef(0);
@@ -323,8 +325,24 @@ function AppShell() {
       </main>
 
       {!isExamView && (
-        <footer className="max-w-7xl w-full mx-auto px-4 sm:px-6 pb-20 md:pb-6 pt-2 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+        <footer className="max-w-7xl w-full mx-auto px-4 sm:px-6 pb-20 md:pb-6 pt-3 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
           <span>إتقان</span>
+          <span aria-hidden="true">·</span>
+          <span>
+            تطوير شركة <strong className="text-slate-700 dark:text-slate-200" dir="ltr">JoTech</strong> —{' '}
+            <strong className="text-slate-700 dark:text-slate-200">م. يوسف أنور فتحي</strong>
+          </span>
+          <span aria-hidden="true">·</span>
+          <span dir="ltr">© {Math.max(2026, new Date().getFullYear())} JoTech</span>
+          <span>جميع الحقوق محفوظة</span>
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            onClick={() => setShowCopyright(true)}
+            className="underline decoration-dotted underline-offset-4 hover:text-sky-600 dark:hover:text-sky-400 transition-colors"
+          >
+            الحقوق والملكية الفكرية
+          </button>
           {isNativeMobileApp() && (
             <>
               <span aria-hidden="true">·</span>
@@ -341,6 +359,8 @@ function AppShell() {
           )}
         </footer>
       )}
+
+      <CopyrightModal open={showCopyright} onClose={() => setShowCopyright(false)} />
 
       {!isExamView && (
         <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/85 dark:bg-[#0B1120]/90 backdrop-blur-xl border-t border-slate-200/80 dark:border-white/[0.10] h-16 px-4 grid grid-cols-2 items-center">
