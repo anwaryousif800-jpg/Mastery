@@ -474,7 +474,12 @@ jobs:
             BODY="${BODY}"$'\n'"<!-- ITQAN_SHA1:${RECORDED_SHA1} -->"
           fi
           echo "$BODY" > /tmp/release_notes.txt
-          echo "clean_body=$BODY" >> "$GITHUB_OUTPUT"
+          DELIM="EOF_$(date +%s%N)"
+          {
+            echo "clean_body<<${DELIM}"
+            echo "$BODY"
+            echo "${DELIM}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Publish to GitHub Releases
         id: release
