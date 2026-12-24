@@ -140,27 +140,111 @@ function getServiceAccountJson(channel: 'production' | 'beta'): string {
   ).trim();
 }
 
-function parseServiceAccount(raw: string): {
+type ParsedServiceAccount = {
   projectId: string;
   clientEmail: string;
   privateKey: string;
-} | null {
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as {
-      project_id?: string;
-      client_email?: string;
-      private_key?: string;
-    };
-    if (!parsed.project_id || !parsed.client_email || !parsed.private_key) return null;
-    return {
-      projectId: parsed.project_id,
-      clientEmail: parsed.client_email,
-      privateKey: parsed.private_key.replace(/\\n/g, '\n'),
-    };
-  } catch {
-    return null;
+};
+
+type ServiceAccountFailReason = 'missing' | 'invalid_json' | 'missing_fields';
+
+type ServiceAccountParseResult = {
+  ok: boolean;
+  account?: ParsedServiceAccount;
+  reason?: ServiceAccountFailReason;
+};
+
+function escapeControlCharsInsideJsonStrings(input: string): string {
+  let out = '';
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (inString) {
+      if (escaped) {
+        out += ch;
+        escaped = false;
+      } else if (ch === '\\') {
+        out += ch;
+        escaped = true;
+      } else if (ch === '"') {
+        out += ch;
+        inString = false;
+      } else if (ch === '\n') {
+        out += '\\n';
+      } else if (ch === '\r') {
+        // drop raw CR inside JSON strings
+      } else {
+        out += ch;
+      }
+    } else {
+      out += ch;
+      if (ch === '"') inString = true;
+    }
   }
+  return out;
+}
+
+function parseServiceAccountDetailed(raw: string): ServiceAccountParseResult {
+  const cleaned = raw.replace(/^\uFEFF/, '').trim();
+  if (!cleaned) return { ok: false, reason: 'missing' };
+
+  const candidates: string[] = [cleaned];
+  if (
+    (cleaned.startsWith("'") && cleaned.endsWith("'")) ||
+    (cleaned.startsWith('"') && cleaned.endsWith('"'))
+  ) {
+    candidates.push(cleaned.slice(1, -1).trim());
+  }
+  if (!cleaned.startsWith('{') && !cleaned.startsWith('"') && !cleaned.startsWith("'")) {
+    try {
+      const decoded = Buffer.from(cleaned.replace(/\s+/g, ''), 'base64').toString('utf8').trim();
+      if (decoded.startsWith('{')) candidates.push(decoded);
+    } catch {
+      // ignore invalid base64
+    }
+  }
+  if (cleaned.includes('\\"')) {
+    candidates.push(cleaned.replace(/\\"/g, '"'));
+  }
+
+  let parsed: Record<string, unknown> | null = null;
+  for (const candidate of candidates) {
+    const tries = [candidate, escapeControlCharsInsideJsonStrings(candidate)];
+    for (const attempt of tries) {
+      try {
+        let value: unknown = JSON.parse(attempt);
+        if (typeof value === 'string') {
+          value = JSON.parse(value);
+        }
+        if (value && typeof value === 'object' && !Array.isArray(value)) {
+          parsed = value as Record<string, unknown>;
+          break;
+        }
+      } catch {
+        // try next candidate
+      }
+    }
+    if (parsed) break;
+  }
+
+  if (!parsed) return { ok: false, reason: 'invalid_json' };
+
+  const projectId = typeof parsed.project_id === 'string' ? parsed.project_id.trim() : '';
+  const clientEmail = typeof parsed.client_email === 'string' ? parsed.client_email.trim() : '';
+  const rawKey = typeof parsed.private_key === 'string' ? parsed.private_key : '';
+  if (!projectId || !clientEmail || !rawKey) {
+    return { ok: false, reason: 'missing_fields' };
+  }
+  const privateKey = rawKey
+    .replace(/\\n/g, '\n')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .trim();
+  return {
+    ok: true,
+    account: { projectId, clientEmail, privateKey },
+  };
 }
 
 async function getFcmAccessToken(sa: {
@@ -278,12 +362,16 @@ export default async function handler(req: ReqLike, res: ResLike) {
   if (req.method === 'OPTIONS') return res.status(204).end();
 
   if (req.method === 'GET') {
-    const prodConfigured = Boolean(parseServiceAccount(getServiceAccountJson('production')));
-    const betaConfigured = Boolean(parseServiceAccount(getServiceAccountJson('beta')));
+    const prodRes = parseServiceAccountDetailed(getServiceAccountJson('production'));
+    const betaRes = parseServiceAccountDetailed(getServiceAccountJson('beta'));
     return res.status(200).json({
-      fcmConfigured: prodConfigured || betaConfigured,
-      production: prodConfigured,
-      beta: betaConfigured,
+      fcmConfigured: prodRes.ok || betaRes.ok,
+      production: prodRes.ok,
+      beta: betaRes.ok,
+      status: {
+        production: prodRes.ok ? 'ok' : prodRes.reason || 'invalid_json',
+        beta: betaRes.ok ? 'ok' : betaRes.reason || 'invalid_json',
+      },
     });
   }
 
@@ -340,15 +428,30 @@ export default async function handler(req: ReqLike, res: ResLike) {
       return res.status(403).json({ error: 'الإشعارات العامة متاحة للمسؤول الرئيسي فقط.' });
     }
 
-    const sa = parseServiceAccount(getServiceAccountJson(channel));
-    if (!sa) {
+    const saRes = parseServiceAccountDetailed(getServiceAccountJson(channel));
+    if (!saRes.ok || !saRes.account) {
+      const failReason: ServiceAccountFailReason = saRes.reason || 'invalid_json';
+      const reasonMap = {
+        missing: 'FCM_SERVICE_ACCOUNT_JSON_MISSING',
+        invalid_json: 'FCM_SERVICE_ACCOUNT_JSON_INVALID',
+        missing_fields: 'FCM_SERVICE_ACCOUNT_JSON_INCOMPLETE',
+      } as const;
+      const msgMap = {
+        missing:
+          'تم حفظ الإشعار في السجل، لكن مفتاح FIREBASE_SERVICE_ACCOUNT_JSON غير مضاف في Vercel لإيقاظ الهواتف المقفولة.',
+        invalid_json:
+          'تم حفظ الإشعار في السجل، لكن قيمة FIREBASE_SERVICE_ACCOUNT_JSON في Vercel ليست JSON صالحاً.',
+        missing_fields:
+          'تم حفظ الإشعار في السجل، لكن ملف FIREBASE_SERVICE_ACCOUNT_JSON ناقص أحد الحقول المطلوبة.',
+      } as const;
       return res.status(200).json({
         pushed: false,
         configured: false,
-        reason: 'FCM_SERVICE_ACCOUNT_JSON_MISSING',
-        message: 'تم حفظ الإشعار في السجل، لكن مفتاح FCM_SERVICE_ACCOUNT_JSON غير مضاف في Vercel لإيقاظ الهواتف المقفولة.',
+        reason: reasonMap[failReason],
+        message: msgMap[failReason],
       });
     }
+    const sa = saRes.account;
 
     const prefix = channel === 'beta' ? 'itqan_beta' : 'itqan';
     const notificationChannelId = channel === 'beta' ? 'itqan_beta_updates' : 'itqan_updates';

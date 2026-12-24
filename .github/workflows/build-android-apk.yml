@@ -124,33 +124,102 @@ jobs:
           PROD_GOOGLE_SERVICES_B64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 }}
           STAGING_GOOGLE_SERVICES_B64: ${{ secrets.ANDROID_STAGING_GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
-          if [ "$TARGET_ENV" = "beta" ] && [ -n "$STAGING_GOOGLE_SERVICES_RAW" ]; then
-            printf '%s' "$STAGING_GOOGLE_SERVICES_RAW" > android/app/google-services.json
-            echo "Using isolated BETA/STAGING raw google-services.json"
-          elif [ "$TARGET_ENV" = "beta" ] && [ -n "$STAGING_GOOGLE_SERVICES_B64" ]; then
-            printf '%s' "$STAGING_GOOGLE_SERVICES_B64" | base64 -d > android/app/google-services.json
-            echo "Using isolated BETA/STAGING base64 google-services.json"
-          elif [ -n "$PROD_GOOGLE_SERVICES_RAW" ]; then
-            printf '%s' "$PROD_GOOGLE_SERVICES_RAW" > android/app/google-services.json
-            echo "Using raw ANDROID_GOOGLE_SERVICES_JSON"
-          elif [ -n "$PROD_GOOGLE_SERVICES_B64" ]; then
-            printf '%s' "$PROD_GOOGLE_SERVICES_B64" | base64 -d > android/app/google-services.json
-            echo "Using base64 ANDROID_GOOGLE_SERVICES_JSON_BASE64"
-          fi
+          node -e '
+            const fs = require("fs");
+            const appId = process.env.APP_ID;
+            const targetEnv = process.env.TARGET_ENV;
+            const outPath = "android/app/google-services.json";
+            const outFile = process.env.GITHUB_OUTPUT;
+            const append = (k, v) => fs.appendFileSync(outFile, `${k}=${v}\n`);
 
-          if [ -f android/app/google-services.json ]; then
-            HAS_MATCH=$(node -e "const fs=require('fs');try{const j=JSON.parse(fs.readFileSync('android/app/google-services.json','utf8'));console.log((j.client||[]).some(c=>c?.client_info?.android_client_info?.package_name===process.argv[1])?'yes':'no')}catch{console.log('invalid')}" "$APP_ID")
-            if [ "$HAS_MATCH" != "yes" ]; then
-              echo "::warning::google-services.json does not contain package_name '$APP_ID' (status=$HAS_MATCH). Removing it for this build so Gradle does not fail."
-              rm -f android/app/google-services.json
-              echo "status=mismatch" >> "$GITHUB_OUTPUT"
-            else
-              echo "Verified google-services.json contains package_name '$APP_ID'"
-              echo "status=matched" >> "$GITHUB_OUTPUT"
-            fi
-          else
-            echo "status=missing" >> "$GITHUB_OUTPUT"
-          fi
+            function tryParse(raw, isB64) {
+              if (!raw || !raw.trim()) return null;
+              let text = raw.replace(/^\uFEFF/, "").trim();
+              if (isB64) {
+                try { text = Buffer.from(text.replace(/\s+/g, ""), "base64").toString("utf8").replace(/^\uFEFF/, "").trim(); } catch { return { invalid: true }; }
+              }
+              const candidates = [text];
+              if ((text.startsWith("\x27") && text.endsWith("\x27")) || (text.startsWith("\"") && text.endsWith("\""))) {
+                candidates.push(text.slice(1, -1).trim());
+              }
+              if (!text.startsWith("{")) {
+                try {
+                  const decoded = Buffer.from(text.replace(/\s+/g, ""), "base64").toString("utf8").replace(/^\uFEFF/, "").trim();
+                  if (decoded.startsWith("{")) candidates.push(decoded);
+                } catch {}
+              }
+              for (const c of candidates) {
+                try {
+                  let parsed = JSON.parse(c);
+                  if (typeof parsed === "string") parsed = JSON.parse(parsed);
+                  if (parsed && typeof parsed === "object" && Array.isArray(parsed.client)) {
+                    const pkgs = parsed.client.map(x => x?.client_info?.android_client_info?.package_name).filter(Boolean);
+                    return { invalid: false, text: JSON.stringify(parsed, null, 2), pkgs, projectId: parsed.project_info?.project_id || "" };
+                  }
+                } catch {}
+              }
+              return { invalid: true };
+            }
+
+            const ordered = targetEnv === "beta"
+              ? [
+                  ["ANDROID_STAGING_GOOGLE_SERVICES_JSON", process.env.STAGING_GOOGLE_SERVICES_RAW, false],
+                  ["ANDROID_STAGING_GOOGLE_SERVICES_JSON_BASE64", process.env.STAGING_GOOGLE_SERVICES_B64, true],
+                  ["ANDROID_GOOGLE_SERVICES_JSON", process.env.PROD_GOOGLE_SERVICES_RAW, false],
+                  ["ANDROID_GOOGLE_SERVICES_JSON_BASE64", process.env.PROD_GOOGLE_SERVICES_B64, true],
+                ]
+              : [
+                  ["ANDROID_GOOGLE_SERVICES_JSON", process.env.PROD_GOOGLE_SERVICES_RAW, false],
+                  ["ANDROID_GOOGLE_SERVICES_JSON_BASE64", process.env.PROD_GOOGLE_SERVICES_B64, true],
+                  ["ANDROID_STAGING_GOOGLE_SERVICES_JSON", process.env.STAGING_GOOGLE_SERVICES_RAW, false],
+                  ["ANDROID_STAGING_GOOGLE_SERVICES_JSON_BASE64", process.env.STAGING_GOOGLE_SERVICES_B64, true],
+                ];
+
+            const present = ordered.filter(([, v]) => v && v.trim());
+            if (present.length === 0) {
+              console.log("No google-services.json secret configured.");
+              append("status", "missing");
+              append("detail", "none");
+              append("source", "none");
+              process.exit(0);
+            }
+
+            const foundPkgs = new Set();
+            let hadInvalid = false;
+            for (const [name, raw, isB64] of present) {
+              const res = tryParse(raw, isB64);
+              if (!res) continue;
+              if (res.invalid) {
+                hadInvalid = true;
+                console.log(`::warning::Secret ${name} is not valid google-services.json JSON.`);
+                continue;
+              }
+              res.pkgs.forEach(p => foundPkgs.add(p));
+              if (res.pkgs.includes(appId)) {
+                fs.writeFileSync(outPath, res.text, "utf8");
+                console.log(`Verified ${name} (project=${res.projectId}) contains package_name "${appId}" (all: ${res.pkgs.join(", ")})`);
+                append("status", "matched");
+                append("source", name);
+                append("detail", res.projectId || "ok");
+                process.exit(0);
+              }
+              console.log(`::notice::Secret ${name} (project=${res.projectId}) has packages [${res.pkgs.join(", ")}], checking next secret for "${appId}"...`);
+            }
+
+            fs.rmSync(outPath, { force: true });
+            if (foundPkgs.size > 0) {
+              const list = [...foundPkgs].join(",");
+              console.log(`::warning::No google-services.json secret contained package_name "${appId}". Found packages: ${list}`);
+              append("status", "mismatch");
+              append("source", "none");
+              append("detail", list);
+            } else {
+              console.log(`::warning::Configured google-services.json secret(s) could not be parsed as valid JSON (hadInvalid=${hadInvalid}).`);
+              append("status", "invalid");
+              append("source", "none");
+              append("detail", "invalid_json");
+            }
+          '
 
       - name: Build web assets & sync Capacitor
         env:
@@ -426,6 +495,8 @@ jobs:
         env:
           HAS_API_BASE: ${{ (steps.meta.outputs.target_env == 'production' && vars.VITE_API_BASE_URL_PROD != '') || (steps.meta.outputs.target_env == 'beta' && vars.VITE_API_BASE_URL_STAGING != '') }}
           GS_STATUS: ${{ steps.gs.outputs.status }}
+          GS_SOURCE: ${{ steps.gs.outputs.source }}
+          GS_DETAIL: ${{ steps.gs.outputs.detail }}
           FCM_STATUS: ${{ steps.fcm_push.outputs.status }}
           HAS_FCM_SA: ${{ (steps.meta.outputs.target_env == 'production' && (secrets.FIREBASE_SERVICE_ACCOUNT_JSON != '' || secrets.FCM_SERVICE_ACCOUNT_JSON != '')) || (steps.meta.outputs.target_env == 'beta' && (secrets.FIREBASE_STAGING_SERVICE_ACCOUNT_JSON != '' || secrets.FIREBASE_SERVICE_ACCOUNT_JSON != '' || secrets.FCM_SERVICE_ACCOUNT_JSON != '')) }}
         run: |
@@ -441,7 +512,7 @@ jobs:
             echo "#### حالة إعدادات التحديث التلقائي والإشعارات (بدون عرض أي أسرار)"
             if [ "${{ steps.signing.outputs.has_persistent_key }}" = "true" ]; then echo "- ✅ مفتاح التوقيع الثابت (Keystore) — SHA-1 محمي بشكل دائم"; else echo "- ⚠️ مفتاح التوقيع الثابت (\`ANDROID_KEYSTORE_BASE64\` / \`ANDROID_STAGING_KEYSTORE_BASE64\`) — غير مضاف (يستخدم بديل مؤقت)"; fi
             if [ "$HAS_API_BASE" = "true" ]; then echo "- ✅ رابط الخادم (\`VITE_API_BASE_URL_*\`)"; else echo "- ⚠️ رابط الخادم (\`VITE_API_BASE_URL_STAGING\` / \`VITE_API_BASE_URL_PROD\`) — غير مضاف (تم استخدام رابط التحميل المباشر من GitHub Releases)"; fi
-            if [ "$GS_STATUS" = "matched" ]; then echo "- ✅ ملف \`google-services.json\` مطابق للحزمة \`${{ steps.meta.outputs.app_id }}\`"; elif [ "$GS_STATUS" = "mismatch" ]; then echo "- ❌ ملف \`google-services.json\` لا يحتوي على الحزمة \`${{ steps.meta.outputs.app_id }}\` — إشعارات FCM والتطبيق مقفول لن تعمل"; else echo "- ❌ ملف \`google-services.json\` غير مضاف في GitHub Secrets — إشعارات FCM والتطبيق مقفول لن تعمل"; fi
+            if [ "$GS_STATUS" = "matched" ]; then echo "- ✅ ملف \`google-services.json\` مطابق للحزمة \`${{ steps.meta.outputs.app_id }}\` (المشروع: \`$GS_DETAIL\` — المصدر: \`$GS_SOURCE\`)"; elif [ "$GS_STATUS" = "mismatch" ]; then echo "- ❌ ملف \`google-services.json\` لا يحتوي على الحزمة \`${{ steps.meta.outputs.app_id }}\` (الحزم الموجودة: \`$GS_DETAIL\`) — إشعارات FCM والتطبيق مقفول لن تعمل"; elif [ "$GS_STATUS" = "invalid" ]; then echo "- ❌ ملف \`google-services.json\` في GitHub Secrets غير صالح (JSON غير سليم) — أعد لصقه كاملاً من \`{\` إلى \`}\`"; else echo "- ❌ ملف \`google-services.json\` غير مضاف في GitHub Secrets — إشعارات FCM والتطبيق مقفول لن تعمل"; fi
             if [ "$FCM_STATUS" = "sent" ]; then echo "- ✅ تم إرسال إشعار التحديث الفوري عبر FCM إلى القناة \`${{ steps.meta.outputs.fcm_topic }}\`"; elif [ "$FCM_STATUS" = "failed" ]; then echo "- ❌ فشل إرسال إشعار التحديث عبر FCM (راجع سجل خطوة الإرسال)"; elif [ "$HAS_FCM_SA" = "true" ]; then echo "- ⚠️ تم تخطي إرسال FCM ($FCM_STATUS)"; else echo "- ❌ مفتاح \`FIREBASE_SERVICE_ACCOUNT_JSON\` غير مضاف في GitHub Secrets"; fi
             echo ""
             echo "#### بصمات التوقيع لتفعيل دخول Google داخل Firebase Console"
