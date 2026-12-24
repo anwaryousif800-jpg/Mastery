@@ -42,6 +42,14 @@ public class ItqanPrefsPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void isFcmConfigured(PluginCall call) {
+        boolean configured = getFirebaseMessagingOrNull() != null;
+        JSObject result = new JSObject();
+        result.put("configured", configured);
+        call.resolve(result);
+    }
+
+    @PluginMethod
     public void getApiBaseUrl(PluginCall call) {
         String apiBaseUrl = "";
         try {
@@ -187,6 +195,8 @@ public class ItqanPrefsPlugin extends Plugin {
                 "google_app_id", "string", getContext().getPackageName()
             );
             if (googleAppIdRes == 0) return null;
+            String googleAppId = getContext().getString(googleAppIdRes);
+            if (googleAppId == null || googleAppId.trim().isEmpty()) return null;
             if (FirebaseApp.getApps(getContext()).isEmpty()) {
                 FirebaseApp.initializeApp(getContext());
             }

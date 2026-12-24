@@ -164,6 +164,8 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
     try {
       int googleAppIdRes = getResources().getIdentifier("google_app_id", "string", getPackageName());
       if (googleAppIdRes == 0) return;
+      String googleAppId = getString(googleAppIdRes);
+      if (googleAppId == null || googleAppId.trim().isEmpty()) return;
       if (FirebaseApp.getApps(this).isEmpty()) {
         FirebaseApp.initializeApp(this);
       }
@@ -185,6 +187,7 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
       requestCode >= GoogleProvider.REQUEST_AUTHORIZE_GOOGLE_MIN &&
       requestCode < GoogleProvider.REQUEST_AUTHORIZE_GOOGLE_MAX
     ) {
+      if (getBridge() == null) return;
       PluginHandle pluginHandle = getBridge().getPlugin("SocialLogin");
       if (pluginHandle == null) {
         Log.i("Google Activity Result", "SocialLogin login handle is null");

@@ -11,6 +11,7 @@ import { CHANNEL_META, IS_BETA } from './channel';
 interface ItqanPrefsNativePlugin {
   ensureServiceRunning(): Promise<void>;
   checkNow(): Promise<void>;
+  isFcmConfigured(): Promise<{ configured?: boolean }>;
   getApiBaseUrl(): Promise<{ apiBaseUrl?: string }>;
   syncConfig(options: {
     apiBaseUrl?: string;
@@ -197,7 +198,19 @@ export function subscribePushNotificationAction(
         granted = req.receive === 'granted';
       }
       if (granted) {
-        await PushNotifications.register().catch(() => {});
+        // CRITICAL: PushNotifications.register() calls FirebaseMessaging.getInstance()
+        // without a native try/catch, and Capacitor rethrows RuntimeException on the
+        // plugin thread — crashing the app instantly when google-services.json is absent.
+        let fcmReady = false;
+        try {
+          const check = await ItqanPrefs.isFcmConfigured();
+          fcmReady = Boolean(check?.configured);
+        } catch {
+          fcmReady = false;
+        }
+        if (fcmReady && !removed) {
+          await PushNotifications.register().catch(() => {});
+        }
       }
     })
     .catch(() => {});

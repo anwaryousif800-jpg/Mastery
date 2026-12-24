@@ -80,14 +80,20 @@ public class ItqanNotificationService extends Service {
         super.onCreate();
         serviceCreatedAtMs = System.currentTimeMillis();
         ensureChannels();
-        startInForegroundSafely();
+        if (!startInForegroundSafely()) {
+            stopSelf();
+            return;
+        }
         startPollingLoop();
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         ensureChannels();
-        startInForegroundSafely();
+        if (!startInForegroundSafely()) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         if (scheduler == null || scheduler.isShutdown()) {
             startPollingLoop();
         }
@@ -100,11 +106,15 @@ public class ItqanNotificationService extends Service {
     @Override
     public void onTaskRemoved(Intent rootIntent) {
         super.onTaskRemoved(rootIntent);
+        // Android 12+ (API 31+) restricts starting foreground services from background/task removal.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            return;
+        }
         try {
             Intent restartIntent = new Intent(getApplicationContext(), ItqanNotificationService.class);
             androidx.core.content.ContextCompat.startForegroundService(getApplicationContext(), restartIntent);
         } catch (Throwable ignored) {
-            // Best-effort restart when task is swiped from Recents
+            // Best-effort restart on older Android versions
         }
     }
 
@@ -131,33 +141,37 @@ public class ItqanNotificationService extends Service {
 
     private void ensureChannels() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
-        NotificationManager manager = getSystemService(NotificationManager.class);
-        if (manager == null) return;
+        try {
+            NotificationManager manager = getSystemService(NotificationManager.class);
+            if (manager == null) return;
 
-        NotificationChannel statusChannel = new NotificationChannel(
-            getStatusChannelId(),
-            isBetaBuild() ? "حالة إشعارات إتقان بروفا" : "حالة استقبال الإشعارات",
-            NotificationManager.IMPORTANCE_LOW
-        );
-        statusChannel.setDescription("إشعار ثابت لضمان وصول التحديثات والتنبيهات الفورية في الخلفية");
-        statusChannel.setShowBadge(false);
-        statusChannel.setSound(null, null);
-        statusChannel.enableVibration(false);
-        manager.createNotificationChannel(statusChannel);
+            NotificationChannel statusChannel = new NotificationChannel(
+                getStatusChannelId(),
+                isBetaBuild() ? "حالة إشعارات إتقان بروفا" : "حالة استقبال الإشعارات",
+                NotificationManager.IMPORTANCE_LOW
+            );
+            statusChannel.setDescription("إشعار ثابت لضمان وصول التحديثات والتنبيهات الفورية في الخلفية");
+            statusChannel.setShowBadge(false);
+            statusChannel.setSound(null, null);
+            statusChannel.enableVibration(false);
+            manager.createNotificationChannel(statusChannel);
 
-        NotificationChannel updatesChannel = new NotificationChannel(
-            getUpdatesChannelId(),
-            isBetaBuild() ? "تحديثات وتنبيهات إتقان بروفا" : "تحديثات وتنبيهات إتقان",
-            NotificationManager.IMPORTANCE_HIGH
-        );
-        updatesChannel.setDescription("إشعارات التحديث التلقائي للتطبيق وإشعارات المعلمين والإدارة");
-        updatesChannel.enableVibration(true);
-        updatesChannel.setShowBadge(true);
-        updatesChannel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
-        manager.createNotificationChannel(updatesChannel);
+            NotificationChannel updatesChannel = new NotificationChannel(
+                getUpdatesChannelId(),
+                isBetaBuild() ? "تحديثات وتنبيهات إتقان بروفا" : "تحديثات وتنبيهات إتقان",
+                NotificationManager.IMPORTANCE_HIGH
+            );
+            updatesChannel.setDescription("إشعارات التحديث التلقائي للتطبيق وإشعارات المعلمين والإدارة");
+            updatesChannel.enableVibration(true);
+            updatesChannel.setShowBadge(true);
+            updatesChannel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+            manager.createNotificationChannel(updatesChannel);
+        } catch (Throwable t) {
+            Log.w(TAG, "Could not create notification channels: " + t.getMessage());
+        }
     }
 
-    private void startInForegroundSafely() {
+    private boolean startInForegroundSafely() {
         try {
             Notification notification = buildStatusNotification();
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -169,8 +183,10 @@ public class ItqanNotificationService extends Service {
             } else {
                 startForeground(STATUS_NOTIFICATION_ID, notification);
             }
+            return true;
         } catch (Throwable t) {
             Log.w(TAG, "Could not start foreground notification: " + t.getMessage());
+            return false;
         }
     }
 
