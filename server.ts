@@ -10,6 +10,7 @@ import { getAuth as getAdminAuth } from 'firebase-admin/auth';
 import mammoth from 'mammoth';
 import * as XLSX from 'xlsx';
 import notificationsSendHandler from './api/notifications/send.ts';
+import adminBroadcastPushHandler from './api/admin/broadcast-push.ts';
 
 dotenv.config();
 
@@ -1412,6 +1413,10 @@ ${extraInstructions ? `تعليمات إضافية من المعلم: ${extraIns
   // ============================================
   app.all('/api/notifications/send', async (req: Request, res: Response) => {
     await notificationsSendHandler(req, res);
+  });
+
+  app.all('/api/admin/broadcast-push', async (req: Request, res: Response) => {
+    await adminBroadcastPushHandler(req, res);
   });
 
   // Unknown API route JSON 404 (never leak HTML or stack traces)

@@ -128,14 +128,14 @@ function getServiceAccountJson(channel: 'production' | 'beta'): string {
     return (
       process.env.FIREBASE_STAGING_SERVICE_ACCOUNT_JSON ||
       process.env.FCM_BETA_SERVICE_ACCOUNT_JSON ||
-      process.env.FCM_SERVICE_ACCOUNT_JSON ||
       process.env.FIREBASE_SERVICE_ACCOUNT_JSON ||
+      process.env.FCM_SERVICE_ACCOUNT_JSON ||
       ''
     ).trim();
   }
   return (
-    process.env.FCM_SERVICE_ACCOUNT_JSON ||
     process.env.FIREBASE_SERVICE_ACCOUNT_JSON ||
+    process.env.FCM_SERVICE_ACCOUNT_JSON ||
     ''
   ).trim();
 }

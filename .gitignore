@@ -9,5 +9,6 @@ coverage/
 !.env.staging.example
 !.env.production.example
 android/key.properties
+android/beta-key.properties
 *.jks
 *.keystore

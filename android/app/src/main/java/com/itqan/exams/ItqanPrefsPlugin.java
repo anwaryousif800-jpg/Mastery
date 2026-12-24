@@ -311,7 +311,8 @@ public class ItqanPrefsPlugin extends Plugin {
                     ContentValues values = new ContentValues();
                     values.put(MediaStore.Downloads.DISPLAY_NAME, safeName);
                     values.put(MediaStore.Downloads.MIME_TYPE, mimeType);
-                    values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Itqan");
+                    String downloadSubdir = (ctx.getPackageName().endsWith(".beta") || ctx.getPackageName().endsWith(".staging")) ? "ItqanBeta" : "Itqan";
+                    values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/" + downloadSubdir);
                     values.put(MediaStore.Downloads.IS_PENDING, 1);
 
                     savedUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
@@ -335,7 +336,7 @@ public class ItqanPrefsPlugin extends Plugin {
                     ContentValues done = new ContentValues();
                     done.put(MediaStore.Downloads.IS_PENDING, 0);
                     resolver.update(savedUri, done, null, null);
-                    savedLocation = "Downloads/Itqan/" + safeName;
+                    savedLocation = "Downloads/" + downloadSubdir + "/" + safeName;
                 } else {
                     File exportDir = new File(ctx.getCacheDir(), "exports");
                     if (!exportDir.exists() && !exportDir.mkdirs()) {

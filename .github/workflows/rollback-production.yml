@@ -96,10 +96,13 @@ jobs:
 
       - name: Restore optional production google-services.json
         env:
+          PROD_GOOGLE_SERVICES_RAW: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON }}
           PROD_GOOGLE_SERVICES_B64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
-          if [ -n "$PROD_GOOGLE_SERVICES_B64" ]; then
-            echo "$PROD_GOOGLE_SERVICES_B64" | base64 -d > android/app/google-services.json
+          if [ -n "$PROD_GOOGLE_SERVICES_RAW" ]; then
+            printf '%s' "$PROD_GOOGLE_SERVICES_RAW" > android/app/google-services.json
+          elif [ -n "$PROD_GOOGLE_SERVICES_B64" ]; then
+            printf '%s' "$PROD_GOOGLE_SERVICES_B64" | base64 -d > android/app/google-services.json
           fi
 
       - name: Build production web assets & sync Capacitor
@@ -166,11 +169,11 @@ jobs:
         run: |
           chmod +x android/gradlew
           if [ "${{ steps.signing.outputs.has_persistent_key }}" = "true" ]; then
-            (cd android && ./gradlew assembleRelease -PappId="com.itqan.exams" -PappVersionCode="$APP_VERSION_CODE" -PappVersionName="$APP_VERSION_NAME" --no-daemon)
+            (cd android && ./gradlew assembleRelease -PappChannel="production" -PappId="com.itqan.exams" -PappVersionCode="$APP_VERSION_CODE" -PappVersionName="$APP_VERSION_NAME" --no-daemon)
             OUT_APK="itqan-production-rollback-v${APP_VERSION_NAME}-${APP_VERSION_CODE}.apk"
             cp android/app/build/outputs/apk/release/app-release.apk "$OUT_APK"
           else
-            (cd android && ./gradlew assembleDebug -PappId="com.itqan.exams" -PappVersionCode="$APP_VERSION_CODE" -PappVersionName="$APP_VERSION_NAME" --no-daemon)
+            (cd android && ./gradlew assembleDebug -PappChannel="production" -PappId="com.itqan.exams" -PappVersionCode="$APP_VERSION_CODE" -PappVersionName="$APP_VERSION_NAME" --no-daemon)
             OUT_APK="itqan-production-rollback-v${APP_VERSION_NAME}-${APP_VERSION_CODE}.apk"
             cp android/app/build/outputs/apk/debug/app-debug.apk "$OUT_APK"
           fi
@@ -219,14 +222,14 @@ jobs:
       - name: Send instant FCM push notification to all production users
         env:
           API_BASE: ${{ vars.VITE_API_BASE_URL_PROD }}
-          FCM_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
-          FCM_TOPIC: itqan_updates_prod
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON || secrets.FCM_SERVICE_ACCOUNT_JSON }}
+          FCM_TOPIC: itqan_updates
           FCM_TITLE: "تحديث مهم لتطبيق إتقان (${{ steps.meta.outputs.version_name }})"
           FCM_BODY: ${{ inputs.releaseNotes }}
           FCM_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
           FCM_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
         run: |
-          if [ -z "$FCM_SERVICE_ACCOUNT_JSON" ] || [ -z "$API_BASE" ]; then
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT_JSON" ] || [ -z "$API_BASE" ]; then
             echo "Skipping FCM push; background service (ItqanNotificationService) will still deliver the update notification automatically within ~1 minute."
             exit 0
           fi
@@ -245,7 +248,7 @@ jobs:
             echo "- **الإصدار الجديد في Releases:** \`${{ steps.meta.outputs.release_tag }}\`"
             echo "- **رقم الإصدار البرمجي (versionCode):** \`${{ steps.meta.outputs.version_code }}\`"
             echo "- **الملف:** \`$APK_FILE\`"
-            echo "- **إشعار المستخدمين:** سيصل التحديث تلقائياً عبر خدمة الإشعارات الدائمة في التطبيق (\`ItqanNotificationService\`) وعبر FCM (\`itqan_updates_prod\`) إن كان مفعّلاً."
+            echo "- **إشعار المستخدمين:** سيصل التحديث تلقائياً عبر خدمة الإشعارات الدائمة في التطبيق (\`ItqanNotificationService\`) وعبر FCM (\`itqan_updates\`) إن كان مفعّلاً."
             echo "- **SHA-1:** \`$APK_SHA1\`"
             echo "- **SHA-256:** \`$APK_SHA256\`"
           } >> "$GITHUB_STEP_SUMMARY"

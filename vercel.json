@@ -24,6 +24,9 @@
     },
     "api/notifications/*.ts": {
       "maxDuration": 20
+    },
+    "api/admin/*.ts": {
+      "maxDuration": 20
     }
   },
   "rewrites": [

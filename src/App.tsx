@@ -7,6 +7,11 @@ import { TeacherLogin } from './components/TeacherLogin';
 import { StudentPortal } from './components/StudentPortal';
 import { ExamRoom } from './components/ExamRoom';
 import {
+  AnnouncementsInboxButton,
+  AnnouncementsProvider,
+  TopAnnouncementBanner,
+} from './components/AnnouncementsHub';
+import {
   ensureBackgroundNotificationService,
   getInstalledAppVersion,
   initCapacitorShell,
@@ -45,9 +50,11 @@ export default function App() {
   return (
     <ErrorBoundary>
       <AuthProvider>
-        <Router>
-          <AppShell />
-        </Router>
+        <AnnouncementsProvider>
+          <Router>
+            <AppShell />
+          </Router>
+        </AnnouncementsProvider>
       </AuthProvider>
     </ErrorBoundary>
   );
@@ -279,7 +286,8 @@ function AppShell() {
               )}
             </nav>
 
-            <div className="flex items-center gap-3 shrink-0">
+            <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+              <AnnouncementsInboxButton />
               <button
                 type="button"
                 onClick={() => setIsDark((prev) => !prev)}
@@ -298,6 +306,8 @@ function AppShell() {
           </div>
         </header>
       )}
+
+      {!isExamView && <TopAnnouncementBanner />}
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 md:py-10">
         <Routes>

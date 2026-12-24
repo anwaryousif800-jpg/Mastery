@@ -6,6 +6,7 @@ import { SplashScreen } from '@capacitor/splash-screen';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { PushNotifications } from '@capacitor/push-notifications';
 import { SocialLogin } from '@capgo/capacitor-social-login';
+import { CHANNEL_META, IS_BETA } from './channel';
 
 interface ItqanPrefsNativePlugin {
   ensureServiceRunning(): Promise<void>;
@@ -61,7 +62,7 @@ export async function initCapacitorShell(isDark: boolean) {
   if (!Capacitor.isNativePlatform()) return;
   try {
     await StatusBar.setStyle({ style: isDark ? Style.Dark : Style.Light });
-    await StatusBar.setBackgroundColor({ color: isDark ? '#070B14' : '#F1F5F9' });
+    await StatusBar.setBackgroundColor({ color: isDark ? (IS_BETA ? '#1E1B4B' : '#070B14') : '#F1F5F9' });
   } catch {
     // Ignore when status bar plugin is unavailable
   }
@@ -174,8 +175,9 @@ export function subscribePushNotificationAction(
     }
   ).catch(() => null);
 
-  const channelId = options?.channelId || 'itqan_updates';
-  const channelName = options?.channelName || 'تحديثات وتنبيهات إتقان';
+  const channelId = options?.channelId || CHANNEL_META.notificationChannelId;
+  const channelName =
+    options?.channelName || (IS_BETA ? 'تحديثات وتنبيهات إتقان بروفا' : 'تحديثات وتنبيهات إتقان');
 
   // Ensure high-importance notification channel exists and register for FCM push delivery
   PushNotifications.createChannel({
@@ -206,7 +208,7 @@ export function subscribePushNotificationAction(
   };
 }
 
-let updateChannelCreated = false;
+const createdLocalChannels = new Set<string>();
 
 export async function scheduleLocalNotification(params: {
   id: number;
@@ -220,18 +222,18 @@ export async function scheduleLocalNotification(params: {
     try {
       const allowed = await requestNotificationPermission();
       if (!allowed) return false;
-      const targetChannel = params.channelId || 'itqan_updates';
-      if (!updateChannelCreated) {
+      const targetChannel = params.channelId || CHANNEL_META.notificationChannelId;
+      if (!createdLocalChannels.has(targetChannel)) {
         try {
           await LocalNotifications.createChannel({
             id: targetChannel,
-            name: 'تحديثات وتنبيهات إتقان',
+            name: IS_BETA ? 'تحديثات وتنبيهات إتقان بروفا' : 'تحديثات وتنبيهات إتقان',
             description: 'إشعارات التحديث التلقائي للتطبيق والتنبيهات الهامة',
             importance: 5,
             visibility: 1,
             vibration: true,
           });
-          updateChannelCreated = true;
+          createdLocalChannels.add(targetChannel);
         } catch {
           // Ignore on platforms/versions where channel creation is unsupported
         }
@@ -447,7 +449,7 @@ export async function getInstalledAppVersion(): Promise<{
     return {
       versionCode: Number(import.meta.env.VITE_APP_VERSION_CODE || 1),
       versionName: String(import.meta.env.VITE_APP_VERSION_NAME || '1.0.0'),
-      appId: 'com.itqan.exams',
+      appId: CHANNEL_META.appId,
       isNative: false,
     };
   }
@@ -457,14 +459,14 @@ export async function getInstalledAppVersion(): Promise<{
     return {
       versionCode: Number.isFinite(numericBuild) && numericBuild > 0 ? numericBuild : 1,
       versionName: info.version || '1.0.0',
-      appId: info.id || 'com.itqan.exams',
+      appId: info.id || CHANNEL_META.appId,
       isNative: true,
     };
   } catch {
     return {
       versionCode: Number(import.meta.env.VITE_APP_VERSION_CODE || 1),
       versionName: String(import.meta.env.VITE_APP_VERSION_NAME || '1.0.0'),
-      appId: 'com.itqan.exams',
+      appId: CHANNEL_META.appId,
       isNative: true,
     };
   }

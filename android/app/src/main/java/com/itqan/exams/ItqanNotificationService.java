@@ -45,7 +45,8 @@ import org.json.JSONObject;
 public class ItqanNotificationService extends Service {
     private static final String TAG = "ItqanNotifService";
     public static final String PREFS_NAME = "itqan_notif_prefs";
-    public static final String STATUS_CHANNEL_ID = "itqan_service_status";
+    public static final String PROD_STATUS_CHANNEL_ID = "itqan_service_status";
+    public static final String BETA_STATUS_CHANNEL_ID = "itqan_beta_service_status";
     public static final String PROD_UPDATES_CHANNEL_ID = "itqan_updates";
     public static final String BETA_UPDATES_CHANNEL_ID = "itqan_beta_updates";
     private static final int STATUS_NOTIFICATION_ID = 77001;
@@ -53,6 +54,10 @@ public class ItqanNotificationService extends Service {
     private boolean isBetaBuild() {
         String pkg = getPackageName();
         return pkg.endsWith(".beta") || pkg.endsWith(".staging");
+    }
+
+    private String getStatusChannelId() {
+        return isBetaBuild() ? BETA_STATUS_CHANNEL_ID : PROD_STATUS_CHANNEL_ID;
     }
 
     private String getUpdatesChannelId() {
@@ -130,8 +135,8 @@ public class ItqanNotificationService extends Service {
         if (manager == null) return;
 
         NotificationChannel statusChannel = new NotificationChannel(
-            STATUS_CHANNEL_ID,
-            "حالة استقبال الإشعارات",
+            getStatusChannelId(),
+            isBetaBuild() ? "حالة إشعارات إتقان بروفا" : "حالة استقبال الإشعارات",
             NotificationManager.IMPORTANCE_LOW
         );
         statusChannel.setDescription("إشعار ثابت لضمان وصول التحديثات والتنبيهات الفورية في الخلفية");
@@ -182,7 +187,7 @@ public class ItqanNotificationService extends Service {
         boolean isBeta = isBetaBuild();
         String title = isBeta ? "إتقان بروفا" : "إتقان";
 
-        return new NotificationCompat.Builder(this, STATUS_CHANNEL_ID)
+        return new NotificationCompat.Builder(this, getStatusChannelId())
             .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
             .setContentTitle(title)
             .setContentText("استقبال الإشعارات الفورية مفعّل")
@@ -636,7 +641,8 @@ public class ItqanNotificationService extends Service {
                 }
 
                 if (shouldNotify) {
-                    String title = readStringField(fields, "title", "إشعار جديد من منصة إتقان");
+                    String defaultTitle = isBetaBuild() ? "إشعار جديد من إتقان بروفا" : "إشعار جديد من منصة إتقان";
+                    String title = readStringField(fields, "title", defaultTitle);
                     String body = readStringField(fields, "body", "");
                     int notifId = (docId.hashCode() & 0x7fffffff);
                     if (notifId == 0 || notifId == STATUS_NOTIFICATION_ID) notifId += 1;
