@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Routes, Route, Link, useNavigate, useParams, useLocation } from 'react-router-dom';
 import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { useAuth } from '../contexts/AuthContext';
-import { getChannelStorageItem, setChannelStorageItem } from '../lib/channel';
+import { CHANNEL_META, IS_BETA, colName, getChannelStorageItem, setChannelStorageItem } from '../lib/channel';
 import { db } from '../lib/firebase';
 import { scheduleLocalNotification, seedBackgroundSeenNotificationIds } from '../lib/capacitorBridge';
 import { saveExportedFile } from '../lib/fileDownload';
@@ -109,7 +109,9 @@ export function TeacherPortal() {
 
       for (const d of docs) {
         const data = d.data();
-        const title = String(data.title || 'إشعار جديد من منصة إتقان');
+        const title = String(
+          data.title || (IS_BETA ? 'إشعار جديد من إتقان بروفا' : 'إشعار جديد من منصة إتقان')
+        );
         const body = String(data.body || '');
         itemsByKey.set(d.id, { id: d.id, title, body });
 
@@ -123,7 +125,7 @@ export function TeacherPortal() {
             id: numericId || 900001,
             title,
             body,
-            channelId: 'itqan_updates',
+            channelId: CHANNEL_META.notificationChannelId,
           })
             .then((sent) => {
               if (sent) {
@@ -152,12 +154,12 @@ export function TeacherPortal() {
     };
 
     const qAll = query(
-      collection(db, 'notifications'),
+      collection(db, colName('notifications')),
       where('targetTeacherKey', '==', 'GLOBAL_ALL'),
       limit(100)
     );
     const qTeachers = query(
-      collection(db, 'notifications'),
+      collection(db, colName('notifications')),
       where('targetTeacherKey', '==', 'GLOBAL_TEACHERS'),
       limit(100)
     );

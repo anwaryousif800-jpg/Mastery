@@ -95,16 +95,33 @@ export function getChannelMetadata(channel: AppChannel): ChannelMetadata {
   };
 }
 
-function readViteEnvVar(name: string): string | undefined {
-  const metaEnv = (import.meta as unknown as { env?: Record<string, unknown> })?.env;
-  if (!metaEnv) return undefined;
-  const val = metaEnv[name];
-  return typeof val === 'string' ? val : undefined;
+function getBuildEnvChannel(): string | undefined {
+  try {
+    return import.meta.env.VITE_APP_CHANNEL;
+  } catch {
+    return undefined;
+  }
+}
+
+function getBuildEnvLegacy(): string | undefined {
+  try {
+    return import.meta.env.VITE_APP_ENV;
+  } catch {
+    return undefined;
+  }
+}
+
+function getBuildEnvMode(): string | undefined {
+  try {
+    return import.meta.env.MODE;
+  } catch {
+    return undefined;
+  }
 }
 
 export const APP_CHANNEL: AppChannel = resolveAppChannel(
-  readViteEnvVar('VITE_APP_CHANNEL'),
-  readViteEnvVar('VITE_APP_ENV')
+  getBuildEnvChannel(),
+  getBuildEnvLegacy() || getBuildEnvMode()
 );
 
 export const IS_BETA = APP_CHANNEL === 'beta';
