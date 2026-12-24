@@ -72,10 +72,10 @@ android {
     signingConfigs {
         if (activeKeystorePropertiesFile.exists()) {
             release {
-                storeFile file(activeKeystoreProperties['storeFile'])
-                storePassword activeKeystoreProperties['storePassword']
-                keyAlias activeKeystoreProperties['keyAlias']
-                keyPassword activeKeystoreProperties['keyPassword']
+                storeFile file(activeKeystoreProperties['storeFile'].toString().trim())
+                storePassword activeKeystoreProperties['storePassword'].toString().trim()
+                keyAlias activeKeystoreProperties['keyAlias'].toString().trim()
+                keyPassword activeKeystoreProperties['keyPassword'].toString().trim()
                 v1SigningEnabled true
                 v2SigningEnabled true
             }

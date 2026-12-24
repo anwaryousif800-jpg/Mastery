@@ -42,6 +42,11 @@ on:
         required: false
         default: false
         type: boolean
+      allowSigningKeyRotation:
+        description: 'السماح بتغيير مفتاح التوقيع SHA-1 لمرة واحدة فقط (عند تفعيل Keystore دائم جديد)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -56,6 +61,9 @@ jobs:
 
       - name: Determine release channel & version
         id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             TARGET_ENV="${{ inputs.environment }}"
@@ -71,6 +79,18 @@ jobs:
             VERSION_CODE="$INPUT_CODE"
           else
             VERSION_CODE="${{ github.run_number }}"
+          fi
+
+          # Guarantee strictly increasing versionCode per channel so Android never rejects updates as downgrades
+          if [ "$TARGET_ENV" = "production" ]; then
+            HIGHEST=$(gh api "repos/${REPO}/releases?per_page=100" --jq '[.[] | select((.tag_name | startswith("v")) and (.prerelease == false)) | .tag_name | try (capture("build\\.(?<n>[0-9]+)$").n | tonumber) catch empty] | max // 0' 2>/dev/null || echo "0")
+          else
+            HIGHEST=$(gh api "repos/${REPO}/releases?per_page=100" --jq '[.[] | select(.tag_name | startswith("beta-")) | .tag_name | try (capture("-(?<n>[0-9]+)$").n | tonumber) catch empty] | max // 0' 2>/dev/null || echo "0")
+          fi
+          if [[ "$HIGHEST" =~ ^[0-9]+$ ]] && [ "$VERSION_CODE" -le "$HIGHEST" ]; then
+            NEXT_SAFE=$((HIGHEST + 1))
+            echo "::warning::Requested versionCode ($VERSION_CODE) <= latest published $TARGET_ENV versionCode ($HIGHEST); auto-bumping to $NEXT_SAFE to prevent 'App not installed' downgrade failure."
+            VERSION_CODE="$NEXT_SAFE"
           fi
 
           if [ "$TARGET_ENV" = "production" ]; then
@@ -302,16 +322,24 @@ jobs:
           fi
 
           if [ -n "$KS_B64" ]; then
-            echo "$KS_B64" | base64 -d > "android/app/$KS_FILE"
+            CLEAN_KS_B64=$(printf '%s' "$KS_B64" | tr -d '\r\n\t ')
+            CLEAN_KS_PASS=$(printf '%s' "$KS_PASS" | tr -d '\r\n')
+            CLEAN_KEY_ALIAS=$(printf '%s' "$KEY_ALIAS" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+            CLEAN_KEY_PASS=$(printf '%s' "$KEY_PASS" | tr -d '\r\n')
+            printf '%s' "$CLEAN_KS_B64" | base64 -d > "android/app/$KS_FILE"
+            if ! keytool -list -v -keystore "android/app/$KS_FILE" -storepass "$CLEAN_KS_PASS" -alias "$CLEAN_KEY_ALIAS" > /tmp/cert_info.txt 2>&1; then
+              echo "::error::فشل فتح مفتاح التوقيع ($TARGET_ENV). تحقق من صحة ANDROID_KEYSTORE_BASE64 وكلمة المرور واسم Alias في GitHub Secrets."
+              cat /tmp/cert_info.txt || true
+              exit 1
+            fi
             cat > "$KEY_PROPS" <<EOF
           storeFile=$KS_FILE
-          storePassword=$KS_PASS
-          keyAlias=$KEY_ALIAS
-          keyPassword=$KEY_PASS
+          storePassword=$CLEAN_KS_PASS
+          keyAlias=$CLEAN_KEY_ALIAS
+          keyPassword=$CLEAN_KEY_PASS
           EOF
             echo "has_persistent_key=true" >> "$GITHUB_OUTPUT"
             echo "keystore_source=github-secret-$TARGET_ENV" >> "$GITHUB_OUTPUT"
-            keytool -list -v -keystore "android/app/$KS_FILE" -storepass "$KS_PASS" -alias "$KEY_ALIAS" > /tmp/cert_info.txt 2>&1 || true
           elif [ "$TARGET_ENV" = "beta" ] && [ -f "android/app/staging-debug.p12" ]; then
             echo "has_persistent_key=false" >> "$GITHUB_OUTPUT"
             echo "keystore_source=fixed-repo-beta-debug" >> "$GITHUB_OUTPUT"
@@ -395,6 +423,32 @@ jobs:
           path: ${{ env.APK_FILE }}
           retention-days: 30
 
+      - name: Verify production SHA-1 continuity (prevent 'App not installed')
+        if: steps.meta.outputs.target_env == 'production'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ALLOW_ROTATION: ${{ inputs.allowSigningKeyRotation }}
+          NEW_SHA1: ${{ env.APK_SHA1 }}
+        run: |
+          PREV_SHA1=$(gh api "repos/${REPO}/releases?per_page=30" --jq '[.[] | select((.tag_name | startswith("v")) and (.prerelease == false)) | .body // "" | try (capture("ITQAN_SHA1:(?<s1>[0-9A-Fa-f:]{59})").s1) catch empty] | .[0] // ""' 2>/dev/null || echo "")
+          if [ -z "$PREV_SHA1" ]; then
+            echo "No previous recorded production ITQAN_SHA1 found; recording $NEW_SHA1 as baseline."
+            exit 0
+          fi
+          NORM_PREV=$(printf '%s' "$PREV_SHA1" | tr '[:lower:]' '[:upper:]')
+          NORM_NEW=$(printf '%s' "$NEW_SHA1" | tr '[:lower:]' '[:upper:]')
+          if [ "$NORM_PREV" != "$NORM_NEW" ]; then
+            if [ "$ALLOW_ROTATION" = "true" ]; then
+              echo "::warning::Signing SHA-1 intentionally rotated from $NORM_PREV to $NORM_NEW (allowSigningKeyRotation=true). Existing users must uninstall the old app ONCE before installing this release."
+            else
+              echo "::error::تغيّر مفتاح التوقيع SHA-1 للنسخة الأصلية! السابق: $NORM_PREV | الجديد: $NORM_NEW. تم إيقاف النشر لمنع ظهور رسالة «التطبيق ليس مثبتاً» للمستخدمين. ثبّت أسرار ANDROID_KEYSTORE_* الدائمة، وإذا كنت تنقل لمفتاح دائم لأول مرة شغّل البناء مع تفعيل خيار allowSigningKeyRotation."
+              exit 1
+            fi
+          else
+            echo "Production SHA-1 continuity VERIFIED ($NORM_NEW matches previous release)."
+          fi
+
       - name: Prepare GitHub Release notes
         id: notes
         env:
@@ -403,6 +457,7 @@ jobs:
           VERSION_NAME: ${{ steps.meta.outputs.version_name }}
           VERSION_CODE: ${{ steps.meta.outputs.version_code }}
           TARGET_ENV: ${{ steps.meta.outputs.target_env }}
+          RECORDED_SHA1: ${{ env.APK_SHA1 }}
         run: |
           BODY="$INPUT_NOTES"
           if [ -z "$BODY" ]; then
@@ -414,6 +469,9 @@ jobs:
           fi
           if [ "$FORCE_UPDATE" = "true" ]; then
             BODY="${BODY}"$'\n'"[FORCE_UPDATE]"
+          fi
+          if [ -n "$RECORDED_SHA1" ]; then
+            BODY="${BODY}"$'\n'"<!-- ITQAN_SHA1:${RECORDED_SHA1} -->"
           fi
           echo "$BODY" > /tmp/release_notes.txt
           echo "clean_body=$BODY" >> "$GITHUB_OUTPUT"
@@ -521,6 +579,6 @@ jobs:
             echo "- **SHA-256:** \`$APK_SHA256\`"
             if [ "${{ steps.signing.outputs.has_persistent_key }}" != "true" ]; then
               echo ""
-              echo "> **هام جداً للنسخة الأصلية:** لتثبيت SHA-1 بشكل دائم مدى الحياة ومنع رسالة «التطبيق ليس مثبتاً» مع كل تحديث، أضف أسرار \`ANDROID_KEYSTORE_BASE64\` و\`ANDROID_KEYSTORE_PASSWORD\` و\`ANDROID_KEY_ALIAS\` و\`ANDROID_KEY_PASSWORD\` في GitHub Secrets."
+              echo "> **هام جداً للنسخة الأصلية:** لتثبيت SHA-1 بشكل دائم مدى الحياة ومنع رسالة «التطبيق ليس مثبتاً» مع كل تحديث، شغّل \`bash scripts/setup-android-keystore.sh\` (داخل GitHub Codespaces من المتصفح أو Git Bash)، ثم أضف أسرار \`ANDROID_KEYSTORE_BASE64\` و\`ANDROID_KEYSTORE_PASSWORD\` و\`ANDROID_KEY_ALIAS\` و\`ANDROID_KEY_PASSWORD\` في GitHub Secrets، وفي أول بناء بعد ذلك فعّل خيار \`allowSigningKeyRotation\`."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
