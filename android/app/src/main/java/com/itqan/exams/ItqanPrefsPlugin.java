@@ -42,6 +42,14 @@ public class ItqanPrefsPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void isFcmConfigured(PluginCall call) {
+        boolean configured = getFirebaseMessagingOrNull() != null;
+        JSObject result = new JSObject();
+        result.put("configured", configured);
+        call.resolve(result);
+    }
+
+    @PluginMethod
     public void getApiBaseUrl(PluginCall call) {
         String apiBaseUrl = "";
         try {
@@ -187,6 +195,8 @@ public class ItqanPrefsPlugin extends Plugin {
                 "google_app_id", "string", getContext().getPackageName()
             );
             if (googleAppIdRes == 0) return null;
+            String googleAppId = getContext().getString(googleAppIdRes);
+            if (googleAppId == null || googleAppId.trim().isEmpty()) return null;
             if (FirebaseApp.getApps(getContext()).isEmpty()) {
                 FirebaseApp.initializeApp(getContext());
             }
@@ -236,13 +246,32 @@ public class ItqanPrefsPlugin extends Plugin {
                 if (!desired.contains(oldTopic)
                     && !oldTopic.equals(prefix + "_updates")
                     && !oldTopic.equals(prefix + "_all")) {
-                    messaging.unsubscribeFromTopic(oldTopic);
+                    final String topicToRemove = oldTopic;
+                    messaging.unsubscribeFromTopic(topicToRemove).addOnCompleteListener(task -> {
+                        if (task.isSuccessful()) {
+                            Set<String> current = new HashSet<>(
+                                prefs.getStringSet("subscribed_fcm_topics", new HashSet<>())
+                            );
+                            if (current.remove(topicToRemove)) {
+                                prefs.edit().putStringSet("subscribed_fcm_topics", current).apply();
+                            }
+                        }
+                    });
                 }
             }
             for (String topic : desired) {
-                messaging.subscribeToTopic(topic);
+                final String topicToAdd = topic;
+                messaging.subscribeToTopic(topicToAdd).addOnCompleteListener(task -> {
+                    if (task.isSuccessful()) {
+                        Set<String> current = new HashSet<>(
+                            prefs.getStringSet("subscribed_fcm_topics", new HashSet<>())
+                        );
+                        if (current.add(topicToAdd)) {
+                            prefs.edit().putStringSet("subscribed_fcm_topics", current).apply();
+                        }
+                    }
+                });
             }
-            prefs.edit().putStringSet("subscribed_fcm_topics", desired).apply();
         } catch (Throwable ignored) {
             // Do not crash if Play Services or FCM is unavailable
         }
@@ -311,7 +340,8 @@ public class ItqanPrefsPlugin extends Plugin {
                     ContentValues values = new ContentValues();
                     values.put(MediaStore.Downloads.DISPLAY_NAME, safeName);
                     values.put(MediaStore.Downloads.MIME_TYPE, mimeType);
-                    values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Itqan");
+                    String downloadSubdir = (ctx.getPackageName().endsWith(".beta") || ctx.getPackageName().endsWith(".staging")) ? "ItqanBeta" : "Itqan";
+                    values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/" + downloadSubdir);
                     values.put(MediaStore.Downloads.IS_PENDING, 1);
 
                     savedUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
@@ -335,7 +365,7 @@ public class ItqanPrefsPlugin extends Plugin {
                     ContentValues done = new ContentValues();
                     done.put(MediaStore.Downloads.IS_PENDING, 0);
                     resolver.update(savedUri, done, null, null);
-                    savedLocation = "Downloads/Itqan/" + safeName;
+                    savedLocation = "Downloads/" + downloadSubdir + "/" + safeName;
                 } else {
                     File exportDir = new File(ctx.getCacheDir(), "exports");
                     if (!exportDir.exists() && !exportDir.mkdirs()) {

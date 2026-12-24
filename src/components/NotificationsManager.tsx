@@ -26,7 +26,11 @@ import {
   Globe,
   GraduationCap,
   Inbox,
+  Megaphone,
+  Sliders,
 } from 'lucide-react';
+import { AdminAnnouncementsPanel } from './AdminAnnouncementsPanel';
+import { NotificationStudio } from './NotificationStudio';
 
 export const TEACHER_SEEN_NOTIFS_KEY = 'itqan_teacher_seen_notifications';
 
@@ -47,6 +51,9 @@ export function NotificationsManager() {
   const [targetType, setTargetType] = useState<AppNotification['targetType']>('all');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [fcmConfigured, setFcmConfigured] = useState<boolean | null>(null);
+  const [activeTab, setActiveTab] = useState<'broadcast' | 'students' | 'studio'>(
+    isRootAdmin ? 'broadcast' : 'students'
+  );
 
   useEffect(() => {
     if (teacherProfile) {
@@ -163,7 +170,7 @@ export function NotificationsManager() {
         targetStudentIds: targetType === 'selected' ? selectedIds : [],
       });
 
-      let pushResult: { pushed?: boolean; configured?: boolean; message?: string } | null = null;
+      let pushResult: { pushed?: boolean; configured?: boolean; message?: string; error?: string } | null = null;
       try {
         const idToken = await auth.currentUser?.getIdToken();
         if (idToken) {
@@ -189,6 +196,7 @@ export function NotificationsManager() {
               pushed?: boolean;
               configured?: boolean;
               message?: string;
+              error?: string;
             };
           }
         }
@@ -208,10 +216,12 @@ export function NotificationsManager() {
 
       const pushNote =
         pushResult?.pushed === true
-          ? ' وتم إرساله فوراً عبر إشعارات النظام (يصل للهاتف حتى والتطبيق مقفول).'
+          ? ` وتم إرساله فوراً عبر إشعارات النظام إلى تطبيق ${IS_BETA ? 'إتقان بروفا' : 'إتقان'} (يصل للهاتف حتى والتطبيق مقفول).`
           : pushResult?.configured === false
-            ? ' (تنبيه: مفتاح FCM_SERVICE_ACCOUNT_JSON غير مضاف في Vercel بعد، فسيصل فقط عبر خدمة الخلفية عند تشغيلها).'
-            : ' (تم الحفظ في السجل، وللوصول الفوري والتطبيق مغلق تأكد من ضبط FCM في Vercel ونشر آخر نسخة).';
+            ? ' (تنبيه: مفتاح FIREBASE_SERVICE_ACCOUNT_JSON غير مضاف في Vercel بعد، فسيصل فقط عبر خدمة الخلفية عند تشغيلها).'
+            : pushResult?.error
+              ? ` (تم الحفظ في السجل داخل التطبيق. سبب عدم وصول FCM: ${pushResult.error})`
+              : ' (تم الحفظ في السجل، وللوصول الفوري والتطبيق مغلق تأكد من ضبط FIREBASE_SERVICE_ACCOUNT_JSON في Vercel ونشر آخر نسخة).';
 
       if (sentTarget === 'global_all') {
         setSuccess(`تم إرسال الإشعار العام إلى جميع مستخدمي التطبيق.${pushNote}`);
@@ -260,6 +270,51 @@ export function NotificationsManager() {
 
   return (
     <div className="space-y-6">
+      <div className="flex flex-wrap items-center gap-2">
+        {isRootAdmin && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('broadcast')}
+            className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors ${
+              activeTab === 'broadcast'
+                ? 'bg-indigo-600 text-white'
+                : 'glass-surface text-slate-600 dark:text-slate-300 hover:border-indigo-500/40'
+            }`}
+          >
+            <Megaphone className="w-4 h-4" />
+            البث العام والإعلانات (FCM)
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => setActiveTab('students')}
+          className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors ${
+            activeTab === 'students'
+              ? 'bg-sky-600 text-white'
+              : 'glass-surface text-slate-600 dark:text-slate-300 hover:border-sky-500/40'
+          }`}
+        >
+          <Bell className="w-4 h-4" />
+          إشعارات الطلاب
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('studio')}
+          className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors ${
+            activeTab === 'studio'
+              ? 'bg-teal-600 text-white'
+              : 'glass-surface text-slate-600 dark:text-slate-300 hover:border-teal-500/40'
+          }`}
+        >
+          <Sliders className="w-4 h-4" />
+          استوديو النغمات والحركات
+        </button>
+      </div>
+
+      {activeTab === 'studio' && <NotificationStudio />}
+      {activeTab === 'broadcast' && isRootAdmin && <AdminAnnouncementsPanel />}
+      {activeTab === 'students' && (
+        <>
       <form onSubmit={handleSend} className="glass-panel rounded-3xl p-6 sm:p-8 space-y-5">
         <div className="flex items-center gap-3 border-b border-slate-200/70 dark:border-white/[0.10] pb-4">
           <div className="w-11 h-11 rounded-2xl bg-sky-500/15 border border-sky-500/25 flex items-center justify-center text-sky-500 shrink-0">
@@ -282,7 +337,7 @@ export function NotificationsManager() {
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>
               الإرسال الفوري للهواتف المقفولة (FCM) يحتاج إضافة متغير{' '}
-              <span dir="ltr" className="font-mono">FCM_SERVICE_ACCOUNT_JSON</span>{' '}
+              <span dir="ltr" className="font-mono">FIREBASE_SERVICE_ACCOUNT_JSON</span>{' '}
               في إعدادات Vercel (مع ملف <span dir="ltr" className="font-mono">google-services.json</span> في GitHub Secrets عند بناء APK)؛ بدونه ستصل الإشعارات فقط عند تشغيل خدمة الخلفية.
             </span>
           </div>
@@ -577,6 +632,8 @@ export function NotificationsManager() {
           </div>
         )}
       </div>
+        </>
+      )}
     </div>
   );
 }

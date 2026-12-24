@@ -1,20 +1,49 @@
+import groovy.json.JsonSlurper
+
 apply plugin: 'com.android.application'
 
-def keystorePropertiesFile = rootProject.file('key.properties')
-def keystoreProperties = new Properties()
-if (keystorePropertiesFile.exists()) {
-    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
-}
+def rawConfiguredChannel = project.hasProperty('appChannel') ? project.property('appChannel').toString().trim().toLowerCase() : ""
+def rawConfiguredAppId = project.hasProperty('appId') ? project.property('appId').toString().trim() : ""
 
-def configuredAppId = project.hasProperty('appId') ? project.property('appId').toString() : "com.itqan.exams"
+def isBetaBuild = (rawConfiguredChannel == 'beta' || rawConfiguredChannel == 'staging') ||
+    (rawConfiguredAppId.endsWith('.beta') || rawConfiguredAppId.endsWith('.staging'))
+
+def configuredAppId = isBetaBuild
+    ? ((rawConfiguredAppId.endsWith('.beta') || rawConfiguredAppId.endsWith('.staging')) ? rawConfiguredAppId : "com.itqan.exams.beta")
+    : "com.itqan.exams"
+
+def configuredAppName = isBetaBuild ? "إتقان بروفا" : "إتقان"
+def configuredNotificationChannelId = isBetaBuild ? "itqan_beta_updates" : "itqan_updates"
 def configuredVersionCode = project.hasProperty('appVersionCode') ? project.property('appVersionCode').toInteger() : 1
 def configuredVersionName = project.hasProperty('appVersionName') ? project.property('appVersionName').toString() : "1.0.0"
+
+// Strict per-app signing key separation:
+// - Production (com.itqan.exams) reads ONLY android/key.properties
+// - Beta (com.itqan.exams.beta) reads ONLY android/beta-key.properties, or falls back to committed staging-debug.p12
+def prodKeystorePropertiesFile = rootProject.file('key.properties')
+def betaKeystorePropertiesFile = rootProject.file('beta-key.properties')
+def activeKeystorePropertiesFile = isBetaBuild ? betaKeystorePropertiesFile : prodKeystorePropertiesFile
+def activeKeystoreProperties = new Properties()
+if (activeKeystorePropertiesFile.exists()) {
+    activeKeystoreProperties.load(new FileInputStream(activeKeystorePropertiesFile))
+}
+
 def stagingDebugKeystoreFile = file('staging-debug.p12')
-def useCommittedStagingKey = !keystorePropertiesFile.exists() && (configuredAppId.endsWith('.beta') || configuredAppId.endsWith('.staging')) && stagingDebugKeystoreFile.exists()
+def useCommittedBetaKey = isBetaBuild && !betaKeystorePropertiesFile.exists() && stagingDebugKeystoreFile.exists()
 
 android {
     namespace "com.itqan.exams"
     compileSdk rootProject.ext.compileSdkVersion
+
+    sourceSets {
+        main {
+            // Strictly isolated launcher icon sets (zero overlap with src/main/res)
+            res.srcDirs = isBetaBuild
+                ? ['src/main/res', 'beta-res']
+                : ['src/main/res', 'prod-res']
+        }
+    }
+
     defaultConfig {
         applicationId configuredAppId
         minSdkVersion rootProject.ext.minSdkVersion
@@ -22,25 +51,37 @@ android {
         versionCode configuredVersionCode
         versionName configuredVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+
+        def configuredNotificationAccent = isBetaBuild ? "#F59E0B" : "#0284C7"
+
+        // Always isolate app identity, deep-link scheme, and FCM notification channel/color per app
+        resValue "string", "app_name", configuredAppName
+        resValue "string", "title_activity_main", configuredAppName
+        resValue "string", "package_name", configuredAppId
+        resValue "string", "custom_url_scheme", configuredAppId
+        resValue "string", "default_notification_channel_id", configuredNotificationChannelId
+        resValue "color", "notification_accent", configuredNotificationAccent
+
         aaptOptions {
-             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
-             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+            // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+
     signingConfigs {
-        if (keystorePropertiesFile.exists()) {
+        if (activeKeystorePropertiesFile.exists()) {
             release {
-                storeFile file(keystoreProperties['storeFile'])
-                storePassword keystoreProperties['storePassword']
-                keyAlias keystoreProperties['keyAlias']
-                keyPassword keystoreProperties['keyPassword']
+                storeFile file(activeKeystoreProperties['storeFile'])
+                storePassword activeKeystoreProperties['storePassword']
+                keyAlias activeKeystoreProperties['keyAlias']
+                keyPassword activeKeystoreProperties['keyPassword']
                 v1SigningEnabled true
                 v2SigningEnabled true
             }
         }
-        if (useCommittedStagingKey) {
-            stagingDebug {
+        if (useCommittedBetaKey) {
+            betaFixed {
                 storeFile stagingDebugKeystoreFile
                 storeType 'PKCS12'
                 storePassword 'android'
@@ -51,17 +92,20 @@ android {
             }
         }
     }
+
     buildTypes {
         debug {
-            if (keystorePropertiesFile.exists()) {
+            if (activeKeystorePropertiesFile.exists()) {
                 signingConfig signingConfigs.release
-            } else if (useCommittedStagingKey) {
-                signingConfig signingConfigs.stagingDebug
+            } else if (useCommittedBetaKey) {
+                signingConfig signingConfigs.betaFixed
             }
         }
         release {
-            if (keystorePropertiesFile.exists()) {
+            if (activeKeystorePropertiesFile.exists()) {
                 signingConfig signingConfigs.release
+            } else if (useCommittedBetaKey) {
+                signingConfig signingConfigs.betaFixed
             }
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
@@ -92,9 +136,18 @@ apply from: 'capacitor.build.gradle'
 
 try {
     def servicesJSON = file('google-services.json')
-    if (servicesJSON.text) {
-        apply plugin: 'com.google.gms.google-services'
+    if (servicesJSON.exists() && servicesJSON.text?.trim()) {
+        def parsed = new JsonSlurper().parseText(servicesJSON.text)
+        def matchingClient = parsed?.client?.find { c ->
+            c?.client_info?.android_client_info?.package_name == configuredAppId
+        }
+        if (matchingClient != null) {
+            apply plugin: 'com.google.gms.google-services'
+            logger.lifecycle("Applied google-services.json for package ${configuredAppId}")
+        } else {
+            logger.warn("Skipping google-services plugin: no client entry matches package_name '${configuredAppId}' in google-services.json")
+        }
     }
 } catch(Exception e) {
-    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+    logger.info("google-services.json not found or invalid, google-services plugin not applied. Push Notifications won't work: ${e.message}")
 }

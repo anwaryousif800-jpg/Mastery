@@ -164,14 +164,22 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
     try {
       int googleAppIdRes = getResources().getIdentifier("google_app_id", "string", getPackageName());
       if (googleAppIdRes == 0) return;
+      String googleAppId = getString(googleAppIdRes);
+      if (googleAppId == null || googleAppId.trim().isEmpty()) return;
       if (FirebaseApp.getApps(this).isEmpty()) {
         FirebaseApp.initializeApp(this);
       }
       if (FirebaseApp.getApps(this).isEmpty()) return;
       String prefix = isBetaBuild() ? "itqan_beta" : "itqan";
       FirebaseMessaging messaging = FirebaseMessaging.getInstance();
-      messaging.subscribeToTopic(prefix + "_updates");
-      messaging.subscribeToTopic(prefix + "_all");
+      String updatesTopic = prefix + "_updates";
+      String allTopic = prefix + "_all";
+      messaging.subscribeToTopic(updatesTopic).addOnCompleteListener(task ->
+        Log.i("ItqanFCM", "Topic " + updatesTopic + " subscribe ok=" + task.isSuccessful())
+      );
+      messaging.subscribeToTopic(allTopic).addOnCompleteListener(task ->
+        Log.i("ItqanFCM", "Topic " + allTopic + " subscribe ok=" + task.isSuccessful())
+      );
     } catch (Throwable ignored) {
       // Do not crash if Firebase Messaging / google-services.json is not configured yet
     }
@@ -185,6 +193,7 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
       requestCode >= GoogleProvider.REQUEST_AUTHORIZE_GOOGLE_MIN &&
       requestCode < GoogleProvider.REQUEST_AUTHORIZE_GOOGLE_MAX
     ) {
+      if (getBridge() == null) return;
       PluginHandle pluginHandle = getBridge().getPlugin("SocialLogin");
       if (pluginHandle == null) {
         Log.i("Google Activity Result", "SocialLogin login handle is null");

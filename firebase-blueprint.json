@@ -664,6 +664,80 @@
         "updatedByUid",
         "updatedAt"
       ]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Global admin broadcast announcement synced in real time via Firestore and mirrored to FCM push notifications.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1500
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["normal", "important", "urgent"]
+        },
+        "type": {
+          "type": "string",
+          "enum": ["info", "warning", "update"]
+        },
+        "channel": {
+          "type": "string",
+          "enum": ["production", "beta"]
+        },
+        "target": {
+          "type": "string",
+          "enum": ["all", "updates", "teachers", "students"]
+        },
+        "actionUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "actionLabel": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "senderEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "title",
+        "body",
+        "priority",
+        "type",
+        "channel",
+        "target",
+        "senderName",
+        "senderEmail",
+        "createdByUid",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -762,6 +836,14 @@
     "/beta_app_releases/{platform}": {
       "schema": { "$ref": "#/entities/AppRelease" },
       "description": "[BETA] Isolated Android APK beta release metadata."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Production global announcements managed exclusively by verified root admin email."
+    },
+    "/beta_announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "[BETA] Isolated beta/prova global announcements managed exclusively by verified root admin email."
     }
   }
 }

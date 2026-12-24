@@ -1,15 +1,18 @@
 import crypto from 'node:crypto';
 
-const serviceAccountRaw = process.env.FCM_SERVICE_ACCOUNT_JSON || '';
+const serviceAccountRaw =
+  process.env.FIREBASE_SERVICE_ACCOUNT_JSON || process.env.FCM_SERVICE_ACCOUNT_JSON || '';
 const topic = process.env.FCM_TOPIC || '';
 const title = process.env.FCM_TITLE || '';
 const body = process.env.FCM_BODY || '';
 const downloadUrl = process.env.FCM_DOWNLOAD_URL || '';
 const versionCode = process.env.FCM_VERSION_CODE || '';
 const versionName = process.env.FCM_VERSION_NAME || '';
+const messageType = process.env.FCM_TYPE || 'app_update';
+const priority = process.env.FCM_PRIORITY || 'normal';
 
 if (!serviceAccountRaw || !topic || !title) {
-  console.log('Skipping FCM push notification (FCM_SERVICE_ACCOUNT_JSON or required fields not set).');
+  console.log('Skipping FCM push notification (FIREBASE_SERVICE_ACCOUNT_JSON or required fields not set).');
   process.exit(0);
 }
 
@@ -75,6 +78,8 @@ async function sendTopicPush() {
   const accessToken = await getAccessToken();
   const isBetaTopic = topic.toLowerCase().includes('beta');
   const channelId = isBetaTopic ? 'itqan_beta_updates' : 'itqan_updates';
+  const channelName = isBetaTopic ? 'beta' : 'production';
+  const accentColor = isBetaTopic ? '#F59E0B' : '#0284C7';
   const payload = {
     message: {
       topic,
@@ -87,16 +92,22 @@ async function sendTopicPush() {
         ttl: '86400s',
         notification: {
           channel_id: channelId,
+          icon: 'ic_stat_itqan',
+          color: accentColor,
           sound: 'default',
           default_vibrate_timings: true,
           notification_priority: 'PRIORITY_HIGH',
         },
       },
       data: {
-        type: 'app_update',
-        downloadUrl,
-        versionCode: String(versionCode),
-        versionName: String(versionName),
+        type: messageType,
+        channel: channelName,
+        priority,
+        title,
+        body: body || 'اضغط لتحميل أحدث نسخة من التطبيق وتثبيتها.',
+        ...(downloadUrl ? { downloadUrl, actionUrl: downloadUrl } : {}),
+        ...(versionCode ? { versionCode: String(versionCode) } : {}),
+        ...(versionName ? { versionName: String(versionName) } : {}),
       },
     },
   };

@@ -1,0 +1,112 @@
+name: Send Manual FCM Broadcast Push
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: 'القناة المستهدفة (production للنسخة العامة / beta لنسخة البروفا)'
+        required: true
+        default: 'production'
+        type: choice
+        options:
+          - production
+          - beta
+      target:
+        description: 'الجمهور المستهدف'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - updates
+          - teachers
+          - students
+      title:
+        description: 'عنوان الإشعار'
+        required: true
+        type: string
+      body:
+        description: 'نص الإشعار'
+        required: true
+        type: string
+      priority:
+        description: 'درجة الأهمية'
+        required: true
+        default: 'important'
+        type: choice
+        options:
+          - normal
+          - important
+          - urgent
+      downloadUrl:
+        description: 'رابط اختياري (https://...) يُفتح عند الضغط على الإشعار'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  broadcast:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Resolve FCM topic & send push via FCM HTTP v1
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          TARGET: ${{ inputs.target }}
+          FCM_TITLE: ${{ inputs.title }}
+          FCM_BODY: ${{ inputs.body }}
+          FCM_PRIORITY: ${{ inputs.priority }}
+          FCM_DOWNLOAD_URL: ${{ inputs.downloadUrl }}
+          PROD_SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          STAGING_SA: ${{ secrets.FIREBASE_STAGING_SERVICE_ACCOUNT_JSON }}
+          LEGACY_SA: ${{ secrets.FCM_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ "$CHANNEL" = "beta" ]; then
+            PREFIX="itqan_beta"
+            if [ -n "$STAGING_SA" ]; then
+              export FIREBASE_SERVICE_ACCOUNT_JSON="$STAGING_SA"
+            elif [ -n "$PROD_SA" ]; then
+              export FIREBASE_SERVICE_ACCOUNT_JSON="$PROD_SA"
+            else
+              export FIREBASE_SERVICE_ACCOUNT_JSON="$LEGACY_SA"
+            fi
+          else
+            PREFIX="itqan"
+            if [ -n "$PROD_SA" ]; then
+              export FIREBASE_SERVICE_ACCOUNT_JSON="$PROD_SA"
+            else
+              export FIREBASE_SERVICE_ACCOUNT_JSON="$LEGACY_SA"
+            fi
+          fi
+
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT_JSON" ]; then
+            echo "::error::Missing FIREBASE_SERVICE_ACCOUNT_JSON secret in GitHub repository secrets."
+            exit 1
+          fi
+
+          case "$TARGET" in
+            updates) export FCM_TOPIC="${PREFIX}_updates" ;;
+            teachers) export FCM_TOPIC="${PREFIX}_teachers" ;;
+            students) export FCM_TOPIC="${PREFIX}_students" ;;
+            *) export FCM_TOPIC="${PREFIX}_all" ;;
+          esac
+
+          if [ -n "$FCM_DOWNLOAD_URL" ]; then
+            export FCM_TYPE="app_update"
+          else
+            export FCM_TYPE="announcement"
+          fi
+
+          echo "Sending FCM push to topic: $FCM_TOPIC (channel=$CHANNEL, target=$TARGET)"
+          node scripts/send-release-push.mjs

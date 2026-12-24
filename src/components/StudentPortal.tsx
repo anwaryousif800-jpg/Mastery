@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { useAuth } from '../contexts/AuthContext';
 import {
   CHANNEL_META,
   IS_BETA,
+  colName,
   getChannelStorageItem,
   setChannelStorageItem,
 } from '../lib/channel';
@@ -21,7 +23,7 @@ import {
   subscribeNativeAppForeground,
   syncBackgroundNotificationConfig,
 } from '../lib/capacitorBridge';
-import { activeFirebaseConfig, auth } from '../lib/firebase';
+import { activeFirebaseConfig, auth, db } from '../lib/firebase';
 import { AvailableAppUpdate, checkLatestAndroidUpdate } from '../lib/appUpdates';
 import { AppNotification, Quiz } from '../types';
 import { formatArabicDateTime, formatDurationArabic } from '../lib/utils';
@@ -72,13 +74,50 @@ export function StudentPortal() {
 
   useEffect(() => {
     if (authReady && role === 'student' && studentProfile) {
-      loadQuizzes(studentProfile.teacherId);
-      loadNotifications(studentProfile.teacherId, studentProfile.uid);
+      const { teacherId, uid: studentUid } = studentProfile;
+      loadQuizzes(teacherId);
+      loadNotifications(teacherId, studentUid);
       checkForAppUpdate();
+
+      const notifPath = colName('notifications');
+      let refreshTimer: number | null = null;
+      const scheduleRefresh = () => {
+        if (refreshTimer) window.clearTimeout(refreshTimer);
+        refreshTimer = window.setTimeout(() => {
+          loadNotifications(teacherId, studentUid);
+        }, 250);
+      };
+      const unsubList = [
+        onSnapshot(
+          query(collection(db, notifPath), where('targetTeacherKey', '==', `${teacherId}_all`), limit(50)),
+          scheduleRefresh,
+          () => {}
+        ),
+        onSnapshot(
+          query(collection(db, notifPath), where('targetTeacherKey', '==', 'GLOBAL_ALL'), limit(50)),
+          scheduleRefresh,
+          () => {}
+        ),
+        onSnapshot(
+          query(collection(db, notifPath), where('targetTeacherKey', '==', 'GLOBAL_STUDENTS'), limit(50)),
+          scheduleRefresh,
+          () => {}
+        ),
+        onSnapshot(
+          query(collection(db, notifPath), where('targetStudentIds', 'array-contains', studentUid), limit(50)),
+          scheduleRefresh,
+          () => {}
+        ),
+      ];
+
       const unsubscribeFg = subscribeNativeAppForeground(() => {
-        loadNotifications(studentProfile.teacherId, studentProfile.uid);
+        loadNotifications(teacherId, studentUid);
       });
-      return unsubscribeFg;
+      return () => {
+        if (refreshTimer) window.clearTimeout(refreshTimer);
+        unsubList.forEach((u) => u());
+        unsubscribeFg();
+      };
     } else {
       setQuizzes([]);
       setNotifications([]);
@@ -170,6 +209,7 @@ export function StudentPortal() {
           id: numericId,
           title: latest.title,
           body: latest.body,
+          channelId: CHANNEL_META.notificationChannelId,
         });
         if (sent) {
           seedBackgroundSeenNotificationIds(studentUid, [latest.id], true).catch(() => {});

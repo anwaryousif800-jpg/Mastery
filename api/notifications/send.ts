@@ -128,14 +128,14 @@ function getServiceAccountJson(channel: 'production' | 'beta'): string {
     return (
       process.env.FIREBASE_STAGING_SERVICE_ACCOUNT_JSON ||
       process.env.FCM_BETA_SERVICE_ACCOUNT_JSON ||
-      process.env.FCM_SERVICE_ACCOUNT_JSON ||
       process.env.FIREBASE_SERVICE_ACCOUNT_JSON ||
+      process.env.FCM_SERVICE_ACCOUNT_JSON ||
       ''
     ).trim();
   }
   return (
-    process.env.FCM_SERVICE_ACCOUNT_JSON ||
     process.env.FIREBASE_SERVICE_ACCOUNT_JSON ||
+    process.env.FCM_SERVICE_ACCOUNT_JSON ||
     ''
   ).trim();
 }
@@ -207,6 +207,7 @@ async function sendToTopic(params: {
   accessToken: string;
   topic: string;
   channelId: string;
+  accentColor: string;
   title: string;
   body: string;
   priority: 'normal' | 'important' | 'urgent';
@@ -224,6 +225,8 @@ async function sendToTopic(params: {
         ttl: '86400s',
         notification: {
           channel_id: params.channelId,
+          icon: 'ic_stat_itqan',
+          color: params.accentColor,
           sound: 'default',
           default_vibrate_timings: true,
           notification_priority: 'PRIORITY_HIGH',
@@ -349,6 +352,7 @@ export default async function handler(req: ReqLike, res: ResLike) {
 
     const prefix = channel === 'beta' ? 'itqan_beta' : 'itqan';
     const notificationChannelId = channel === 'beta' ? 'itqan_beta_updates' : 'itqan_updates';
+    const accentColor = channel === 'beta' ? '#F59E0B' : '#0284C7';
     const topics: string[] = [];
 
     if (targetType === 'global_all') {
@@ -385,6 +389,7 @@ export default async function handler(req: ReqLike, res: ResLike) {
           accessToken,
           topic,
           channelId: notificationChannelId,
+          accentColor,
           title,
           body: messageBody,
           priority,
@@ -399,6 +404,7 @@ export default async function handler(req: ReqLike, res: ResLike) {
 
     const sentCount = results.filter((r) => r.ok).length;
     const failedCount = results.length - sentCount;
+    const firstError = results.find((r) => !r.ok)?.error;
 
     return res.status(200).json({
       pushed: sentCount > 0,
@@ -407,6 +413,7 @@ export default async function handler(req: ReqLike, res: ResLike) {
       topicsCount: topics.length,
       sentCount,
       failedCount,
+      ...(firstError ? { error: `رفض FCM الإرسال: ${firstError.slice(0, 140)}` } : {}),
     });
   } catch (err: unknown) {
     console.warn('[notifications/send] error:', err instanceof Error ? err.name : 'UnknownError');

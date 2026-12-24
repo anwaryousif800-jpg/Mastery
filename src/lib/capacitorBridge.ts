@@ -6,10 +6,12 @@ import { SplashScreen } from '@capacitor/splash-screen';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { PushNotifications } from '@capacitor/push-notifications';
 import { SocialLogin } from '@capgo/capacitor-social-login';
+import { CHANNEL_META, IS_BETA } from './channel';
 
 interface ItqanPrefsNativePlugin {
   ensureServiceRunning(): Promise<void>;
   checkNow(): Promise<void>;
+  isFcmConfigured(): Promise<{ configured?: boolean }>;
   getApiBaseUrl(): Promise<{ apiBaseUrl?: string }>;
   syncConfig(options: {
     apiBaseUrl?: string;
@@ -61,7 +63,7 @@ export async function initCapacitorShell(isDark: boolean) {
   if (!Capacitor.isNativePlatform()) return;
   try {
     await StatusBar.setStyle({ style: isDark ? Style.Dark : Style.Light });
-    await StatusBar.setBackgroundColor({ color: isDark ? '#070B14' : '#F1F5F9' });
+    await StatusBar.setBackgroundColor({ color: isDark ? (IS_BETA ? '#1E1B4B' : '#070B14') : '#F1F5F9' });
   } catch {
     // Ignore when status bar plugin is unavailable
   }
@@ -114,16 +116,24 @@ export function subscribeNativeBackButton(onBack: () => void): () => void {
   };
 }
 
+let pendingPermissionRequest: Promise<boolean> | null = null;
+
 export async function requestNotificationPermission(): Promise<boolean> {
   if (Capacitor.isNativePlatform()) {
-    try {
-      const current = await LocalNotifications.checkPermissions();
-      if (current.display === 'granted') return true;
-      const requested = await LocalNotifications.requestPermissions();
-      return requested.display === 'granted';
-    } catch {
-      return false;
-    }
+    if (pendingPermissionRequest) return pendingPermissionRequest;
+    pendingPermissionRequest = (async () => {
+      try {
+        const current = await LocalNotifications.checkPermissions();
+        if (current.display === 'granted') return true;
+        const requested = await LocalNotifications.requestPermissions();
+        return requested.display === 'granted';
+      } catch {
+        return false;
+      } finally {
+        pendingPermissionRequest = null;
+      }
+    })();
+    return pendingPermissionRequest;
   }
   if (typeof Notification !== 'undefined') {
     if (Notification.permission === 'granted') return true;
@@ -164,7 +174,11 @@ export function subscribePushNotificationAction(
 ): () => void {
   if (!Capacitor.isNativePlatform()) return () => {};
   let removed = false;
-  const listenerPromise = PushNotifications.addListener(
+  const channelId = options?.channelId || CHANNEL_META.notificationChannelId;
+  const channelName =
+    options?.channelName || (IS_BETA ? 'تحديثات وتنبيهات إتقان بروفا' : 'تحديثات وتنبيهات إتقان');
+
+  const actionListenerPromise = PushNotifications.addListener(
     'pushNotificationActionPerformed',
     (event) => {
       if (!removed) {
@@ -174,8 +188,33 @@ export function subscribePushNotificationAction(
     }
   ).catch(() => null);
 
-  const channelId = options?.channelId || 'itqan_updates';
-  const channelName = options?.channelName || 'تحديثات وتنبيهات إتقان';
+  // Android suppresses FCM notification banners when the app is in foreground;
+  // re-emit them as high-importance local alerts on the isolated app channel.
+  const receivedListenerPromise = PushNotifications.addListener(
+    'pushNotificationReceived',
+    (notification) => {
+      if (removed) return;
+      const data = (notification?.data || {}) as Record<string, unknown>;
+      const title = String(
+        notification?.title ||
+          data.title ||
+          (IS_BETA ? 'إشعار جديد من إتقان بروفا' : 'إشعار جديد من منصة إتقان')
+      );
+      const body = String(notification?.body || data.body || '');
+      if (!body && !title) return;
+      const seed = `${title}:${body}:${Date.now()}`;
+      const numericId = Math.abs(
+        seed.split('').reduce((acc, ch) => (acc * 31 + ch.charCodeAt(0)) | 0, 17)
+      );
+      scheduleLocalNotification({
+        id: numericId || 950001,
+        title,
+        body,
+        extra: data,
+        channelId,
+      }).catch(() => {});
+    }
+  ).catch(() => null);
 
   // Ensure high-importance notification channel exists and register for FCM push delivery
   PushNotifications.createChannel({
@@ -187,14 +226,24 @@ export function subscribePushNotificationAction(
     vibration: true,
   }).catch(() => {});
 
-  PushNotifications.checkPermissions()
-    .then(async (status) => {
-      let granted = status.receive === 'granted';
-      if (!granted && status.receive === 'prompt') {
-        const req = await PushNotifications.requestPermissions().catch(() => ({ receive: 'denied' }));
-        granted = req.receive === 'granted';
+  // Wait for a single shared permission flow so Local & Push never trigger colliding OS dialogs
+  requestNotificationPermission()
+    .then(async (allowed) => {
+      if (!allowed) {
+        const status = await PushNotifications.checkPermissions().catch(() => null);
+        if (status?.receive !== 'granted') return;
       }
-      if (granted) {
+      // CRITICAL: PushNotifications.register() calls FirebaseMessaging.getInstance()
+      // without a native try/catch, and Capacitor rethrows RuntimeException on the
+      // plugin thread — crashing the app instantly when google-services.json is absent.
+      let fcmReady = false;
+      try {
+        const check = await ItqanPrefs.isFcmConfigured();
+        fcmReady = Boolean(check?.configured);
+      } catch {
+        fcmReady = false;
+      }
+      if (fcmReady && !removed) {
         await PushNotifications.register().catch(() => {});
       }
     })
@@ -202,11 +251,12 @@ export function subscribePushNotificationAction(
 
   return () => {
     removed = true;
-    listenerPromise.then((handle) => handle?.remove()).catch(() => {});
+    actionListenerPromise.then((handle) => handle?.remove()).catch(() => {});
+    receivedListenerPromise.then((handle) => handle?.remove()).catch(() => {});
   };
 }
 
-let updateChannelCreated = false;
+const createdLocalChannels = new Set<string>();
 
 export async function scheduleLocalNotification(params: {
   id: number;
@@ -220,18 +270,18 @@ export async function scheduleLocalNotification(params: {
     try {
       const allowed = await requestNotificationPermission();
       if (!allowed) return false;
-      const targetChannel = params.channelId || 'itqan_updates';
-      if (!updateChannelCreated) {
+      const targetChannel = params.channelId || CHANNEL_META.notificationChannelId;
+      if (!createdLocalChannels.has(targetChannel)) {
         try {
           await LocalNotifications.createChannel({
             id: targetChannel,
-            name: 'تحديثات وتنبيهات إتقان',
+            name: IS_BETA ? 'تحديثات وتنبيهات إتقان بروفا' : 'تحديثات وتنبيهات إتقان',
             description: 'إشعارات التحديث التلقائي للتطبيق والتنبيهات الهامة',
             importance: 5,
             visibility: 1,
             vibration: true,
           });
-          updateChannelCreated = true;
+          createdLocalChannels.add(targetChannel);
         } catch {
           // Ignore on platforms/versions where channel creation is unsupported
         }
@@ -447,7 +497,7 @@ export async function getInstalledAppVersion(): Promise<{
     return {
       versionCode: Number(import.meta.env.VITE_APP_VERSION_CODE || 1),
       versionName: String(import.meta.env.VITE_APP_VERSION_NAME || '1.0.0'),
-      appId: 'com.itqan.exams',
+      appId: CHANNEL_META.appId,
       isNative: false,
     };
   }
@@ -457,14 +507,14 @@ export async function getInstalledAppVersion(): Promise<{
     return {
       versionCode: Number.isFinite(numericBuild) && numericBuild > 0 ? numericBuild : 1,
       versionName: info.version || '1.0.0',
-      appId: info.id || 'com.itqan.exams',
+      appId: info.id || CHANNEL_META.appId,
       isNative: true,
     };
   } catch {
     return {
       versionCode: Number(import.meta.env.VITE_APP_VERSION_CODE || 1),
       versionName: String(import.meta.env.VITE_APP_VERSION_NAME || '1.0.0'),
-      appId: 'com.itqan.exams',
+      appId: CHANNEL_META.appId,
       isNative: true,
     };
   }

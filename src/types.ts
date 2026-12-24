@@ -165,6 +165,22 @@ export interface AppRelease {
   updatedAt?: string;
 }
 
+export interface Announcement {
+  id: string;
+  title: string;
+  body: string;
+  priority: 'normal' | 'important' | 'urgent';
+  type: 'info' | 'warning' | 'update';
+  channel: 'production' | 'beta';
+  target: 'all' | 'updates' | 'teachers' | 'students';
+  actionUrl?: string;
+  actionLabel?: string;
+  senderName: string;
+  senderEmail: string;
+  createdByUid: string;
+  createdAt: string;
+}
+
 export interface ProctorEvaluationResult {
   action: 'allow_call_grace' | 'warn' | 'disqualify';
   severity: 'low' | 'medium' | 'high';

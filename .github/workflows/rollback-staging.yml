@@ -25,8 +25,8 @@ jobs:
         env:
           TARGET_TAG: ${{ inputs.targetTag }}
         run: |
-          if [[ "$TARGET_TAG" != staging-* ]]; then
-            echo "Error: targetTag must start with 'staging-' to prevent accidentally rolling back production."
+          if [[ "$TARGET_TAG" != beta-* ]] && [[ "$TARGET_TAG" != staging-* ]]; then
+            echo "Error: targetTag must start with 'beta-' or 'staging-' to prevent accidentally rolling back production."
             exit 1
           fi
 
@@ -56,7 +56,7 @@ jobs:
             NEXT_CODE=$((${{ github.run_number }} + 1000))
           fi
           CLEAN_SOURCE=$(echo "$TARGET_TAG" | sed 's/[^a-zA-Z0-9._-]/-/g')
-          RELEASE_TAG="staging-rollback-${NEXT_CODE}"
+          RELEASE_TAG="beta-rollback-${NEXT_CODE}"
           VERSION_NAME="1.0.0-rb${NEXT_CODE}"
           echo "version_code=$NEXT_CODE" >> "$GITHUB_OUTPUT"
           echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
@@ -78,14 +78,28 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Restore optional staging google-services.json
+      - name: Restore optional beta google-services.json
         env:
+          STAGING_GOOGLE_SERVICES_RAW: ${{ secrets.ANDROID_STAGING_GOOGLE_SERVICES_JSON }}
+          PROD_GOOGLE_SERVICES_RAW: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON }}
           STAGING_GOOGLE_SERVICES_B64: ${{ secrets.ANDROID_STAGING_GOOGLE_SERVICES_JSON_BASE64 }}
           PROD_GOOGLE_SERVICES_B64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
-          SELECTED="${STAGING_GOOGLE_SERVICES_B64:-$PROD_GOOGLE_SERVICES_B64}"
-          if [ -n "$SELECTED" ]; then
-            echo "$SELECTED" | base64 -d > android/app/google-services.json
+          if [ -n "$STAGING_GOOGLE_SERVICES_RAW" ]; then
+            printf '%s' "$STAGING_GOOGLE_SERVICES_RAW" > android/app/google-services.json
+          elif [ -n "$STAGING_GOOGLE_SERVICES_B64" ]; then
+            printf '%s' "$STAGING_GOOGLE_SERVICES_B64" | base64 -d > android/app/google-services.json
+          elif [ -n "$PROD_GOOGLE_SERVICES_RAW" ]; then
+            printf '%s' "$PROD_GOOGLE_SERVICES_RAW" > android/app/google-services.json
+          elif [ -n "$PROD_GOOGLE_SERVICES_B64" ]; then
+            printf '%s' "$PROD_GOOGLE_SERVICES_B64" | base64 -d > android/app/google-services.json
+          fi
+          if [ -f android/app/google-services.json ]; then
+            HAS_MATCH=$(node -e "const fs=require('fs');try{const j=JSON.parse(fs.readFileSync('android/app/google-services.json','utf8'));console.log((j.client||[]).some(c=>c?.client_info?.android_client_info?.package_name==='com.itqan.exams.beta')?'yes':'no')}catch{console.log('invalid')}")
+            if [ "$HAS_MATCH" != "yes" ]; then
+              echo "::warning::google-services.json does not contain com.itqan.exams.beta (status=$HAS_MATCH); removing it."
+              rm -f android/app/google-services.json
+            fi
           fi
 
       - name: Build isolated staging web assets & sync Capacitor
@@ -103,11 +117,7 @@ jobs:
           VITE_FIREBASE_DATABASE_ID: ${{ vars.STAGING_FIREBASE_DATABASE_ID }}
           VITE_FIREBASE_OAUTH_CLIENT_ID: ${{ vars.STAGING_FIREBASE_OAUTH_CLIENT_ID }}
         run: |
-          npm run cap:sync:staging
-          sed -i 's|<string name="app_name">.*</string>|<string name="app_name">إتقان (تجريبي)</string>|' android/app/src/main/res/values/strings.xml
-          sed -i 's|<string name="title_activity_main">.*</string>|<string name="title_activity_main">إتقان (تجريبي)</string>|' android/app/src/main/res/values/strings.xml
-          sed -i 's|<string name="package_name">.*</string>|<string name="package_name">com.itqan.exams.staging</string>|' android/app/src/main/res/values/strings.xml
-          sed -i 's|<string name="custom_url_scheme">.*</string>|<string name="custom_url_scheme">com.itqan.exams.staging</string>|' android/app/src/main/res/values/strings.xml
+          ITQAN_APP_CHANNEL=beta VITE_APP_CHANNEL=beta npm run cap:sync:beta
           if [ -n "${VITE_API_BASE_URL:-}" ]; then
             SAFE_API=$(printf '%s' "$VITE_API_BASE_URL" | sed 's|/|\\/|g')
             sed -i "s|<string name=\"itqan_api_base_url\">.*</string>|<string name=\"itqan_api_base_url\">${SAFE_API}</string>|" android/app/src/main/res/values/strings.xml
@@ -128,25 +138,14 @@ jobs:
           STAGING_KS_PASS: ${{ secrets.ANDROID_STAGING_KEYSTORE_PASSWORD }}
           STAGING_KEY_ALIAS: ${{ secrets.ANDROID_STAGING_KEY_ALIAS }}
           STAGING_KEY_PASS: ${{ secrets.ANDROID_STAGING_KEY_PASSWORD }}
-          PROD_KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          PROD_KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          PROD_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          PROD_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ -n "$STAGING_KS_B64" ] && [ -n "$STAGING_KS_PASS" ] && [ -n "$STAGING_KEY_ALIAS" ] && [ -n "$STAGING_KEY_PASS" ]; then
-            KS_B64="$STAGING_KS_B64"; KS_PASS="$STAGING_KS_PASS"; KEY_ALIAS="$STAGING_KEY_ALIAS"; KEY_PASS="$STAGING_KEY_PASS"
-          elif [ -n "$PROD_KS_B64" ] && [ -n "$PROD_KS_PASS" ] && [ -n "$PROD_KEY_ALIAS" ] && [ -n "$PROD_KEY_PASS" ]; then
-            KS_B64="$PROD_KS_B64"; KS_PASS="$PROD_KS_PASS"; KEY_ALIAS="$PROD_KEY_ALIAS"; KEY_PASS="$PROD_KEY_PASS"
-          else
-            KS_B64=""
-          fi
-          if [ -n "$KS_B64" ]; then
-            echo "$KS_B64" | base64 -d > android/app/itqan-release.jks
-            cat > android/key.properties <<EOF
-          storeFile=itqan-release.jks
-          storePassword=$KS_PASS
-          keyAlias=$KEY_ALIAS
-          keyPassword=$KEY_PASS
+            echo "$STAGING_KS_B64" | base64 -d > android/app/itqan-beta.jks
+            cat > android/beta-key.properties <<EOF
+          storeFile=itqan-beta.jks
+          storePassword=$STAGING_KS_PASS
+          keyAlias=$STAGING_KEY_ALIAS
+          keyPassword=$STAGING_KEY_PASS
           EOF
           elif [ -f "android/app/staging-debug.p12" ]; then
             echo "Using permanent fixed staging debug keystore: android/app/staging-debug.p12"
@@ -165,8 +164,8 @@ jobs:
           APP_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
         run: |
           chmod +x android/gradlew
-          (cd android && ./gradlew assembleDebug -PappId="com.itqan.exams.staging" -PappVersionCode="$APP_VERSION_CODE" -PappVersionName="$APP_VERSION_NAME" --no-daemon)
-          OUT_APK="itqan-staging-rollback-v${APP_VERSION_NAME}-${APP_VERSION_CODE}.apk"
+          (cd android && ./gradlew assembleDebug -PappChannel="beta" -PappId="com.itqan.exams.beta" -PappVersionCode="$APP_VERSION_CODE" -PappVersionName="$APP_VERSION_NAME" --no-daemon)
+          OUT_APK="itqan-beta-rollback-v${APP_VERSION_NAME}-${APP_VERSION_CODE}.apk"
           cp android/app/build/outputs/apk/debug/app-debug.apk "$OUT_APK"
           APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n1 || true)
           if [ -n "$APKSIGNER" ]; then
@@ -176,7 +175,7 @@ jobs:
 
       - name: Clean temporary secrets
         if: always()
-        run: rm -f android/app/itqan-release.jks android/key.properties android/app/google-services.json
+        run: rm -f android/app/itqan-beta.jks android/beta-key.properties android/app/google-services.json
 
       - name: Publish rollback prerelease to GitHub Releases
         uses: softprops/action-gh-release@v2
@@ -188,23 +187,39 @@ jobs:
           make_latest: false
           files: ${{ env.APK_FILE }}
 
-      - name: Send FCM rollback push to staging phones
+      - name: Send FCM rollback push to beta phones
         env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
           API_BASE: ${{ vars.VITE_API_BASE_URL_STAGING }}
-          FCM_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_STAGING_SERVICE_ACCOUNT_JSON }}
-          FCM_TOPIC: itqan_updates_staging
-          FCM_TITLE: "تحديث تراجع لنسخة البروفا (#${{ steps.meta.outputs.version_code }})"
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_STAGING_SERVICE_ACCOUNT_JSON || secrets.FIREBASE_SERVICE_ACCOUNT_JSON || secrets.FCM_SERVICE_ACCOUNT_JSON }}
+          FCM_TOPIC: itqan_beta_updates
+          FCM_TITLE: "تحديث تراجع لنسخة إتقان بروفا (#${{ steps.meta.outputs.version_code }})"
           FCM_BODY: ${{ inputs.releaseNotes }}
           FCM_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
           FCM_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
         run: |
-          if [ -z "$FCM_SERVICE_ACCOUNT_JSON" ] || [ -z "$API_BASE" ]; then
-            echo "Skipping FCM push (configure FIREBASE_STAGING_SERVICE_ACCOUNT_JSON and VITE_API_BASE_URL_STAGING)."
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT_JSON" ]; then
+            echo "Skipping FCM push; FIREBASE_SERVICE_ACCOUNT_JSON is not configured."
             exit 0
           fi
-          LATEST_JSON=$(curl -sf "${API_BASE%/}/api/app-update/latest?channel=staging" || true)
-          ASSET_PATH=$(node -e "try{const d=JSON.parse(process.argv[1]);console.log(d.downloadUrl||'')}catch{}" "$LATEST_JSON")
-          if [ -n "$ASSET_PATH" ]; then
-            export FCM_DOWNLOAD_URL="${API_BASE%/}${ASSET_PATH}"
+          DIRECT_APK_URL=$(gh api "repos/${REPO}/releases/tags/${RELEASE_TAG}" --jq '.assets[] | select(.name | ascii_downcase | endswith(".apk")) | .browser_download_url' 2>/dev/null | head -n1 || true)
+          if [ -z "$DIRECT_APK_URL" ] && [ -n "${APK_FILE:-}" ]; then
+            DIRECT_APK_URL="https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${APK_FILE}"
+          fi
+          FINAL_DOWNLOAD_URL=""
+          if [ -n "$API_BASE" ]; then
+            LATEST_JSON=$(curl -sf "${API_BASE%/}/api/app-update/latest?channel=beta" || true)
+            ASSET_PATH=$(node -e "try{const d=JSON.parse(process.argv[1]);console.log(d.downloadUrl||'')}catch{}" "$LATEST_JSON")
+            if [ -n "$ASSET_PATH" ]; then
+              FINAL_DOWNLOAD_URL="${API_BASE%/}${ASSET_PATH}"
+            fi
+          fi
+          if [ -z "$FINAL_DOWNLOAD_URL" ]; then
+            FINAL_DOWNLOAD_URL="$DIRECT_APK_URL"
+          fi
+          if [ -n "$FINAL_DOWNLOAD_URL" ]; then
+            export FCM_DOWNLOAD_URL="$FINAL_DOWNLOAD_URL"
             node _main_helpers/scripts/send-release-push.mjs
           fi

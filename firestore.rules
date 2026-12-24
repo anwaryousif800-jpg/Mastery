@@ -319,6 +319,29 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidAnnouncement(data) {
+      return data.keys().hasAll([
+          'title', 'body', 'priority', 'type', 'channel', 'target',
+          'senderName', 'senderEmail', 'createdByUid', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'body', 'priority', 'type', 'channel', 'target',
+          'actionUrl', 'actionLabel', 'senderName', 'senderEmail', 'createdByUid', 'createdAt'
+        ])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 1500
+        && data.priority in ['normal', 'important', 'urgent']
+        && data.type in ['info', 'warning', 'update']
+        && data.channel in ['production', 'beta']
+        && data.target in ['all', 'updates', 'teachers', 'students']
+        && (!('actionUrl' in data) || (data.actionUrl is string && data.actionUrl.size() <= 500 && data.actionUrl.matches('^https://.*')))
+        && (!('actionLabel' in data) || (data.actionLabel is string && data.actionLabel.size() <= 80))
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 120
+        && data.senderEmail is string && data.senderEmail.size() >= 3 && data.senderEmail.size() <= 200
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp;
+    }
+
     // ====================
     // Collection Rules
     // ====================
@@ -706,6 +729,20 @@ service cloud.firestore {
         && incoming().updatedByUid == request.auth.uid
         && incoming().updatedAt == request.time;
       allow delete: if isAdmin() && platform == 'android';
+    }
+
+    match /announcements/{announcementId} {
+      allow get: if isValidId(announcementId) && existing().channel == 'production';
+      allow list: if existing().channel == 'production';
+      allow create: if isRootAdmin()
+        && isValidId(announcementId)
+        && isValidAnnouncement(incoming())
+        && incoming().channel == 'production'
+        && incoming().createdByUid == request.auth.uid
+        && incoming().senderEmail.lower() == request.auth.token.email.lower()
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isRootAdmin() && isValidId(announcementId);
     }
     // ======================================
     // BETA (PROVA) CHANNEL — ISOLATED RULES
@@ -1136,6 +1173,20 @@ service cloud.firestore {
         && incoming().updatedByUid == request.auth.uid
         && incoming().updatedAt == request.time;
       allow delete: if isBetaAdmin() && platform == 'android';
+    }
+
+    match /beta_announcements/{announcementId} {
+      allow get: if isValidId(announcementId) && existing().channel == 'beta';
+      allow list: if existing().channel == 'beta';
+      allow create: if isRootAdmin()
+        && isValidId(announcementId)
+        && isValidAnnouncement(incoming())
+        && incoming().channel == 'beta'
+        && incoming().createdByUid == request.auth.uid
+        && incoming().senderEmail.lower() == request.auth.token.email.lower()
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isRootAdmin() && isValidId(announcementId);
     }
   }
 }

@@ -1,10 +1,9 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">إتقان</string>
-    <string name="title_activity_main">إتقان</string>
-    <string name="package_name">com.itqan.exams</string>
-    <string name="custom_url_scheme">com.itqan.exams</string>
+    <!-- Channel-specific strings (app_name, title_activity_main, package_name,
+         custom_url_scheme, default_notification_channel_id) are generated in
+         android/app/build.gradle via resValue so production (إتقان) and beta
+         (إتقان بروفا) can never accidentally collide or share identity. -->
     <string name="itqan_api_base_url">https://mastery-steel.vercel.app</string>
     <string name="itqan_github_releases_repo">anwaryousif800-jpg/Mastery</string>
-    <string name="default_notification_channel_id">itqan_updates</string>
 </resources>

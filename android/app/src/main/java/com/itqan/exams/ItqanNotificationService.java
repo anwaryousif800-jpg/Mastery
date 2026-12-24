@@ -45,7 +45,8 @@ import org.json.JSONObject;
 public class ItqanNotificationService extends Service {
     private static final String TAG = "ItqanNotifService";
     public static final String PREFS_NAME = "itqan_notif_prefs";
-    public static final String STATUS_CHANNEL_ID = "itqan_service_status";
+    public static final String PROD_STATUS_CHANNEL_ID = "itqan_service_status";
+    public static final String BETA_STATUS_CHANNEL_ID = "itqan_beta_service_status";
     public static final String PROD_UPDATES_CHANNEL_ID = "itqan_updates";
     public static final String BETA_UPDATES_CHANNEL_ID = "itqan_beta_updates";
     private static final int STATUS_NOTIFICATION_ID = 77001;
@@ -53,6 +54,10 @@ public class ItqanNotificationService extends Service {
     private boolean isBetaBuild() {
         String pkg = getPackageName();
         return pkg.endsWith(".beta") || pkg.endsWith(".staging");
+    }
+
+    private String getStatusChannelId() {
+        return isBetaBuild() ? BETA_STATUS_CHANNEL_ID : PROD_STATUS_CHANNEL_ID;
     }
 
     private String getUpdatesChannelId() {
@@ -75,14 +80,20 @@ public class ItqanNotificationService extends Service {
         super.onCreate();
         serviceCreatedAtMs = System.currentTimeMillis();
         ensureChannels();
-        startInForegroundSafely();
+        if (!startInForegroundSafely()) {
+            stopSelf();
+            return;
+        }
         startPollingLoop();
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         ensureChannels();
-        startInForegroundSafely();
+        if (!startInForegroundSafely()) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         if (scheduler == null || scheduler.isShutdown()) {
             startPollingLoop();
         }
@@ -95,11 +106,15 @@ public class ItqanNotificationService extends Service {
     @Override
     public void onTaskRemoved(Intent rootIntent) {
         super.onTaskRemoved(rootIntent);
+        // Android 12+ (API 31+) restricts starting foreground services from background/task removal.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            return;
+        }
         try {
             Intent restartIntent = new Intent(getApplicationContext(), ItqanNotificationService.class);
             androidx.core.content.ContextCompat.startForegroundService(getApplicationContext(), restartIntent);
         } catch (Throwable ignored) {
-            // Best-effort restart when task is swiped from Recents
+            // Best-effort restart on older Android versions
         }
     }
 
@@ -126,33 +141,37 @@ public class ItqanNotificationService extends Service {
 
     private void ensureChannels() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
-        NotificationManager manager = getSystemService(NotificationManager.class);
-        if (manager == null) return;
+        try {
+            NotificationManager manager = getSystemService(NotificationManager.class);
+            if (manager == null) return;
 
-        NotificationChannel statusChannel = new NotificationChannel(
-            STATUS_CHANNEL_ID,
-            "حالة استقبال الإشعارات",
-            NotificationManager.IMPORTANCE_LOW
-        );
-        statusChannel.setDescription("إشعار ثابت لضمان وصول التحديثات والتنبيهات الفورية في الخلفية");
-        statusChannel.setShowBadge(false);
-        statusChannel.setSound(null, null);
-        statusChannel.enableVibration(false);
-        manager.createNotificationChannel(statusChannel);
+            NotificationChannel statusChannel = new NotificationChannel(
+                getStatusChannelId(),
+                isBetaBuild() ? "حالة إشعارات إتقان بروفا" : "حالة استقبال الإشعارات",
+                NotificationManager.IMPORTANCE_LOW
+            );
+            statusChannel.setDescription("إشعار ثابت لضمان وصول التحديثات والتنبيهات الفورية في الخلفية");
+            statusChannel.setShowBadge(false);
+            statusChannel.setSound(null, null);
+            statusChannel.enableVibration(false);
+            manager.createNotificationChannel(statusChannel);
 
-        NotificationChannel updatesChannel = new NotificationChannel(
-            getUpdatesChannelId(),
-            isBetaBuild() ? "تحديثات وتنبيهات إتقان بروفا" : "تحديثات وتنبيهات إتقان",
-            NotificationManager.IMPORTANCE_HIGH
-        );
-        updatesChannel.setDescription("إشعارات التحديث التلقائي للتطبيق وإشعارات المعلمين والإدارة");
-        updatesChannel.enableVibration(true);
-        updatesChannel.setShowBadge(true);
-        updatesChannel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
-        manager.createNotificationChannel(updatesChannel);
+            NotificationChannel updatesChannel = new NotificationChannel(
+                getUpdatesChannelId(),
+                isBetaBuild() ? "تحديثات وتنبيهات إتقان بروفا" : "تحديثات وتنبيهات إتقان",
+                NotificationManager.IMPORTANCE_HIGH
+            );
+            updatesChannel.setDescription("إشعارات التحديث التلقائي للتطبيق وإشعارات المعلمين والإدارة");
+            updatesChannel.enableVibration(true);
+            updatesChannel.setShowBadge(true);
+            updatesChannel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+            manager.createNotificationChannel(updatesChannel);
+        } catch (Throwable t) {
+            Log.w(TAG, "Could not create notification channels: " + t.getMessage());
+        }
     }
 
-    private void startInForegroundSafely() {
+    private boolean startInForegroundSafely() {
         try {
             Notification notification = buildStatusNotification();
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -164,8 +183,10 @@ public class ItqanNotificationService extends Service {
             } else {
                 startForeground(STATUS_NOTIFICATION_ID, notification);
             }
+            return true;
         } catch (Throwable t) {
             Log.w(TAG, "Could not start foreground notification: " + t.getMessage());
+            return false;
         }
     }
 
@@ -182,8 +203,10 @@ public class ItqanNotificationService extends Service {
         boolean isBeta = isBetaBuild();
         String title = isBeta ? "إتقان بروفا" : "إتقان";
 
-        return new NotificationCompat.Builder(this, STATUS_CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
+        int accentColor = isBeta ? 0xFFF59E0B : 0xFF0284C7;
+        return new NotificationCompat.Builder(this, getStatusChannelId())
+            .setSmallIcon(R.drawable.ic_stat_itqan)
+            .setColor(accentColor)
             .setContentTitle(title)
             .setContentText("استقبال الإشعارات الفورية مفعّل")
             .setContentIntent(pendingIntent)
@@ -419,8 +442,10 @@ public class ItqanNotificationService extends Service {
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
+        int accentColor = isBetaBuild() ? 0xFFF59E0B : 0xFF0284C7;
         Notification notification = new NotificationCompat.Builder(this, getUpdatesChannelId())
-            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setSmallIcon(R.drawable.ic_stat_itqan)
+            .setColor(accentColor)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
@@ -636,7 +661,8 @@ public class ItqanNotificationService extends Service {
                 }
 
                 if (shouldNotify) {
-                    String title = readStringField(fields, "title", "إشعار جديد من منصة إتقان");
+                    String defaultTitle = isBetaBuild() ? "إشعار جديد من إتقان بروفا" : "إشعار جديد من منصة إتقان";
+                    String title = readStringField(fields, "title", defaultTitle);
                     String body = readStringField(fields, "body", "");
                     int notifId = (docId.hashCode() & 0x7fffffff);
                     if (notifId == 0 || notifId == STATUS_NOTIFICATION_ID) notifId += 1;
@@ -730,8 +756,10 @@ public class ItqanNotificationService extends Service {
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
+        int accentColor = isBetaBuild() ? 0xFFF59E0B : 0xFF0284C7;
         Notification notification = new NotificationCompat.Builder(this, getUpdatesChannelId())
-            .setSmallIcon(android.R.drawable.ic_popup_reminder)
+            .setSmallIcon(R.drawable.ic_stat_itqan)
+            .setColor(accentColor)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
