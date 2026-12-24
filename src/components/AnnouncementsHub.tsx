@@ -321,7 +321,7 @@ export function AnnouncementsInboxButton() {
           setOpen(true);
         }}
         aria-label="صندوق الإشعارات والإعلانات"
-        className="relative min-h-[40px] min-w-[40px] rounded-xl glass-surface flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-sky-600 dark:hover:text-sky-400 transition-colors"
+        className="relative h-9 w-9 sm:h-10 sm:w-10 shrink-0 rounded-xl glass-surface flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-sky-600 dark:hover:text-sky-400 transition-colors"
       >
         <Bell className="w-4 h-4" />
         {unreadCount > 0 && (

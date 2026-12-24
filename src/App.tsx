@@ -226,10 +226,10 @@ function AppShell() {
         : 'دخول الطالب';
 
   return (
-    <div className="min-h-screen ambient-canvas rtl flex flex-col pb-20 md:pb-0" dir="rtl">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip ambient-canvas rtl flex flex-col pb-20 md:pb-0" dir="rtl">
       {!isExamView && (
-        <header className="sticky top-0 z-50 border-b border-slate-200/70 dark:border-white/[0.10] bg-white/70 dark:bg-[#070B14]/75 backdrop-blur-xl">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+        <header className="sticky top-0 z-50 w-full border-b border-slate-200/70 dark:border-white/[0.10] bg-white/70 dark:bg-[#070B14]/75 backdrop-blur-xl">
+          <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-6 min-w-0">
             <div
               onClick={handleSecretLogoTap}
               role="button"
@@ -238,17 +238,20 @@ function AppShell() {
                 if (e.key === 'Enter') navigate('/');
               }}
               onDoubleClick={() => navigate('/')}
-              className="text-xl font-extrabold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 flex items-center gap-2.5 select-none cursor-pointer"
+              className="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900 dark:text-white whitespace-nowrap min-w-0 shrink flex items-center gap-2 sm:gap-2.5 select-none cursor-pointer"
             >
-              <span className="w-9 h-9 rounded-xl bg-sky-600 text-white flex items-center justify-center shadow-sm shadow-sky-600/30">
+              <span className="w-9 h-9 shrink-0 rounded-xl bg-sky-600 text-white flex items-center justify-center shadow-sm shadow-sky-600/30">
                 <GraduationCap className="w-5 h-5" />
               </span>
-              <span>إتقان</span>
-              {IS_BETA && (
-                <span className="px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-500/40 text-amber-600 dark:text-amber-300 text-[11px] font-bold tracking-wide leading-none">
-                  بروفا · BETA
-                </span>
-              )}
+              <div className="flex flex-col sm:flex-row sm:items-center sm:gap-2 leading-tight min-w-0">
+                <span>إتقان</span>
+                {IS_BETA && (
+                  <span className="w-fit px-1.5 sm:px-2 py-[2px] sm:py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-600 dark:text-amber-300 text-[9px] sm:text-[11px] font-bold tracking-wide leading-none whitespace-nowrap">
+                    <span className="sm:hidden">BETA</span>
+                    <span className="hidden sm:inline">بروفا · BETA</span>
+                  </span>
+                )}
+              </div>
             </div>
 
             <nav className="hidden md:flex items-center gap-6 text-sm font-semibold text-slate-600 dark:text-slate-300">
@@ -286,19 +289,19 @@ function AppShell() {
               )}
             </nav>
 
-            <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
               <AnnouncementsInboxButton />
               <button
                 type="button"
                 onClick={() => setIsDark((prev) => !prev)}
                 aria-label="تبديل المظهر"
-                className="min-h-[40px] min-w-[40px] rounded-xl glass-surface flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-sky-600 dark:hover:text-sky-400 transition-colors"
+                className="h-9 w-9 sm:h-10 sm:w-10 shrink-0 rounded-xl glass-surface flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-sky-600 dark:hover:text-sky-400 transition-colors"
               >
                 {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
               </button>
               <Link
                 to={primaryActionPath}
-                className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0 max-w-[160px] truncate"
+                className="px-2.5 sm:px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 max-w-[108px] sm:max-w-[160px] truncate"
               >
                 {primaryActionLabel}
               </Link>
@@ -309,7 +312,7 @@ function AppShell() {
 
       {!isExamView && <TopAnnouncementBanner />}
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 md:py-10">
+      <main className="flex-1 max-w-7xl w-full min-w-0 mx-auto px-3.5 sm:px-6 py-5 md:py-10">
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/teacher/login" element={<TeacherLogin />} />
