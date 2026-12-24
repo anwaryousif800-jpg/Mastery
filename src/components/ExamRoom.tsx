@@ -3,8 +3,12 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import {
   getChannelSessionItem,
+  getChannelStorageItem,
   removeChannelSessionItem,
+  removeChannelStorageItem,
   setChannelSessionItem,
+  setChannelStorageItem,
+  storageKey,
 } from '../lib/channel';
 import { auth } from '../lib/firebase';
 import { resolveApiUrl } from '../lib/api';
@@ -27,6 +31,8 @@ import {
   appendWarningHistory,
   computeStaggeredEntryDelay,
   evaluateProctorPolicy,
+  ProctorClassification,
+  ProctorDeviceSignals,
   ProctorEventType,
 } from '../lib/proctoring';
 import { MediaProctorResult, ProctorEvaluationResult, Quiz, QuizQuestion, StudentAnswer } from '../types';
@@ -40,15 +46,56 @@ import {
   Sparkles,
   Camera,
   Mic,
+  WifiOff,
+  BatteryWarning,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
 interface ActiveWarningModal {
   action: 'allow_call_grace' | 'warn';
+  classification?: ProctorClassification;
   message: string;
   reason: string;
   warningsUsed: number;
   maxWarnings: number;
+}
+
+interface PersistedExamGuard {
+  subId: string;
+  awayStartedAt: number | null;
+  awayReason?: ProctorEventType;
+  exitCount: number;
+  graceCount: number;
+  offlineBeforeExit: boolean;
+  wasOfflineDuringAway: boolean;
+  batteryLevelBefore: number | null;
+  batteryChargingBefore: boolean | null;
+  audioInterrupted: boolean;
+  lastHeartbeatAt: number;
+  answers: Record<string, string>;
+  examEndsAt: number | null;
+}
+
+interface BatteryManagerLike {
+  level: number;
+  charging: boolean;
+  addEventListener: (type: string, listener: () => void) => void;
+  removeEventListener: (type: string, listener: () => void) => void;
+}
+
+interface NavigatorWithDeviceHints extends Navigator {
+  getBattery?: () => Promise<BatteryManagerLike>;
+  connection?: {
+    effectiveType?: string;
+    rtt?: number;
+  };
+}
+
+function isExamLockEnabled(q: Quiz | null | undefined): boolean {
+  if (!q) return false;
+  return Boolean(
+    q.preventScreenshot || q.cameraMicProctoringEnabled || q.aiProctoringEnabled !== false
+  );
 }
 
 async function retryWithBackoff<T>(fn: () => Promise<T>, maxRetries = 3): Promise<T> {
@@ -95,22 +142,32 @@ export function ExamRoom() {
   const [proctorStatus, setProctorStatus] = useState<'idle' | 'checking' | 'ok' | 'error'>('idle');
   const [lastProctorCheckTime, setLastProctorCheckTime] = useState<string>('');
   const [proctorErrorText, setProctorErrorText] = useState<string>('');
+  const [isOnline, setIsOnline] = useState<boolean>(
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
 
   const isDisqualifiedRef = useRef(false);
   const isSubmittedRef = useRef(false);
-  const startTimeRef = useRef(Date.now());
+  const startTimeRef = useRef(0);
   const submissionIdRef = useRef<string | null>(null);
   const focusIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const heartbeatIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const warningsUsedRef = useRef(0);
   const warningHistoryRef = useRef('');
   const awayStartedAtRef = useRef<number | null>(null);
+  const awayReasonRef = useRef<ProctorEventType>('app_exit_return');
+  const lastEvaluatedAtRef = useRef(0);
+  const lastMultiTabAtRef = useRef(0);
   const handlingEventRef = useRef(false);
   const quizRef = useRef<Quiz | null>(null);
+  const answersRef = useRef<Record<string, string>>({});
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const micIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const snapshotIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const streamRecoveringRef = useRef(false);
+  const lastStreamRecoverAtRef = useRef(0);
   const loudStreakMsRef = useRef(0);
   const peakMicLevelRef = useRef(0);
   const lastMediaCheckAtRef = useRef(0);
@@ -119,6 +176,115 @@ export function ExamRoom() {
   const proctorNextRetryAtRef = useRef(0);
   const micLevelRef = useRef(0);
   const examEndsAtRef = useRef<number | null>(null);
+  const exitCountRef = useRef(0);
+  const graceCountRef = useRef(0);
+  const isOnlineRef = useRef<boolean>(typeof navigator !== 'undefined' ? navigator.onLine : true);
+  const lastOfflineAtRef = useRef<number>(0);
+  const offlineBeforeExitRef = useRef(false);
+  const wasOfflineDuringAwayRef = useRef(false);
+  const batteryLevelRef = useRef<number | null>(null);
+  const batteryChargingRef = useRef<boolean | null>(null);
+  const batteryLevelBeforeExitRef = useRef<number | null>(null);
+  const batteryChargingBeforeExitRef = useRef<boolean | null>(null);
+  const audioInterruptedRef = useRef(false);
+  const tabIdRef = useRef(`tab_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`);
+  const pendingExitEvalRef = useRef<{
+    eventType: ProctorEventType;
+    durationAwayMs: number;
+    signals: ProctorDeviceSignals;
+  } | null>(null);
+
+  const guardStorageKey = quizId ? `exam_guard_${quizId}` : '';
+  const tabPingStorageKey = quizId ? `exam_tab_ping_${quizId}` : '';
+
+  function readPersistedGuard(): PersistedExamGuard | null {
+    if (!guardStorageKey) return null;
+    try {
+      const raw = getChannelStorageItem(guardStorageKey);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as Partial<PersistedExamGuard>;
+      if (!parsed || typeof parsed.subId !== 'string') return null;
+      return {
+        subId: parsed.subId,
+        awayStartedAt: typeof parsed.awayStartedAt === 'number' ? parsed.awayStartedAt : null,
+        awayReason: parsed.awayReason,
+        exitCount: typeof parsed.exitCount === 'number' ? parsed.exitCount : 0,
+        graceCount: typeof parsed.graceCount === 'number' ? parsed.graceCount : 0,
+        offlineBeforeExit: Boolean(parsed.offlineBeforeExit),
+        wasOfflineDuringAway: Boolean(parsed.wasOfflineDuringAway),
+        batteryLevelBefore:
+          typeof parsed.batteryLevelBefore === 'number' ? parsed.batteryLevelBefore : null,
+        batteryChargingBefore:
+          typeof parsed.batteryChargingBefore === 'boolean' ? parsed.batteryChargingBefore : null,
+        audioInterrupted: Boolean(parsed.audioInterrupted),
+        lastHeartbeatAt:
+          typeof parsed.lastHeartbeatAt === 'number' ? parsed.lastHeartbeatAt : Date.now(),
+        answers:
+          parsed.answers && typeof parsed.answers === 'object' ? parsed.answers : {},
+        examEndsAt: typeof parsed.examEndsAt === 'number' ? parsed.examEndsAt : null,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  function persistGuardState(overrides: Partial<PersistedExamGuard> = {}) {
+    const subId = overrides.subId ?? submissionIdRef.current;
+    if (!guardStorageKey || !subId || isSubmittedRef.current || isDisqualifiedRef.current) return;
+    const payload: PersistedExamGuard = {
+      subId,
+      awayStartedAt:
+        overrides.awayStartedAt !== undefined ? overrides.awayStartedAt : awayStartedAtRef.current,
+      awayReason: overrides.awayReason ?? awayReasonRef.current,
+      exitCount: overrides.exitCount ?? exitCountRef.current,
+      graceCount: overrides.graceCount ?? graceCountRef.current,
+      offlineBeforeExit: overrides.offlineBeforeExit ?? offlineBeforeExitRef.current,
+      wasOfflineDuringAway: overrides.wasOfflineDuringAway ?? wasOfflineDuringAwayRef.current,
+      batteryLevelBefore:
+        overrides.batteryLevelBefore !== undefined
+          ? overrides.batteryLevelBefore
+          : batteryLevelBeforeExitRef.current ?? batteryLevelRef.current,
+      batteryChargingBefore:
+        overrides.batteryChargingBefore !== undefined
+          ? overrides.batteryChargingBefore
+          : batteryChargingBeforeExitRef.current ?? batteryChargingRef.current,
+      audioInterrupted: overrides.audioInterrupted ?? audioInterruptedRef.current,
+      lastHeartbeatAt: Date.now(),
+      answers: overrides.answers ?? answersRef.current,
+      examEndsAt: overrides.examEndsAt ?? examEndsAtRef.current,
+    };
+    try {
+      setChannelStorageItem(guardStorageKey, JSON.stringify(payload));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  function clearPersistedGuard() {
+    if (guardStorageKey) removeChannelStorageItem(guardStorageKey);
+  }
+
+  function collectDeviceSignals(extra: Partial<ProctorDeviceSignals> = {}): ProctorDeviceSignals {
+    const nav = typeof navigator !== 'undefined' ? (navigator as NavigatorWithDeviceHints) : undefined;
+    const conn = nav?.connection;
+    const wentOfflineRecently =
+      lastOfflineAtRef.current > 0 && Date.now() - lastOfflineAtRef.current <= 20_000;
+    return {
+      isOnline: isOnlineRef.current,
+      wasOfflineDuringAway: wasOfflineDuringAwayRef.current || wentOfflineRecently,
+      offlineBeforeExit: offlineBeforeExitRef.current || wentOfflineRecently,
+      connectionEffectiveType: conn?.effectiveType,
+      connectionRttMs: typeof conn?.rtt === 'number' ? conn.rtt : undefined,
+      batteryLevelBefore: batteryLevelBeforeExitRef.current ?? batteryLevelRef.current,
+      batteryLevelNow: batteryLevelRef.current,
+      batteryChargingBefore: batteryChargingBeforeExitRef.current ?? batteryChargingRef.current,
+      batteryChargingNow: batteryChargingRef.current,
+      audioInterrupted: audioInterruptedRef.current,
+      previousGraceCount: graceCountRef.current,
+      exitCount: exitCountRef.current,
+      ...extra,
+    };
+  }
 
   useEffect(() => {
     isDisqualifiedRef.current = isDisqualified;
@@ -128,6 +294,76 @@ export function ExamRoom() {
   useEffect(() => {
     quizRef.current = quiz;
   }, [quiz]);
+
+  useEffect(() => {
+    answersRef.current = answers;
+    if (submissionIdRef.current && !isSubmittedRef.current && !isDisqualifiedRef.current) {
+      persistGuardState({ answers });
+    }
+  }, [answers]);
+
+  // Monitor genuine network state + reset proctor backoff on reconnect
+  useEffect(() => {
+    const handleOnline = () => {
+      isOnlineRef.current = true;
+      setIsOnline(true);
+      proctorConsecutiveErrorsRef.current = 0;
+      proctorNextRetryAtRef.current = 0;
+      if (quizRef.current?.cameraMicProctoringEnabled && mediaStreamRef.current) {
+        void runMediaProctorCheck(false, undefined, true);
+      }
+    };
+    const handleOffline = () => {
+      isOnlineRef.current = false;
+      setIsOnline(false);
+      lastOfflineAtRef.current = Date.now();
+      if (awayStartedAtRef.current) {
+        wasOfflineDuringAwayRef.current = true;
+      } else {
+        offlineBeforeExitRef.current = true;
+      }
+      persistGuardState({
+        offlineBeforeExit: offlineBeforeExitRef.current,
+        wasOfflineDuringAway: wasOfflineDuringAwayRef.current,
+      });
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  // Monitor genuine Battery API when supported (Android WebView / Chrome)
+  useEffect(() => {
+    const nav = typeof navigator !== 'undefined' ? (navigator as NavigatorWithDeviceHints) : undefined;
+    if (!nav?.getBattery) return;
+    let mounted = true;
+    let batteryObj: BatteryManagerLike | null = null;
+    const syncBattery = () => {
+      if (!mounted || !batteryObj) return;
+      batteryLevelRef.current = Math.round(batteryObj.level * 100);
+      batteryChargingRef.current = Boolean(batteryObj.charging);
+    };
+    nav
+      .getBattery()
+      .then((b) => {
+        if (!mounted) return;
+        batteryObj = b;
+        syncBattery();
+        b.addEventListener('levelchange', syncBattery);
+        b.addEventListener('chargingchange', syncBattery);
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+      if (batteryObj) {
+        batteryObj.removeEventListener('levelchange', syncBattery);
+        batteryObj.removeEventListener('chargingchange', syncBattery);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!authReady) return;
@@ -181,6 +417,8 @@ export function ExamRoom() {
       if (latestSub) {
         // Only block if latest attempt itself is disqualified (if teacher granted extra chance / reset, allow entry!)
         if (latestSub.status === 'disqualified') {
+          clearPersistedGuard();
+          removeChannelSessionItem(`active_sub_${quizId}`);
           setIsDisqualified(true);
           isDisqualifiedRef.current = true;
           setDisqualificationReason(
@@ -192,13 +430,59 @@ export function ExamRoom() {
 
         if (latestSub.status === 'in_progress') {
           const activeSubId = getChannelSessionItem(`active_sub_${quizId}`);
-          if (activeSubId === latestSub.id) {
+          const savedGuard = readPersistedGuard();
+          const hasMatchingGuard = savedGuard?.subId === latestSub.id;
+          if (activeSubId === latestSub.id || hasMatchingGuard) {
             setSubmissionId(latestSub.id);
             submissionIdRef.current = latestSub.id;
+            setChannelSessionItem(`active_sub_${quizId}`, latestSub.id);
             const prevWarnings = latestSub.warningsCount || 0;
             warningsUsedRef.current = prevWarnings;
             setWarningsUsed(prevWarnings);
             warningHistoryRef.current = latestSub.warningHistory || '';
+
+            if (savedGuard) {
+              exitCountRef.current = savedGuard.exitCount;
+              graceCountRef.current = savedGuard.graceCount;
+              if (savedGuard.answers && Object.keys(savedGuard.answers).length > 0) {
+                setAnswers(savedGuard.answers);
+                answersRef.current = savedGuard.answers;
+              }
+              if (savedGuard.examEndsAt && savedGuard.examEndsAt > Date.now()) {
+                examEndsAtRef.current = savedGuard.examEndsAt;
+              }
+              // Student exited/reloaded/killed app (or battery died) and came back: evaluate strictly!
+              if (isExamLockEnabled(quizData)) {
+                const awayOrigin = savedGuard.awayStartedAt || savedGuard.lastHeartbeatAt;
+                const durationAwayMs = Math.max(0, Date.now() - awayOrigin);
+                if (savedGuard.awayStartedAt || durationAwayMs >= 4_000 || !activeSubId) {
+                  exitCountRef.current += 1;
+                  batteryLevelBeforeExitRef.current = savedGuard.batteryLevelBefore;
+                  batteryChargingBeforeExitRef.current = savedGuard.batteryChargingBefore;
+                  offlineBeforeExitRef.current = savedGuard.offlineBeforeExit;
+                  wasOfflineDuringAwayRef.current = savedGuard.wasOfflineDuringAway;
+                  audioInterruptedRef.current = savedGuard.audioInterrupted;
+                  pendingExitEvalRef.current = {
+                    eventType: savedGuard.awayReason || 'app_exit_return',
+                    durationAwayMs,
+                    signals: collectDeviceSignals({
+                      offlineBeforeExit: savedGuard.offlineBeforeExit,
+                      wasOfflineDuringAway: savedGuard.wasOfflineDuringAway,
+                      batteryLevelBefore: savedGuard.batteryLevelBefore,
+                      batteryChargingBefore: savedGuard.batteryChargingBefore,
+                      audioInterrupted: savedGuard.audioInterrupted,
+                      previousGraceCount: savedGuard.graceCount,
+                      exitCount: exitCountRef.current,
+                    }),
+                  };
+                  persistGuardState({
+                    subId: latestSub.id,
+                    awayStartedAt: null,
+                    exitCount: exitCountRef.current,
+                  });
+                }
+              }
+            }
           } else {
             const totalAttempts = submissions.filter((s) => s.status !== 'reset' && s.status !== 'archived').length;
             if (maxAllowed > 0 && totalAttempts >= maxAllowed + activeExtraGrants) {
@@ -208,6 +492,7 @@ export function ExamRoom() {
             }
           }
         } else if (latestSub.status === 'completed') {
+          clearPersistedGuard();
           if (maxAllowed > 0 && completedCount >= maxAllowed + activeExtraGrants) {
             setFinalScore(latestSub.score || 0);
             setIsSubmitted(true);
@@ -313,6 +598,13 @@ export function ExamRoom() {
     const byDuration = Date.now() + durationSecs * 1000;
     examEndsAtRef.current = !isNaN(windowEndMs) ? Math.min(byDuration, windowEndMs) : byDuration;
     setTimeLeft(Math.max(1, Math.ceil((examEndsAtRef.current - Date.now()) / 1000)));
+    persistGuardState({
+      subId: newSubId,
+      awayStartedAt: null,
+      exitCount: 0,
+      graceCount: 0,
+      examEndsAt: examEndsAtRef.current,
+    });
     setIsPreparing(false);
   }
 
@@ -326,11 +618,16 @@ export function ExamRoom() {
       snapshotIntervalRef.current = null;
     }
     if (audioCtxRef.current) {
+      audioCtxRef.current.onstatechange = null;
       audioCtxRef.current.close().catch(() => {});
       audioCtxRef.current = null;
     }
     if (mediaStreamRef.current) {
-      mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current.getTracks().forEach((t) => {
+        t.onended = null;
+        t.onmute = null;
+        t.stop();
+      });
       mediaStreamRef.current = null;
     }
     if (previewVideoRef.current) {
@@ -339,6 +636,145 @@ export function ExamRoom() {
     loudStreakMsRef.current = 0;
     setMediaReady(false);
     setMicLevel(0);
+  }
+
+  function attachAudioAnalyser(stream: MediaStream) {
+    if (micIntervalRef.current) {
+      clearInterval(micIntervalRef.current);
+      micIntervalRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      audioCtxRef.current = ctx;
+      ctx.onstatechange = () => {
+        if ((ctx.state as string) === 'interrupted') {
+          audioInterruptedRef.current = true;
+          persistGuardState({ audioInterrupted: true });
+        }
+      };
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+      const src = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      src.connect(analyser);
+      const buffer = new Uint8Array(analyser.frequencyBinCount);
+
+      micIntervalRef.current = setInterval(() => {
+        if (isSubmittedRef.current || isDisqualifiedRef.current) return;
+        if (ctx.state === 'suspended') {
+          ctx.resume().catch(() => {});
+        }
+        analyser.getByteTimeDomainData(buffer);
+        let sumSq = 0;
+        for (let i = 0; i < buffer.length; i++) {
+          const v = (buffer[i] - 128) / 128;
+          sumSq += v * v;
+        }
+        const rms = Math.sqrt(sumSq / buffer.length);
+        const scaled = Math.min(100, Math.round(rms * 380));
+        micLevelRef.current = scaled;
+        setMicLevel(scaled);
+
+        if (scaled >= 16) {
+          peakMicLevelRef.current = Math.max(peakMicLevelRef.current, scaled);
+          loudStreakMsRef.current += 250;
+          if (loudStreakMsRef.current >= 900) {
+            const peak = peakMicLevelRef.current;
+            loudStreakMsRef.current = 0;
+            peakMicLevelRef.current = 0;
+            void runMediaProctorCheck(true, peak);
+          }
+        } else {
+          loudStreakMsRef.current = Math.max(0, loudStreakMsRef.current - 150);
+          if (loudStreakMsRef.current === 0) peakMicLevelRef.current = 0;
+        }
+      }, 250);
+    } catch {
+      // Keep camera active even if Web Audio API analyser is unavailable
+    }
+  }
+
+  function attachStreamLifecycleListeners(stream: MediaStream) {
+    stream.getVideoTracks().forEach((track) => {
+      track.onended = () => {
+        if (!isSubmittedRef.current && !isDisqualifiedRef.current) {
+          void recoverMediaStream();
+        }
+      };
+    });
+    stream.getAudioTracks().forEach((track) => {
+      track.onmute = () => {
+        if (!isSubmittedRef.current && !isDisqualifiedRef.current) {
+          audioInterruptedRef.current = true;
+          persistGuardState({ audioInterrupted: true });
+        }
+      };
+      track.onended = () => {
+        if (!isSubmittedRef.current && !isDisqualifiedRef.current) {
+          audioInterruptedRef.current = true;
+          persistGuardState({ audioInterrupted: true });
+          void recoverMediaStream();
+        }
+      };
+    });
+  }
+
+  async function recoverMediaStream() {
+    if (!quizRef.current?.cameraMicProctoringEnabled) return;
+    if (isSubmittedRef.current || isDisqualifiedRef.current) return;
+    if (streamRecoveringRef.current) return;
+    if (Date.now() - lastStreamRecoverAtRef.current < 4_000) return;
+
+    streamRecoveringRef.current = true;
+    lastStreamRecoverAtRef.current = Date.now();
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+      const oldStream = mediaStreamRef.current;
+      const newStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 320 }, height: { ideal: 240 } },
+        audio: { echoCancellation: true, noiseSuppression: true },
+      });
+      if (oldStream) {
+        oldStream.getTracks().forEach((t) => {
+          t.onended = null;
+          t.onmute = null;
+          t.stop();
+        });
+      }
+      mediaStreamRef.current = newStream;
+      attachStreamLifecycleListeners(newStream);
+      attachAudioAnalyser(newStream);
+      if (previewVideoRef.current) {
+        previewVideoRef.current.srcObject = newStream;
+        await previewVideoRef.current.play().catch(() => {});
+      }
+      setMediaReady(true);
+      proctorConsecutiveErrorsRef.current = 0;
+      proctorNextRetryAtRef.current = 0;
+      void runMediaProctorCheck(false, undefined, true);
+    } catch {
+      // Will retry automatically on next tick / foreground
+    } finally {
+      streamRecoveringRef.current = false;
+    }
+  }
+
+  function ensureSnapshotLoopRunning() {
+    if (!quizRef.current?.cameraMicProctoringEnabled) return;
+    if (snapshotIntervalRef.current) return;
+    snapshotIntervalRef.current = setInterval(() => {
+      void runMediaProctorCheck(false);
+    }, 6_000);
   }
 
   async function requestCameraMicAndStart() {
@@ -354,69 +790,22 @@ export function ExamRoom() {
         audio: { echoCancellation: true, noiseSuppression: true },
       });
       mediaStreamRef.current = stream;
+      attachStreamLifecycleListeners(stream);
       setMediaReady(true);
       setMediaConsentRequired(false);
       setLoading(true);
-
-      // Attach local audio analyser (zero server cost while quiet)
-      try {
-        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        if (AudioCtx) {
-          const ctx = new AudioCtx();
-          audioCtxRef.current = ctx;
-          if (ctx.state === 'suspended') {
-            await ctx.resume().catch(() => {});
-          }
-          const src = ctx.createMediaStreamSource(stream);
-          const analyser = ctx.createAnalyser();
-          analyser.fftSize = 256;
-          src.connect(analyser);
-          const buffer = new Uint8Array(analyser.frequencyBinCount);
-
-          micIntervalRef.current = setInterval(() => {
-            if (isSubmittedRef.current || isDisqualifiedRef.current) return;
-            if (ctx.state === 'suspended') {
-              ctx.resume().catch(() => {});
-            }
-            analyser.getByteTimeDomainData(buffer);
-            let sumSq = 0;
-            for (let i = 0; i < buffer.length; i++) {
-              const v = (buffer[i] - 128) / 128;
-              sumSq += v * v;
-            }
-            const rms = Math.sqrt(sumSq / buffer.length);
-            const scaled = Math.min(100, Math.round(rms * 380));
-            micLevelRef.current = scaled;
-            setMicLevel(scaled);
-
-            if (scaled >= 16) {
-              peakMicLevelRef.current = Math.max(peakMicLevelRef.current, scaled);
-              loudStreakMsRef.current += 250;
-              if (loudStreakMsRef.current >= 900) {
-                const peak = peakMicLevelRef.current;
-                loudStreakMsRef.current = 0;
-                peakMicLevelRef.current = 0;
-                void runMediaProctorCheck(true, peak);
-              }
-            } else {
-              loudStreakMsRef.current = Math.max(0, loudStreakMsRef.current - 150);
-              if (loudStreakMsRef.current === 0) peakMicLevelRef.current = 0;
-            }
-          }, 250);
-        }
-      } catch {
-        // Keep camera active even if Web Audio API analyser is unavailable
-      }
+      attachAudioAnalyser(stream);
 
       if (!submissionIdRef.current) {
         await finalizeExamStart(quizRef.current, questions);
       }
 
       // Start responsive AI camera snapshot inspection every 6s (first check after 2.5s)
-      if (snapshotIntervalRef.current) clearInterval(snapshotIntervalRef.current);
-      snapshotIntervalRef.current = setInterval(() => {
-        void runMediaProctorCheck(false);
-      }, 6_000);
+      if (snapshotIntervalRef.current) {
+        clearInterval(snapshotIntervalRef.current);
+        snapshotIntervalRef.current = null;
+      }
+      ensureSnapshotLoopRunning();
       setTimeout(() => {
         void runMediaProctorCheck(false);
       }, 2_500);
@@ -451,15 +840,40 @@ export function ExamRoom() {
   ) {
     const q = quizRef.current;
     if (!q?.cameraMicProctoringEnabled) return;
-    if (!mediaStreamRef.current || !auth.currentUser) return;
+    if (!auth.currentUser) return;
     if (isSubmittedRef.current || isDisqualifiedRef.current) return;
+
+    // Self-heal camera/mic stream if paused or ended after background/incoming call
+    const currentStream = mediaStreamRef.current;
+    const hasEndedTrack =
+      !currentStream ||
+      currentStream.getVideoTracks().every((t) => t.readyState === 'ended') ||
+      currentStream.getAudioTracks().every((t) => t.readyState === 'ended');
+    if (hasEndedTrack) {
+      void recoverMediaStream();
+      return;
+    }
+
+    if (audioCtxRef.current?.state === 'suspended') {
+      audioCtxRef.current.resume().catch(() => {});
+    }
+
+    const video = previewVideoRef.current;
+    if (video) {
+      if (video.srcObject !== currentStream) {
+        video.srcObject = currentStream;
+      }
+      if (video.paused) {
+        await video.play().catch(() => {});
+      }
+    }
+
     if (mediaCheckInFlightRef.current) return;
     const now = Date.now();
     if (!force && now < proctorNextRetryAtRef.current) return;
     const minCooldownMs = micSpeechDetected ? 4_000 : 5_500;
     if (!force && now - lastMediaCheckAtRef.current < minCooldownMs) return;
 
-    const video = previewVideoRef.current;
     let imageBase64 = '';
     if (video && video.readyState >= 2 && video.videoWidth > 0) {
       try {
@@ -476,14 +890,19 @@ export function ExamRoom() {
       }
     }
 
-    if (!imageBase64 && !micSpeechDetected) return;
+    if (!imageBase64 && !micSpeechDetected) {
+      if (video && video.paused) {
+        video.play().catch(() => {});
+      }
+      return;
+    }
 
     mediaCheckInFlightRef.current = true;
     lastMediaCheckAtRef.current = now;
     setProctorStatus('checking');
     const reportedMicLevel = Math.max(micLevelRef.current, peakLevelOverride || 0);
     const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 20_000);
+    const timeoutId = window.setTimeout(() => controller.abort(), 25_000);
     try {
       const token = await auth.currentUser.getIdToken();
       const resp = await fetch(await resolveApiUrl('/api/ai/media-proctor-check'), {
@@ -511,7 +930,7 @@ export function ExamRoom() {
           if (typeof errPayload?.error === 'string') serverMsg = errPayload.error;
         }
         proctorConsecutiveErrorsRef.current += 1;
-        const backoffMs = Math.min(45_000, 12_000 * proctorConsecutiveErrorsRef.current);
+        const backoffMs = Math.min(20_000, 7_000 * proctorConsecutiveErrorsRef.current);
         proctorNextRetryAtRef.current = Date.now() + backoffMs;
         setProctorStatus('error');
         if (resp.status === 401) {
@@ -529,7 +948,7 @@ export function ExamRoom() {
       }
       if (!isJson) {
         proctorConsecutiveErrorsRef.current += 1;
-        proctorNextRetryAtRef.current = Date.now() + 20_000;
+        proctorNextRetryAtRef.current = Date.now() + 15_000;
         setProctorStatus('error');
         setProctorErrorText('استجابة غير متوقعة من خادم المراقبة — تأكد من نشر آخر تحديث');
         return;
@@ -579,7 +998,7 @@ export function ExamRoom() {
       }
     } catch (err: unknown) {
       proctorConsecutiveErrorsRef.current += 1;
-      const backoffMs = Math.min(45_000, 15_000 * proctorConsecutiveErrorsRef.current);
+      const backoffMs = Math.min(20_000, 8_000 * proctorConsecutiveErrorsRef.current);
       proctorNextRetryAtRef.current = Date.now() + backoffMs;
       setProctorStatus('error');
       if (err instanceof DOMException && err.name === 'AbortError') {
@@ -612,44 +1031,235 @@ export function ExamRoom() {
     }
   }
 
-  // Anti-cheating & AI proctoring listeners (web + Capacitor native background/foreground)
+  // Anti-cheating, multi-tab guard, persisted exit recovery, and native app listeners
   useEffect(() => {
-    if (!quiz || mediaConsentRequired) return;
-    startTimeRef.current = Date.now();
+    if (!quiz || loading || isPreparing || mediaConsentRequired || isSubmitted || isDisqualified) {
+      return;
+    }
+    if (!startTimeRef.current) {
+      startTimeRef.current = Date.now();
+    }
+    if (quiz.cameraMicProctoringEnabled) {
+      ensureSnapshotLoopRunning();
+    }
+
     setupAntiCheating(quiz);
 
-    const unsubscribeNativeBg = quiz.preventScreenshot
+    const lockActive = isExamLockEnabled(quiz);
+
+    // Heartbeat persists answers & timestamp so even sudden OS kill / dead battery is caught on reopen
+    if (heartbeatIntervalRef.current) clearInterval(heartbeatIntervalRef.current);
+    heartbeatIntervalRef.current = setInterval(() => {
+      if (isSubmittedRef.current || isDisqualifiedRef.current) return;
+      persistGuardState();
+      if (quizRef.current?.cameraMicProctoringEnabled) {
+        ensureSnapshotLoopRunning();
+      }
+    }, 4_000);
+
+    // Multi-tab detector (BroadcastChannel + localStorage fallback)
+    let bc: BroadcastChannel | null = null;
+    const triggerMultiTabViolation = () => {
+      if (!lockActive || isSubmittedRef.current || isDisqualifiedRef.current) return;
+      const now = Date.now();
+      if (now - lastMultiTabAtRef.current < 3_000) return;
+      lastMultiTabAtRef.current = now;
+      void processProctorEvent('multi_tab', 0, collectDeviceSignals({ multiTabDetected: true }), true);
+    };
+    const handleStoragePing = (e: StorageEvent) => {
+      if (!tabPingStorageKey || e.key !== storageKey(tabPingStorageKey) || !e.newValue) return;
+      try {
+        const msg = JSON.parse(e.newValue) as { tabId?: string; subId?: string; type?: string };
+        if (
+          msg?.tabId &&
+          msg.tabId !== tabIdRef.current &&
+          (!msg.subId || !submissionIdRef.current || msg.subId === submissionIdRef.current)
+        ) {
+          triggerMultiTabViolation();
+        }
+      } catch {
+        // Ignore malformed storage ping
+      }
+    };
+    if (lockActive && quizId) {
+      try {
+        if (typeof BroadcastChannel !== 'undefined') {
+          bc = new BroadcastChannel(`itqan_exam_${storageKey(quizId)}`);
+          bc.onmessage = (ev) => {
+            const msg = ev.data as { type?: string; tabId?: string; subId?: string } | null;
+            if (!msg || !msg.tabId || msg.tabId === tabIdRef.current) return;
+            if (msg.subId && submissionIdRef.current && msg.subId !== submissionIdRef.current) return;
+            if (msg.type === 'CLAIM_EXAM') {
+              bc?.postMessage({
+                type: 'EXAM_ALREADY_OPEN',
+                tabId: tabIdRef.current,
+                subId: submissionIdRef.current,
+              });
+              triggerMultiTabViolation();
+            } else if (msg.type === 'EXAM_ALREADY_OPEN') {
+              triggerMultiTabViolation();
+            }
+          };
+          bc.postMessage({
+            type: 'CLAIM_EXAM',
+            tabId: tabIdRef.current,
+            subId: submissionIdRef.current,
+          });
+        }
+      } catch {
+        // Fallback to storage event only
+      }
+      if (tabPingStorageKey) {
+        setChannelStorageItem(
+          tabPingStorageKey,
+          JSON.stringify({
+            type: 'CLAIM_EXAM',
+            tabId: tabIdRef.current,
+            subId: submissionIdRef.current,
+            at: Date.now(),
+          })
+        );
+        window.addEventListener('storage', handleStoragePing);
+      }
+    }
+
+    // Native mobile Capacitor background/foreground listeners
+    const unsubscribeNativeBg = lockActive
       ? subscribeNativeAppBackground(() => {
-          awayStartedAtRef.current = Date.now();
-          // Defer evaluation briefly if AI proctoring is enabled so incoming calls/popups can measure duration
-          if (quiz.aiProctoringEnabled === false) {
-            processProctorEvent('app_background', 0);
-          }
+          markAwayStart('app_background');
         })
       : () => {};
 
-    const unsubscribeNativeFg = quiz.preventScreenshot
+    const unsubscribeNativeFg = lockActive
       ? subscribeNativeAppForeground(() => {
-          const started = awayStartedAtRef.current;
-          awayStartedAtRef.current = null;
-          if (started && !isSubmittedRef.current && !isDisqualifiedRef.current) {
-            const elapsedAway = Date.now() - started;
-            processProctorEvent('app_background', elapsedAway);
+          proctorConsecutiveErrorsRef.current = 0;
+          proctorNextRetryAtRef.current = 0;
+          if (quizRef.current?.cameraMicProctoringEnabled) {
+            void recoverOrResumeVideo();
           }
+          handleReturnFromAway('app_background');
         })
       : () => {};
+
+    // Evaluate any persisted exit/reload detected during initExam()
+    if (pendingExitEvalRef.current && lockActive) {
+      const pending = pendingExitEvalRef.current;
+      pendingExitEvalRef.current = null;
+      void processProctorEvent(pending.eventType, pending.durationAwayMs, pending.signals, true);
+    }
 
     return () => {
       cleanupAntiCheating();
       unsubscribeNativeBg();
       unsubscribeNativeFg();
+      if (heartbeatIntervalRef.current) {
+        clearInterval(heartbeatIntervalRef.current);
+        heartbeatIntervalRef.current = null;
+      }
+      if (bc) {
+        bc.close();
+      }
+      window.removeEventListener('storage', handleStoragePing);
     };
-  }, [quiz]);
+  }, [quiz, loading, isPreparing, mediaConsentRequired, isSubmitted, isDisqualified]);
+
+  async function recoverOrResumeVideo() {
+    if (!quizRef.current?.cameraMicProctoringEnabled) return;
+    if (isSubmittedRef.current || isDisqualifiedRef.current) return;
+    ensureSnapshotLoopRunning();
+    const stream = mediaStreamRef.current;
+    const ended =
+      !stream ||
+      stream.getVideoTracks().every((t) => t.readyState === 'ended') ||
+      stream.getAudioTracks().every((t) => t.readyState === 'ended');
+    if (ended) {
+      await recoverMediaStream();
+      return;
+    }
+    if (previewVideoRef.current) {
+      if (previewVideoRef.current.srcObject !== stream) {
+        previewVideoRef.current.srcObject = stream;
+      }
+      if (previewVideoRef.current.paused) {
+        previewVideoRef.current.play().catch(() => {});
+      }
+    }
+    if (audioCtxRef.current?.state === 'suspended') {
+      audioCtxRef.current.resume().catch(() => {});
+    }
+    void runMediaProctorCheck(false, undefined, true);
+  }
+
+  function markAwayStart(eventType: ProctorEventType) {
+    if (!isExamLockEnabled(quizRef.current)) return;
+    if (isSubmittedRef.current || isDisqualifiedRef.current) return;
+    if (!awayStartedAtRef.current) {
+      awayStartedAtRef.current = Date.now();
+      awayReasonRef.current = eventType;
+      batteryLevelBeforeExitRef.current = batteryLevelRef.current;
+      batteryChargingBeforeExitRef.current = batteryChargingRef.current;
+      const recentlyOffline =
+        lastOfflineAtRef.current > 0 && Date.now() - lastOfflineAtRef.current <= 15_000;
+      offlineBeforeExitRef.current = !isOnlineRef.current || recentlyOffline;
+      wasOfflineDuringAwayRef.current = !isOnlineRef.current;
+    } else if (eventType === 'app_exit_return' || eventType === 'app_background') {
+      awayReasonRef.current = eventType;
+    }
+    if (!isOnlineRef.current) {
+      wasOfflineDuringAwayRef.current = true;
+    }
+    persistGuardState({
+      awayStartedAt: awayStartedAtRef.current,
+      awayReason: awayReasonRef.current,
+      offlineBeforeExit: offlineBeforeExitRef.current,
+      wasOfflineDuringAway: wasOfflineDuringAwayRef.current,
+      batteryLevelBefore: batteryLevelBeforeExitRef.current,
+      batteryChargingBefore: batteryChargingBeforeExitRef.current,
+    });
+  }
+
+  function handleReturnFromAway(eventType: ProctorEventType, minDurationMs = 900) {
+    if (!isExamLockEnabled(quizRef.current)) return;
+    const started = awayStartedAtRef.current;
+    if (!started) return;
+    awayStartedAtRef.current = null;
+    if (isSubmittedRef.current || isDisqualifiedRef.current) return;
+
+    const now = Date.now();
+    const awayMs = Math.max(0, now - started);
+    if (awayMs < minDurationMs) {
+      persistGuardState({ awayStartedAt: null });
+      return;
+    }
+    // Deduplicate overlapping visibilitychange / focus / appStateChange events
+    if (now - lastEvaluatedAtRef.current < 1_500) {
+      persistGuardState({ awayStartedAt: null });
+      return;
+    }
+    exitCountRef.current += 1;
+    const finalEventType =
+      awayReasonRef.current === 'app_exit_return' || awayReasonRef.current === 'app_background'
+        ? awayReasonRef.current
+        : eventType;
+    const signals = collectDeviceSignals({ exitCount: exitCountRef.current });
+    persistGuardState({
+      awayStartedAt: null,
+      exitCount: exitCountRef.current,
+    });
+    // Reset transient per-exit flags after snapshotting
+    offlineBeforeExitRef.current = false;
+    wasOfflineDuringAwayRef.current = false;
+    audioInterruptedRef.current = false;
+    batteryLevelBeforeExitRef.current = null;
+    batteryChargingBeforeExitRef.current = null;
+
+    void processProctorEvent(finalEventType, awayMs, signals, true);
+  }
 
   const preventDefaultHandler = (e: Event) => e.preventDefault();
 
   function setupAntiCheating(currentQuiz: Quiz) {
-    if (currentQuiz.preventScreenshot) {
+    if (isExamLockEnabled(currentQuiz)) {
       window.addEventListener('blur', handleWindowBlur);
       window.addEventListener('focus', handleWindowFocus);
       window.addEventListener('resize', handleResize);
@@ -659,21 +1269,25 @@ export function ExamRoom() {
 
       focusIntervalRef.current = setInterval(() => {
         if (
-          !document.hasFocus() &&
-          !isSubmittedRef.current &&
-          !isDisqualifiedRef.current &&
-          !handlingEventRef.current
+          isSubmittedRef.current ||
+          isDisqualifiedRef.current ||
+          handlingEventRef.current
         ) {
-          const elapsed = Date.now() - startTimeRef.current;
-          if (elapsed > 8000 && !awayStartedAtRef.current) {
-            awayStartedAtRef.current = Date.now();
-          } else if (awayStartedAtRef.current && Date.now() - awayStartedAtRef.current > 18_000) {
-            const awayMs = Date.now() - awayStartedAtRef.current;
-            awayStartedAtRef.current = null;
-            processProctorEvent('window_blur', awayMs);
-          }
+          return;
         }
-      }, 1500);
+        const hiddenOrBlurred = !document.hasFocus() || document.visibilityState === 'hidden';
+        if (!hiddenOrBlurred) return;
+        const elapsed = Date.now() - startTimeRef.current;
+        if (elapsed <= 3_500) return;
+        if (!awayStartedAtRef.current) {
+          markAwayStart(document.visibilityState === 'hidden' ? 'visibility_hidden' : 'window_blur');
+        } else if (Date.now() - awayStartedAtRef.current >= 5_000) {
+          handleReturnFromAway(
+            document.visibilityState === 'hidden' ? 'visibility_hidden' : 'window_blur',
+            1_000
+          );
+        }
+      }, 1_000);
     }
 
     if (currentQuiz.preventCopyPaste) {
@@ -702,65 +1316,52 @@ export function ExamRoom() {
   }
 
   function handleWindowBlur() {
-    const q = quizRef.current;
-    if (!q?.preventScreenshot) return;
-    if (Date.now() - startTimeRef.current < 5000) return;
-    if (!awayStartedAtRef.current) {
-      awayStartedAtRef.current = Date.now();
-    }
+    if (!isExamLockEnabled(quizRef.current)) return;
+    if (Date.now() - startTimeRef.current < 3_000) return;
+    markAwayStart('window_blur');
   }
 
   function handleWindowFocus() {
-    const q = quizRef.current;
-    if (!q?.preventScreenshot) return;
-    const started = awayStartedAtRef.current;
-    awayStartedAtRef.current = null;
-    if (started && !isSubmittedRef.current && !isDisqualifiedRef.current) {
-      const awayMs = Date.now() - started;
-      if (awayMs >= 1200) {
-        processProctorEvent('window_blur', awayMs);
-      }
+    if (!isExamLockEnabled(quizRef.current)) return;
+    if (quizRef.current?.cameraMicProctoringEnabled) {
+      void recoverOrResumeVideo();
     }
+    handleReturnFromAway('window_blur', 1_000);
   }
 
   function handlePageHide() {
-    const q = quizRef.current;
-    if (!q?.preventScreenshot) return;
-    processProctorEvent('visibility_hidden', 0);
+    if (!isExamLockEnabled(quizRef.current)) return;
+    // Synchronously persist exit timestamp so force-close/reload is caught immediately on reopen
+    markAwayStart('app_exit_return');
   }
 
   function handleVisibilityChange() {
-    const q = quizRef.current;
-    if (!q?.preventScreenshot) return;
+    if (!isExamLockEnabled(quizRef.current)) return;
     if (document.visibilityState === 'hidden') {
-      awayStartedAtRef.current = Date.now();
-      if (q.aiProctoringEnabled === false) {
-        processProctorEvent('visibility_hidden', 0);
-      }
+      markAwayStart('visibility_hidden');
     } else if (document.visibilityState === 'visible') {
-      const started = awayStartedAtRef.current;
-      awayStartedAtRef.current = null;
-      if (started && !isSubmittedRef.current && !isDisqualifiedRef.current) {
-        processProctorEvent('visibility_hidden', Date.now() - started);
+      proctorConsecutiveErrorsRef.current = 0;
+      proctorNextRetryAtRef.current = 0;
+      if (quizRef.current?.cameraMicProctoringEnabled) {
+        void recoverOrResumeVideo();
       }
+      handleReturnFromAway('visibility_hidden', 600);
     }
   }
 
   function handleResize() {
-    const q = quizRef.current;
-    if (!q?.preventScreenshot) return;
+    if (!isExamLockEnabled(quizRef.current)) return;
     const elapsed = Date.now() - startTimeRef.current;
-    if (elapsed < 5000) return;
+    if (elapsed < 3_000) return;
     if (!document.hasFocus() || document.visibilityState === 'hidden') {
-      processProctorEvent('resize', 0);
+      void processProctorEvent('resize', 0, collectDeviceSignals());
     }
   }
 
   function blockShortcuts(e: KeyboardEvent) {
-    const q = quizRef.current;
-    if (isSubmittedRef.current || isDisqualifiedRef.current || !q?.preventScreenshot) return;
-    const elapsed = Date.now() - startTimeRef.current;
-    if (elapsed < 5000) return;
+    if (isSubmittedRef.current || isDisqualifiedRef.current || !isExamLockEnabled(quizRef.current)) {
+      return;
+    }
 
     const isScreenshot =
       e.key === 'PrintScreen' ||
@@ -769,7 +1370,7 @@ export function ExamRoom() {
 
     if (isScreenshot) {
       e.preventDefault();
-      processProctorEvent('screenshot_shortcut', 0);
+      void processProctorEvent('screenshot_shortcut', 0, collectDeviceSignals(), true);
       return;
     }
 
@@ -780,19 +1381,26 @@ export function ExamRoom() {
 
     if (isDevTools) {
       e.preventDefault();
-      processProctorEvent('devtools_shortcut', 0);
+      void processProctorEvent('devtools_shortcut', 0, collectDeviceSignals(), true);
     }
   }
 
-  async function processProctorEvent(eventType: ProctorEventType, durationAwayMs: number) {
+  async function processProctorEvent(
+    eventType: ProctorEventType,
+    durationAwayMs: number,
+    signalsOverride?: ProctorDeviceSignals,
+    bypassStartupGrace = false
+  ) {
     const q = quizRef.current;
-    if (!q || !q.preventScreenshot) return;
+    if (!q || !isExamLockEnabled(q)) return;
     if (isSubmittedRef.current || isDisqualifiedRef.current || handlingEventRef.current) return;
-    if (Date.now() - startTimeRef.current < 5000) return;
+    if (!bypassStartupGrace && Date.now() - startTimeRef.current < 3_000) return;
 
     handlingEventRef.current = true;
+    lastEvaluatedAtRef.current = Date.now();
     const maxWarnings = Math.max(1, Math.min(10, Math.round(q.maxWarnings ?? 3)));
     const currentWarnings = warningsUsedRef.current;
+    const signals = signalsOverride ?? collectDeviceSignals();
 
     let decision = evaluateProctorPolicy({
       eventType,
@@ -800,14 +1408,18 @@ export function ExamRoom() {
       maxWarnings,
       durationAwayMs,
       isNativeMobile: isNativeMobileApp(),
+      signals,
     });
 
-    if (q.aiProctoringEnabled !== false && auth.currentUser) {
+    if (q.aiProctoringEnabled !== false && auth.currentUser && isOnlineRef.current) {
       setEvaluatingViolation(true);
       try {
         const token = await auth.currentUser.getIdToken();
+        const controller = new AbortController();
+        const aiTimeout = window.setTimeout(() => controller.abort(), 14_000);
         const resp = await fetch(await resolveApiUrl('/api/ai/proctor-evaluate'), {
           method: 'POST',
+          signal: controller.signal,
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${token}`,
@@ -819,8 +1431,9 @@ export function ExamRoom() {
             durationAwayMs,
             isNativeMobile: isNativeMobileApp(),
             previousHistory: warningHistoryRef.current.slice(-600),
+            signals,
           }),
-        });
+        }).finally(() => window.clearTimeout(aiTimeout));
         if (resp.ok) {
           const aiResult = (await resp.json()) as ProctorEvaluationResult;
           const nextCount =
@@ -828,6 +1441,7 @@ export function ExamRoom() {
           decision = {
             action: aiResult.action,
             severity: aiResult.severity,
+            classification: aiResult.classification || decision.classification,
             nextWarningsCount: nextCount,
             message: aiResult.message || decision.message,
             reason: aiResult.reason || decision.reason,
@@ -843,6 +1457,7 @@ export function ExamRoom() {
     const updatedHistory = appendWarningHistory(warningHistoryRef.current, {
       reason: decision.reason,
       action: decision.action,
+      classification: decision.classification,
     });
     warningHistoryRef.current = updatedHistory;
     const subId = submissionIdRef.current;
@@ -853,8 +1468,11 @@ export function ExamRoom() {
       setWarningModal(null);
       await disqualify(decision.reason, decision.nextWarningsCount, updatedHistory);
     } else if (decision.action === 'allow_call_grace') {
+      graceCountRef.current += 1;
+      persistGuardState({ graceCount: graceCountRef.current, awayStartedAt: null });
       setWarningModal({
         action: 'allow_call_grace',
+        classification: decision.classification,
         message: decision.message,
         reason: decision.reason,
         warningsUsed: currentWarnings,
@@ -866,8 +1484,10 @@ export function ExamRoom() {
     } else {
       warningsUsedRef.current = decision.nextWarningsCount;
       setWarningsUsed(decision.nextWarningsCount);
+      persistGuardState({ awayStartedAt: null });
       setWarningModal({
         action: 'warn',
+        classification: decision.classification,
         message: decision.message,
         reason: decision.reason,
         warningsUsed: decision.nextWarningsCount,
@@ -880,7 +1500,7 @@ export function ExamRoom() {
 
     setTimeout(() => {
       handlingEventRef.current = false;
-    }, 1200);
+    }, 1_000);
   }
 
   async function disqualify(reason: string, count: number, history: string) {
@@ -890,6 +1510,7 @@ export function ExamRoom() {
     setDisqualificationReason(reason);
 
     const subId = submissionIdRef.current;
+    clearPersistedGuard();
     stopMediaProctoring();
     if (subId && quizId) {
       removeChannelSessionItem(`active_sub_${quizId}`);
@@ -978,6 +1599,7 @@ export function ExamRoom() {
     setFinalScore(score);
     setIsSubmitted(true);
     setWarningModal(null);
+    clearPersistedGuard();
     stopMediaProctoring();
     if (quizId) removeChannelSessionItem(`active_sub_${quizId}`);
 
@@ -1197,7 +1819,7 @@ export function ExamRoom() {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {quiz?.preventScreenshot && (
+          {isExamLockEnabled(quiz) && (
             <div
               className={`px-3 py-2 rounded-xl text-xs font-mono tabular-nums font-bold flex items-center gap-1.5 border ${
                 warningsUsed === 0
@@ -1228,6 +1850,13 @@ export function ExamRoom() {
           </button>
         </div>
       </div>
+
+      {!isOnline && (
+        <div className="glass-surface border border-amber-500/35 bg-amber-500/10 rounded-2xl p-3 flex items-center justify-center gap-2 text-xs font-bold text-amber-700 dark:text-amber-300">
+          <WifiOff className="w-4 h-4 shrink-0" />
+          <span>انقطع الإنترنت مؤقتاً — إجاباتك محفوظة محلياً ولن يُحتسب هذا الانقطاع كمخالفة</span>
+        </div>
+      )}
 
       {evaluatingViolation && (
         <div className="glass-surface rounded-2xl p-3 flex items-center justify-center gap-2 text-xs font-bold text-sky-600 dark:text-sky-400">
@@ -1497,7 +2126,7 @@ export function ExamRoom() {
         </button>
       </div>
 
-      {/* Warning / Incoming Call Grace Modal */}
+      {/* Warning / Smart Excuse Grace Modal */}
       {warningModal && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-[120] flex items-center justify-center p-4">
           <div className="glass-panel bg-white/95 dark:bg-slate-900/95 rounded-3xl p-7 max-w-md w-full text-center space-y-5">
@@ -1505,10 +2134,17 @@ export function ExamRoom() {
               className={`w-16 h-16 rounded-2xl mx-auto flex items-center justify-center border ${
                 warningModal.action === 'allow_call_grace'
                   ? 'bg-sky-500/15 border-sky-500/30 text-sky-500'
-                  : 'bg-amber-500/15 border-amber-500/30 text-amber-500'
+                  : warningModal.classification === 'multi_tab' ||
+                      warningModal.classification === 'security_violation'
+                    ? 'bg-red-500/15 border-red-500/30 text-red-500'
+                    : 'bg-amber-500/15 border-amber-500/30 text-amber-500'
               }`}
             >
-              {warningModal.action === 'allow_call_grace' ? (
+              {warningModal.classification === 'excuse_network' ? (
+                <WifiOff className="w-8 h-8" />
+              ) : warningModal.classification === 'excuse_battery' ? (
+                <BatteryWarning className="w-8 h-8" />
+              ) : warningModal.action === 'allow_call_grace' ? (
                 <PhoneIncoming className="w-8 h-8" />
               ) : (
                 <AlertTriangle className="w-8 h-8" />
@@ -1516,9 +2152,17 @@ export function ExamRoom() {
             </div>
             <div className="space-y-2">
               <h3 className="text-xl font-extrabold text-slate-900 dark:text-white">
-                {warningModal.action === 'allow_call_grace'
-                  ? 'ملاحظة انقطاع عارض'
-                  : `تحذير مراقبة (${warningModal.warningsUsed}/${warningModal.maxWarnings})`}
+                {warningModal.classification === 'excuse_network'
+                  ? 'عذر تقني: انقطاع أو ضعف الإنترنت'
+                  : warningModal.classification === 'excuse_battery'
+                    ? 'عذر تقني: انخفاض/نفاد البطارية'
+                    : warningModal.action === 'allow_call_grace'
+                      ? 'ملاحظة: مكالمة واردة عارضة'
+                      : warningModal.classification === 'multi_tab'
+                        ? `تحذير: فتح تبويب ثانٍ (${warningModal.warningsUsed}/${warningModal.maxWarnings})`
+                        : warningModal.classification === 'security_violation'
+                          ? `تحذير أمني (${warningModal.warningsUsed}/${warningModal.maxWarnings})`
+                          : `تحذير مراقبة (${warningModal.warningsUsed}/${warningModal.maxWarnings})`}
               </h3>
               <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
                 {warningModal.message}

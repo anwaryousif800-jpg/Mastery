@@ -1051,7 +1051,13 @@ function QuizForm() {
     setQuestions((prev) =>
       prev.map((q) => (q.id === questionId ? { ...q, points: validatedPoints } : q))
     );
-    await updateBankQuestion(questionId, { points: validatedPoints });
+    if (bankQuestions.some((q) => q.id === questionId)) {
+      try {
+        await updateBankQuestion(questionId, { points: validatedPoints });
+      } catch {
+        // Non-fatal: the updated point value is still saved on the quiz itself
+      }
+    }
   }
 
   const bankSubjects = Array.from(new Set(bankQuestions.map((q) => q.subject || 'عام'))).sort();

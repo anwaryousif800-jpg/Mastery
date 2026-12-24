@@ -92,16 +92,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return null;
       }
 
-      // Ensure legacy root admin document gets active/role synced if missing
-      if (isRoot && (data.active !== true || data.role !== 'admin')) {
+      // Ensure legacy root admin/admin documents have active, role & canEditQuizzes synced
+      const resolvedRole: 'admin' | 'teacher' = isRoot ? 'admin' : data.role === 'admin' ? 'admin' : 'teacher';
+      const needsAdminSync =
+        (isRoot && (data.active !== true || data.role !== 'admin' || data.canEditQuizzes !== true)) ||
+        (!isRoot && resolvedRole === 'admin' && data.canEditQuizzes !== true);
+      if (needsAdminSync) {
         try {
-          await updateDoc(teacherRef, { role: 'admin', active: true });
+          await updateDoc(teacherRef, {
+            role: resolvedRole,
+            active: true,
+            canEditQuizzes: true,
+          });
         } catch {
           // Non-fatal if rules deny on transient state
         }
       }
 
-      const resolvedRole: 'admin' | 'teacher' = isRoot ? 'admin' : data.role === 'admin' ? 'admin' : 'teacher';
       const resolved: TeacherProfile = {
         uid: data.uid || firebaseUser.uid,
         email: (data.email || emailLower).toLowerCase(),
@@ -109,7 +116,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         photoUrl: data.photoUrl || firebaseUser.photoURL || undefined,
         role: resolvedRole,
         active: true,
-        canEditQuizzes: resolvedRole === 'admin' ? true : data.canEditQuizzes === true,
+        canEditQuizzes: isRoot || resolvedRole === 'admin' ? true : data.canEditQuizzes === true,
         createdAt: data.createdAt,
       };
       setTeacherProfile(resolved);
@@ -397,7 +404,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const isRootAdmin =
     role === 'teacher' &&
-    Boolean(teacherProfile?.email && teacherProfile.email.toLowerCase() === ROOT_ADMIN_EMAIL);
+    Boolean(
+      (teacherProfile?.email || user?.email || '').trim().toLowerCase() === ROOT_ADMIN_EMAIL
+    );
   const isAdmin = role === 'teacher' && (isRootAdmin || teacherProfile?.role === 'admin');
   const canEditQuizzes =
     role === 'teacher' && (isAdmin || teacherProfile?.canEditQuizzes === true);

@@ -242,8 +242,8 @@ export default async function handler(req: ReqLike, res: ResLike) {
     });
 
     const models: Array<{ model: string; level: 'minimal'; timeoutMs: number }> = [
-      { model: 'gemini-3.5-flash-lite', level: 'minimal', timeoutMs: 10_000 },
-      { model: 'gemini-helium', level: 'minimal', timeoutMs: 16_000 },
+      { model: 'gemini-3.5-flash-lite', level: 'minimal', timeoutMs: 8_000 },
+      { model: 'gemini-helium', level: 'minimal', timeoutMs: 11_000 },
     ];
 
     let rawJson = '';
