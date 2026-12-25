@@ -12,6 +12,7 @@ import {
 import {
   checkStudentQuizAssignment,
   fetchNotificationsForStudent,
+  fetchPublishedLessonsForStudent,
   fetchQuizzesForStudent,
   fetchStudentSubmissionsForQuiz,
 } from '../lib/firestoreService';
@@ -25,7 +26,7 @@ import {
 } from '../lib/capacitorBridge';
 import { activeFirebaseConfig, auth, db } from '../lib/firebase';
 import { AvailableAppUpdate, checkLatestAndroidUpdate } from '../lib/appUpdates';
-import { AppNotification, Quiz } from '../types';
+import { AppNotification, EducationalLesson, Quiz } from '../types';
 import { formatArabicDateTime, formatDurationArabic } from '../lib/utils';
 import {
   LogIn,
@@ -39,8 +40,11 @@ import {
   Bell,
   Download,
   RefreshCw,
+  Video,
+  Play,
 } from 'lucide-react';
 import { StudentAiHelper } from './StudentAiHelper';
+import { LessonVideoPlayer } from './LessonVideoPlayer';
 
 const SEEN_NOTIFS_KEY = 'itqan_seen_notifications';
 
@@ -56,6 +60,9 @@ export function StudentPortal() {
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [quizzes, setQuizzes] = useState<Quiz[]>([]);
+  const [lessons, setLessons] = useState<EducationalLesson[]>([]);
+  const [loadingLessons, setLoadingLessons] = useState(false);
+  const [activeLesson, setActiveLesson] = useState<EducationalLesson | null>(null);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [showNotifications, setShowNotifications] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -76,6 +83,7 @@ export function StudentPortal() {
     if (authReady && role === 'student' && studentProfile) {
       const { teacherId, uid: studentUid } = studentProfile;
       loadQuizzes(teacherId);
+      loadLessons(teacherId);
       loadNotifications(teacherId, studentUid);
       checkForAppUpdate();
 
@@ -120,6 +128,8 @@ export function StudentPortal() {
       };
     } else {
       setQuizzes([]);
+      setLessons([]);
+      setActiveLesson(null);
       setNotifications([]);
       setUnreadCount(0);
       setAndroidUpdate(null);
@@ -246,6 +256,19 @@ export function StudentPortal() {
       setError('تعذر جلب قائمة الاختبارات المتاحة. يرجى المحاولة مجدداً.');
     } finally {
       setLoadingQuizzes(false);
+    }
+  }
+
+  async function loadLessons(teacherId: string) {
+    setLoadingLessons(true);
+    try {
+      // Strictly fetch ONLY published lessons owned by this student's teacher
+      const data = await fetchPublishedLessonsForStudent(teacherId);
+      setLessons(data);
+    } catch {
+      // Keep quiz access smooth even if lessons query fails temporarily
+    } finally {
+      setLoadingLessons(false);
     }
   }
 
@@ -677,6 +700,88 @@ export function StudentPortal() {
           <ArrowLeft className="w-4 h-4" />
         </button>
       </form>
+
+      {/* Teacher's Published Arabic Educational Videos */}
+      <div className="glass-panel rounded-3xl p-6 sm:p-8 space-y-5">
+        <div className="flex items-center justify-between border-b border-slate-200/70 dark:border-white/[0.10] pb-4">
+          <div className="flex items-center gap-2.5">
+            <Video className="w-5 h-5 text-teal-500" />
+            <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+              فيديوهات الشرح من معلمك ({lessons.length})
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => loadLessons(studentProfile.teacherId)}
+            className="text-xs font-bold text-teal-600 dark:text-teal-400 hover:underline flex items-center gap-1"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            تحديث
+          </button>
+        </div>
+
+        {loadingLessons ? (
+          <div className="flex items-center justify-center py-8">
+            <div className="w-7 h-7 border-4 border-teal-500 border-t-transparent rounded-full animate-spin" />
+          </div>
+        ) : lessons.length === 0 ? (
+          <div className="glass-surface rounded-2xl p-6 text-center text-sm text-slate-500 dark:text-slate-400">
+            لا توجد فيديوهات شرح منشورة من معلمك حالياً.
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {lessons.map((lesson) => (
+              <div
+                key={lesson.id}
+                className="glass-surface rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border border-slate-200/60 dark:border-white/[0.08]"
+              >
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-white">
+                      {lesson.title}
+                    </h3>
+                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-teal-500/15 text-teal-700 dark:text-teal-300">
+                      {lesson.subject}
+                    </span>
+                  </div>
+                  {lesson.summary && (
+                    <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2 leading-relaxed">
+                      {lesson.summary}
+                    </p>
+                  )}
+                  <p className="text-[11px] text-slate-500 tabular-nums">
+                    {lesson.slides.length} شرائح ·{' '}
+                    {formatDurationArabic(Math.max(1, Math.round(lesson.durationEstimateSeconds / 60)))}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveLesson(lesson)}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-extrabold whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  مشاهدة الشرح
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {activeLesson && (
+        <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm p-3 sm:p-6 flex items-center justify-center overflow-y-auto">
+          <div className="w-full max-w-4xl">
+            <LessonVideoPlayer
+              title={activeLesson.title}
+              subject={activeLesson.subject}
+              teacherName={activeLesson.teacherName}
+              voice={activeLesson.voice}
+              slides={activeLesson.slides}
+              onClose={() => setActiveLesson(null)}
+            />
+          </div>
+        </div>
+      )}
 
       <StudentAiHelper currentError={error} enteredIdentifier={studentProfile.username} />
     </div>

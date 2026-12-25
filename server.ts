@@ -2,6 +2,7 @@ import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import fs from 'fs';
 import path from 'path';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { GoogleGenAI } from '@google/genai';
@@ -62,9 +63,40 @@ function getGeminiClient(): GoogleGenAI {
     apiKey,
     httpOptions: {
       headers: { 'User-Agent': 'aistudio-build' },
-      timeout: 18_000,
+      timeout: 35_000,
     },
   });
+}
+
+let cachedAudioAi: GoogleGenAI | null = null;
+function getGeminiAudioClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY_MISSING');
+  }
+  if (!cachedAudioAi) {
+    cachedAudioAi = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: { 'User-Agent': 'aistudio-build' },
+        timeout: 24_000,
+      },
+    });
+  }
+  return cachedAudioAi;
+}
+
+const LESSON_TTS_CACHE_LIMIT = 40;
+const lessonTtsCache = new Map<string, string>();
+function setLessonTtsCache(key: string, value: string) {
+  if (lessonTtsCache.has(key)) {
+    lessonTtsCache.delete(key);
+  } else if (lessonTtsCache.size >= LESSON_TTS_CACHE_LIMIT) {
+    const oldest = lessonTtsCache.keys().next().value;
+    if (oldest) lessonTtsCache.delete(oldest);
+  }
+  lessonTtsCache.set(key, value);
 }
 
 type ThinkingLevel = 'minimal' | 'low' | 'medium' | 'high';
@@ -1404,6 +1436,448 @@ ${extraInstructions ? `تعليمات إضافية من المعلم: ${extraIns
         res.status(503).json({
           error: 'تعذر فحص لقطة المراقبة مؤقتاً.',
         });
+      }
+    }
+  );
+
+  // ============================================
+  // AI Endpoint 5: Extract File/Text -> Arabic Educational Lesson (Teacher Authenticated)
+  // ============================================
+  app.post(
+    '/api/ai/lesson-generate',
+    createRateLimiter('ai_lesson_generate', 10),
+    requireVerifiedGoogleTeacher,
+    async (req: Request, res: Response) => {
+      try {
+        const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+          fileName?: unknown;
+          mimeType?: unknown;
+          base64Data?: unknown;
+          rawTextContent?: unknown;
+          defaultSubject?: unknown;
+          slideCount?: unknown;
+          instructions?: unknown;
+        };
+
+        const fileName = typeof body.fileName === 'string' ? body.fileName.trim() : '';
+        const mimeType = typeof body.mimeType === 'string' ? body.mimeType.trim().toLowerCase() : '';
+        const base64Data = typeof body.base64Data === 'string' ? body.base64Data.trim() : '';
+        const rawTextContent =
+          typeof body.rawTextContent === 'string' ? body.rawTextContent.trim() : '';
+        const defaultSubject =
+          typeof body.defaultSubject === 'string' && body.defaultSubject.trim()
+            ? body.defaultSubject.trim().slice(0, 100)
+            : 'عام';
+        const slideCount =
+          typeof body.slideCount === 'number' && Number.isFinite(body.slideCount)
+            ? Math.max(4, Math.min(10, Math.round(body.slideCount)))
+            : 6;
+        const instructions =
+          typeof body.instructions === 'string' ? body.instructions.trim().slice(0, 1000) : '';
+
+        if (!base64Data && !rawTextContent) {
+          res.status(400).json({ error: 'يرجى رفع ملف أو لصق نص الدرس لتحويله إلى فيديو تعليمي.' });
+          return;
+        }
+
+        type AllowedImageMime = 'image/png' | 'image/webp' | 'image/jpeg' | 'image/heic' | 'image/heif';
+        const ext = path.extname(fileName).toLowerCase();
+        const multimodalBlocks: Array<
+          | { type: 'text'; text: string }
+          | { type: 'image'; mime_type: AllowedImageMime; data: string }
+          | { type: 'document'; mime_type: 'application/pdf'; data: string }
+        > = [];
+
+        if (rawTextContent) {
+          multimodalBlocks.push({
+            type: 'text',
+            text: `نص الدرس المرفق:\n${rawTextContent.slice(0, 120000)}`,
+          });
+        }
+
+        if (base64Data) {
+          const buffer = Buffer.from(base64Data, 'base64');
+          if (buffer.byteLength > 20 * 1024 * 1024) {
+            res.status(413).json({ error: 'حجم الملف كبير جداً. الحد الأقصى المسموح 20 ميجابايت.' });
+            return;
+          }
+
+          if (mimeType === 'application/pdf' || ext === '.pdf') {
+            multimodalBlocks.push({
+              type: 'document',
+              mime_type: 'application/pdf',
+              data: base64Data,
+            });
+          } else if (
+            mimeType.startsWith('image/') ||
+            ['.png', '.jpg', '.jpeg', '.webp', '.heic', '.heif'].includes(ext)
+          ) {
+            const allowedImgMimes: AllowedImageMime[] = [
+              'image/png',
+              'image/webp',
+              'image/jpeg',
+              'image/heic',
+              'image/heif',
+            ];
+            let resolvedImgMime: AllowedImageMime = 'image/jpeg';
+            if (allowedImgMimes.includes(mimeType as AllowedImageMime)) {
+              resolvedImgMime = mimeType as AllowedImageMime;
+            } else if (ext === '.png') resolvedImgMime = 'image/png';
+            else if (ext === '.webp') resolvedImgMime = 'image/webp';
+            else if (ext === '.heic') resolvedImgMime = 'image/heic';
+            else if (ext === '.heif') resolvedImgMime = 'image/heif';
+
+            multimodalBlocks.push({
+              type: 'image',
+              mime_type: resolvedImgMime,
+              data: base64Data,
+            });
+          } else if (
+            ext === '.docx' ||
+            mimeType ===
+              'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+          ) {
+            const result = await mammoth.extractRawText({ buffer });
+            const extractedText = result.value?.trim() || '';
+            if (!extractedText) {
+              res.status(400).json({
+                error: 'تعذر استخراج نص من ملف Word. تأكد من أن الملف غير فارغ أو محمي.',
+              });
+              return;
+            }
+            multimodalBlocks.push({
+              type: 'text',
+              text: `نص مستخرج من ملف Word (${fileName}):\n${extractedText.slice(0, 120000)}`,
+            });
+          } else if (
+            ['.xlsx', '.xls', '.csv'].includes(ext) ||
+            mimeType.includes('spreadsheet') ||
+            mimeType.includes('excel') ||
+            mimeType === 'text/csv'
+          ) {
+            const wb = XLSX.read(buffer, { type: 'buffer' });
+            const sheetsText = wb.SheetNames.map((name) => {
+              const csv = XLSX.utils.sheet_to_csv(wb.Sheets[name]);
+              return `--- ورقة: ${name} ---\n${csv}`;
+            }).join('\n\n');
+            if (!sheetsText.trim()) {
+              res.status(400).json({ error: 'ملف الجداول فارغ.' });
+              return;
+            }
+            multimodalBlocks.push({
+              type: 'text',
+              text: `محتوى مستخرج من ملف الجداول (${fileName}):\n${sheetsText.slice(0, 120000)}`,
+            });
+          } else if (
+            mimeType.startsWith('text/') ||
+            ['.txt', '.md', '.json', '.html', '.htm', '.rtf'].includes(ext)
+          ) {
+            const textDecoded = buffer.toString('utf-8').trim();
+            if (!textDecoded) {
+              res.status(400).json({ error: 'الملف النصي فارغ.' });
+              return;
+            }
+            multimodalBlocks.push({
+              type: 'text',
+              text: `محتوى الملف (${fileName}):\n${textDecoded.slice(0, 120000)}`,
+            });
+          } else if (ext === '.doc') {
+            res.status(400).json({
+              error: 'ملفات .doc القديمة غير مدعومة مباشرة. يرجى حفظ الملف بصيغة .docx أو PDF ثم إعادة المحاولة.',
+            });
+            return;
+          } else {
+            res.status(400).json({
+              error:
+                'صيغة الملف غير مدعومة. الصيغ المدعومة: PDF، صور (PNG/JPG/WEBP)، Word (.docx)، Excel/CSV، أو ملفات نصية (.txt/.md).',
+            });
+            return;
+          }
+        }
+
+        const prompt = `اقرأ المحتوى المرفق وفرّغه بدقة، ثم حوّله إلى سيناريو فيديو تعليمي احترافي ومشوّق باللغة العربية الفصحى السلسة المبسطة للطلاب.
+
+الإعدادات المطلوبة:
+- المادة الدراسية المقترحة: "${defaultSubject}"
+- عدد الشرائح (المشاهد) المطلوب: ${slideCount} شرائح (الحد الأقصى 10).
+${instructions ? `- تعليمات إضافية من المعلم: "${instructions}"` : ''}
+
+قواعد الإخراج الصارمة:
+1. "title": عنوان جذاب وواضح للدرس (بحد أقصى 120 حرفاً).
+2. "subject": اسم المادة الدراسية بالعربية.
+3. "summary": ملخص مركز للدرس في جملتين إلى 3 جمل واضحة (بحد أقصى 600 حرف).
+4. "slides": مصفوفة مرتبة تبدأ بشريحة مقدمة وترحيب بالطلاب، تليها شرائح الشرح المتسلسل للأفكار الأساسية والأمثلة، وتنتهي بشريحة خلاصة ونصيحة للمذاكرة.
+5. لكل شريحة:
+   - "title": عنوان مختصر للشريحة (بحد أقصى 100 حرف).
+   - "bulletPoints": من 2 إلى 4 نقاط قصيرة ومباشرة وواضحة للعرض على الشاشة (كل نقطة بحد أقصى 180 حرفاً).
+   - "keyConcept": أهم معلومة أو قاعدة أو تعريف يجب أن يتذكره الطالب (بحد أقصى 220 حرفاً).
+   - "narrationScript": نص صوتي طبيعي جداً يشرحه المعلم للطلاب وكأنه يتحدث معهم في حصة تفاعلية باللغة العربية الواضحة (من 35 إلى 110 كلمات تقريباً، بدون رموز أو إيموجي أو تنسيق Markdown).
+   - "visualAccent": اختر واحداً من (sky, teal, amber, indigo, emerald, rose).
+   - "suggestedDurationSec": المدة التقريبية لقراءة الشرح الصوتي بالثواني (بين 12 و 60 ثانية).`;
+
+        multimodalBlocks.push({ type: 'text', text: prompt });
+
+        const interaction = await createInteractionWithFallback({
+          preferQuality: true,
+          thinking_level: 'low',
+          system_instruction:
+            'أنت خبير تربوي ومصمم محتوى فيديو تعليمي باللغة العربية لمنصة إتقان. مهمتك تفريغ الملفات التعليمية بدقة وتحويلها إلى شرائح واضحة وسيناريو صوتي جذاب بصيغة JSON فقط بدون أي نص خارجي.',
+          input: multimodalBlocks,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                title: { type: 'string' },
+                subject: { type: 'string' },
+                summary: { type: 'string' },
+                slides: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      title: { type: 'string' },
+                      bulletPoints: { type: 'array', items: { type: 'string' } },
+                      keyConcept: { type: 'string' },
+                      narrationScript: { type: 'string' },
+                      visualAccent: {
+                        type: 'string',
+                        enum: ['sky', 'teal', 'amber', 'indigo', 'emerald', 'rose'],
+                      },
+                      suggestedDurationSec: { type: 'number' },
+                    },
+                    required: [
+                      'title',
+                      'bulletPoints',
+                      'keyConcept',
+                      'narrationScript',
+                      'visualAccent',
+                      'suggestedDurationSec',
+                    ],
+                  },
+                },
+              },
+              required: ['title', 'subject', 'summary', 'slides'],
+            },
+          },
+        });
+
+        const rawJson = interaction.output_text?.trim();
+        if (!rawJson) {
+          throw new Error('EMPTY_LESSON_RESPONSE');
+        }
+
+        const cleanedJson = rawJson
+          .replace(/^```(?:json)?\s*/i, '')
+          .replace(/\s*```$/i, '')
+          .trim();
+        const parsed = JSON.parse(cleanedJson) as Record<string, unknown>;
+
+        const allowedAccents = new Set(['sky', 'teal', 'amber', 'indigo', 'emerald', 'rose']);
+        const accentOrder = ['sky', 'teal', 'indigo', 'amber', 'emerald', 'rose'];
+
+        const title = String(parsed.title || 'درس تعليمي').trim().slice(0, 200) || 'درس تعليمي';
+        const subject = String(parsed.subject || defaultSubject || 'عام').trim().slice(0, 100) || 'عام';
+        const summary = String(parsed.summary || '').trim().slice(0, 1000);
+        const rawSlides = Array.isArray(parsed.slides) ? parsed.slides : [];
+
+        const slides = rawSlides.slice(0, Math.max(1, Math.min(10, slideCount))).map((item, idx) => {
+          const s = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+          const slideTitle =
+            String(s.title || `الجزء ${idx + 1}`).trim().slice(0, 160) || `الجزء ${idx + 1}`;
+          const bulletPoints = (Array.isArray(s.bulletPoints) ? s.bulletPoints : [])
+            .map((b) => String(b || '').trim().slice(0, 260))
+            .filter((b) => b.length > 0)
+            .slice(0, 5);
+          if (bulletPoints.length === 0) bulletPoints.push(slideTitle);
+          const keyConcept = String(s.keyConcept || '').trim().slice(0, 320);
+          const narrationScript = (
+            String(s.narrationScript || '').trim() ||
+            `${slideTitle}. ${bulletPoints.join('. ')}. ${keyConcept}`
+          )
+            .trim()
+            .slice(0, 1200);
+          const rawAccent = String(s.visualAccent || '').trim().toLowerCase();
+          const visualAccent = allowedAccents.has(rawAccent)
+            ? rawAccent
+            : accentOrder[idx % accentOrder.length];
+          const wordCount = narrationScript.split(/\s+/).filter(Boolean).length;
+          const fallbackSec = Math.max(8, Math.min(90, Math.round(wordCount / 2.2) + 3));
+          const suggestedRaw = Number(s.suggestedDurationSec);
+          const suggestedDurationSec =
+            Number.isFinite(suggestedRaw) && suggestedRaw >= 6 && suggestedRaw <= 120
+              ? Math.round(suggestedRaw)
+              : fallbackSec;
+          return {
+            title: slideTitle,
+            bulletPoints,
+            keyConcept,
+            narrationScript,
+            visualAccent,
+            suggestedDurationSec,
+          };
+        });
+
+        if (slides.length === 0) {
+          res.status(422).json({
+            error: 'تعذر استخراج شرائح تعليمية واضحة من الملف. جرّب ملفاً أوضح أو نصاً أطول.',
+          });
+          return;
+        }
+
+        const durationEstimateSeconds = Math.max(
+          10,
+          Math.min(
+            3600,
+            slides.reduce((sum, s) => sum + s.suggestedDurationSec, 0)
+          )
+        );
+
+        logEvent('info', 'ai_lesson_generated', { slideCount: slides.length });
+        res.json({
+          lesson: {
+            title,
+            subject,
+            summary,
+            slides,
+            durationEstimateSeconds,
+          },
+        });
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'unknown_error';
+        logEvent('error', 'ai_lesson_generate_failed', {
+          reason: msg === 'GEMINI_API_KEY_MISSING' ? 'missing_key' : msg.slice(0, 120),
+        });
+        if (msg === 'GEMINI_API_KEY_MISSING') {
+          res.status(503).json({ error: 'خدمة المساعد الذكي غير مفعّلة حالياً على الخادم.' });
+          return;
+        }
+        if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
+          res.status(429).json({
+            error: 'تم بلوغ الحد المؤقت للطلبات. يرجى الانتظار قليلاً ثم إعادة المحاولة.',
+          });
+          return;
+        }
+        res.status(500).json({
+          error: 'تعذر تفريغ الملف وتحويله إلى درس تعليمي. تأكد من وضوح المحتوى ثم أعد المحاولة.',
+        });
+      }
+    }
+  );
+
+  // ============================================
+  // AI Endpoint 6: Arabic Teacher Narration TTS (Signed-In Teachers & Students)
+  // Cached in bounded server LRU Map (max 40 WAV entries).
+  // ============================================
+  app.post(
+    '/api/ai/lesson-tts',
+    createRateLimiter('ai_lesson_tts', 30),
+    requireSignedInUser,
+    async (req: Request, res: Response) => {
+      try {
+        const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+          text?: unknown;
+          voice?: unknown;
+        };
+
+        const text = typeof body.text === 'string' ? body.text.trim() : '';
+        const allowedVoices = new Set(['Charon', 'Kore', 'Puck', 'Fenrir', 'Zephyr']);
+        const requestedVoice = typeof body.voice === 'string' ? body.voice.trim() : 'Charon';
+        const voice = allowedVoices.has(requestedVoice) ? requestedVoice : 'Charon';
+
+        if (!text || text.length > 1200) {
+          res.status(400).json({ error: 'نص الشرح الصوتي غير صالح (الحد الأقصى 1200 حرف).' });
+          return;
+        }
+
+        const cacheKey = crypto.createHash('sha256').update(`${voice}:${text}`).digest('hex');
+        const cached = lessonTtsCache.get(cacheKey);
+        if (cached) {
+          setLessonTtsCache(cacheKey, cached);
+          res.json({ audioBase64: cached, mimeType: 'audio/wav', cached: true });
+          return;
+        }
+
+        const audioAi = getGeminiAudioClient();
+        const interaction = (await audioAi.interactions.create({
+          model: 'gemini-3.8-flash-lite-tts',
+          input: [
+            {
+              type: 'text',
+              text,
+              annotations: [
+                {
+                  type: 'speech_metadata',
+                  style: 'Clear, warm Arabic teacher explaining a lesson clearly at a steady pace',
+                },
+              ],
+            },
+          ],
+          response_format: { type: 'audio' },
+          generation_config: {
+            speech_config: [{ language: 'ar-EG', voice }],
+          },
+          store: false,
+        } as Parameters<typeof audioAi.interactions.create>[0])) as {
+          output_audio?: { data?: unknown };
+          outputs?: Array<{ type?: unknown; data?: unknown }>;
+          steps?: Array<{
+            type?: unknown;
+            content?: Array<{ type?: unknown; data?: unknown }>;
+          }>;
+        };
+
+        let audioBase64 = '';
+        if (
+          typeof interaction?.output_audio?.data === 'string' &&
+          interaction.output_audio.data.length > 0
+        ) {
+          audioBase64 = interaction.output_audio.data;
+        } else if (Array.isArray(interaction?.outputs)) {
+          for (const out of interaction.outputs) {
+            if (out?.type === 'audio' && typeof out.data === 'string' && out.data.length > 0) {
+              audioBase64 = out.data;
+              break;
+            }
+          }
+        } else if (Array.isArray(interaction?.steps)) {
+          for (const step of interaction.steps) {
+            if (step?.type !== 'model_output' || !Array.isArray(step.content)) continue;
+            for (const block of step.content) {
+              if (
+                block?.type === 'audio' &&
+                typeof block.data === 'string' &&
+                block.data.length > 0
+              ) {
+                audioBase64 = block.data;
+                break;
+              }
+            }
+            if (audioBase64) break;
+          }
+        }
+
+        if (!audioBase64) {
+          throw new Error('EMPTY_AUDIO_RESPONSE');
+        }
+
+        setLessonTtsCache(cacheKey, audioBase64);
+        res.json({ audioBase64, mimeType: 'audio/wav', cached: false });
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'unknown_error';
+        logEvent('warn', 'ai_lesson_tts_failed', {
+          reason: msg === 'GEMINI_API_KEY_MISSING' ? 'missing_key' : msg.slice(0, 100),
+        });
+        if (msg === 'GEMINI_API_KEY_MISSING') {
+          res.status(503).json({ error: 'خدمة النطق الصوتي غير مفعّلة حالياً على الخادم.' });
+          return;
+        }
+        if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
+          res.status(429).json({ error: 'تم بلوغ الحد المؤقت للخدمة الصوتية. حاول بعد قليل.' });
+          return;
+        }
+        res.status(503).json({ error: 'تعذر توليد الصوت العربي مؤقتاً.' });
       }
     }
   );

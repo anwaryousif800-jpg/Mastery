@@ -75,6 +75,7 @@ export const COLLECTION_LABELS: Record<keyof BackupCollections, string> = {
   submissions: 'محاولات ونتائج الطلاب',
   submission_answers: 'إجابات الطلاب',
   notifications: 'الإشعارات',
+  lessons: 'فيديوهات الشرح التعليمية',
   app_releases: 'بيانات تحديث الأندرويد',
 };
 
@@ -153,7 +154,7 @@ export async function fetchDatabaseCountsSummary(): Promise<Record<keyof BackupC
   for (const key of COLLECTION_KEYS) counts[key] = 0;
 
   try {
-    const [approvedSnap, teachersSnap, studentsSnap, bankSnap, quizzesSnap, subsSnap, notifSnap, relSnap] =
+    const [approvedSnap, teachersSnap, studentsSnap, bankSnap, quizzesSnap, subsSnap, notifSnap, lessonsSnap, relSnap] =
       await Promise.all([
         getDocs(query(collection(db, colName('approved_teachers')), limit(500))),
         getDocs(query(collection(db, colName('teachers')), limit(500))),
@@ -162,6 +163,7 @@ export async function fetchDatabaseCountsSummary(): Promise<Record<keyof BackupC
         getDocs(query(collection(db, colName('quizzes')), limit(1000))),
         getDocs(query(collection(db, colName('submissions')), limit(3000))),
         getDocs(query(collection(db, colName('notifications')), limit(1000))),
+        getDocs(query(collection(db, colName('lessons')), limit(500))),
         getDoc(doc(db, colName('app_releases'), 'android')),
       ]);
 
@@ -172,6 +174,7 @@ export async function fetchDatabaseCountsSummary(): Promise<Record<keyof BackupC
     counts.quizzes = quizzesSnap.size;
     counts.submissions = subsSnap.size;
     counts.notifications = notifSnap.size;
+    counts.lessons = lessonsSnap.size;
     counts.app_releases = relSnap.exists() ? 1 : 0;
 
     // Approximate settings count matches active teachers docs; exact count calculated during full backup
@@ -246,9 +249,10 @@ export async function createFullBackup(
       });
     }
 
-    onProgress?.('جاري قراءة الإشعارات وبيانات التطبيق...', 90);
-    const [notifSnap, relSnap] = await Promise.all([
+    onProgress?.('جاري قراءة الإشعارات والدروس وبيانات التطبيق...', 90);
+    const [notifSnap, lessonsSnap, relSnap] = await Promise.all([
       getDocs(query(collection(db, colName('notifications')), limit(1000))),
+      getDocs(query(collection(db, colName('lessons')), limit(500))),
       getDoc(doc(db, colName('app_releases'), 'android')),
     ]);
 
@@ -282,6 +286,10 @@ export async function createFullBackup(
       })),
       submission_answers: submissionAnswers,
       notifications: notifSnap.docs.map((d) => ({
+        id: d.id,
+        data: serializeValue(d.data()) as Record<string, unknown>,
+      })),
+      lessons: lessonsSnap.docs.map((d) => ({
         id: d.id,
         data: serializeValue(d.data()) as Record<string, unknown>,
       })),
@@ -603,6 +611,26 @@ export async function restoreBackupData(
       createdAt: serverTimestamp(),
     }),
     null
+  );
+
+  await processEntries(
+    'lessons',
+    payload.data.lessons,
+    (e) => doc(db, colName('lessons'), e.id),
+    (_e, d) => ({
+      ...pickAllowedKeys(d, [
+        'teacherId', 'teacherName', 'title', 'subject', 'summary',
+        'voice', 'status', 'slides', 'durationEstimateSeconds',
+      ]),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }),
+    (_e, d) => ({
+      ...pickAllowedKeys(d, [
+        'title', 'subject', 'summary', 'voice', 'status', 'slides', 'durationEstimateSeconds',
+      ]),
+      updatedAt: serverTimestamp(),
+    })
   );
 
   await processEntries(

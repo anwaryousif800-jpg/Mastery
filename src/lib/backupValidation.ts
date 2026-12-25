@@ -19,6 +19,7 @@ export interface BackupCollections {
   submissions: BackupEntry[];
   submission_answers: BackupEntry[];
   notifications: BackupEntry[];
+  lessons: BackupEntry[];
   app_releases: BackupEntry[];
 }
 
@@ -51,6 +52,7 @@ export const COLLECTION_KEYS: (keyof BackupCollections)[] = [
   'submissions',
   'submission_answers',
   'notifications',
+  'lessons',
   'app_releases',
 ];
 
