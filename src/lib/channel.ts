@@ -11,6 +11,7 @@ export const COLLECTION_NAMES = [
   'notifications',
   'app_releases',
   'announcements',
+  'lessons',
 ] as const;
 
 export type BaseCollectionName = (typeof COLLECTION_NAMES)[number];

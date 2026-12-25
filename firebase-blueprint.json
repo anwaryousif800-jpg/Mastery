@@ -738,6 +738,75 @@
         "createdByUid",
         "createdAt"
       ]
+    },
+    "Lesson": {
+      "title": "Lesson",
+      "description": "AI-generated Arabic educational video lesson strictly isolated per teacher and visible only to that teacher's students when published.",
+      "type": "object",
+      "properties": {
+        "teacherId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "teacherName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "voice": {
+          "type": "string",
+          "enum": ["Charon", "Kore", "Puck", "Fenrir", "Zephyr"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "published"]
+        },
+        "slides": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10
+        },
+        "durationEstimateSeconds": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "teacherId",
+        "teacherName",
+        "title",
+        "subject",
+        "summary",
+        "voice",
+        "status",
+        "slides",
+        "durationEstimateSeconds",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -844,6 +913,14 @@
     "/beta_announcements/{announcementId}": {
       "schema": { "$ref": "#/entities/Announcement" },
       "description": "[BETA] Isolated beta/prova global announcements managed exclusively by verified root admin email."
+    },
+    "/lessons/{lessonId}": {
+      "schema": { "$ref": "#/entities/Lesson" },
+      "description": "AI-generated Arabic educational video lessons strictly owned per teacher and read by that teacher's students only when published."
+    },
+    "/beta_lessons/{lessonId}": {
+      "schema": { "$ref": "#/entities/Lesson" },
+      "description": "[BETA] Isolated beta/prova educational video lessons strictly owned per teacher."
     }
   }
 }

@@ -210,3 +210,31 @@ export interface MediaProctorResult {
   message: string;
   reason: string;
 }
+
+export type LessonVoice = 'Charon' | 'Kore' | 'Puck' | 'Fenrir' | 'Zephyr';
+
+export type LessonAccent = 'sky' | 'teal' | 'amber' | 'indigo' | 'emerald' | 'rose';
+
+export interface LessonSlide {
+  title: string;
+  bulletPoints: string[];
+  keyConcept: string;
+  narrationScript: string;
+  visualAccent: LessonAccent;
+  suggestedDurationSec: number;
+}
+
+export interface EducationalLesson {
+  id: string;
+  teacherId: string;
+  teacherName: string;
+  title: string;
+  subject: string;
+  summary: string;
+  voice: LessonVoice;
+  status: 'draft' | 'published';
+  slides: LessonSlide[];
+  durationEstimateSeconds: number;
+  createdAt?: string;
+  updatedAt?: string;
+}

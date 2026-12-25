@@ -55,9 +55,11 @@ import {
   X,
   Bell,
   RotateCcw,
+  Video,
 } from 'lucide-react';
 import { TeacherAdministration } from './TeacherAdministration';
 import { AiQuestionExtractor } from './AiQuestionExtractor';
+import { AiLessonStudio } from './AiLessonStudio';
 import { NotificationsManager, TEACHER_SEEN_NOTIFS_KEY } from './NotificationsManager';
 
 export function TeacherPortal() {
@@ -206,6 +208,7 @@ export function TeacherPortal() {
     { path: '/teacher', label: 'لوحة التحكم', icon: BarChart3, exact: true },
     { path: '/teacher/quizzes', label: 'إدارة الاختبارات', icon: BookOpen, exact: false },
     { path: '/teacher/bank', label: 'بنك الأسئلة', icon: Settings, exact: false },
+    { path: '/teacher/lessons', label: 'فيديوهات الشرح', icon: Video, exact: false },
     { path: '/teacher/notifications', label: 'الإشعارات', icon: Bell, exact: false },
     { path: '/teacher/admin', label: 'الطلاب والإدارة', icon: ShieldCheck, exact: false },
   ];
@@ -275,6 +278,7 @@ export function TeacherPortal() {
           <Route path="/quizzes/new" element={<QuizForm />} />
           <Route path="/quizzes/edit/:id" element={<QuizForm />} />
           <Route path="/bank" element={<QuestionBank />} />
+          <Route path="/lessons" element={<AiLessonStudio />} />
           <Route path="/notifications" element={<NotificationsManager />} />
           <Route path="/admin/*" element={<TeacherAdministration />} />
         </Routes>

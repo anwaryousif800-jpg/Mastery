@@ -26,6 +26,10 @@ import {
   AppNotification,
   AppRelease,
   BankQuestion,
+  EducationalLesson,
+  LessonAccent,
+  LessonSlide,
+  LessonVoice,
   Quiz,
   QuizQuestion,
   StudentAccount,
@@ -1301,6 +1305,211 @@ export async function saveAndroidRelease(params: {
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+// ====================
+// Educational Video Lessons (Strict Per-Teacher Isolation)
+// ====================
+const VALID_LESSON_VOICES = new Set<LessonVoice>(['Charon', 'Kore', 'Puck', 'Fenrir', 'Zephyr']);
+const VALID_LESSON_ACCENTS = new Set<LessonAccent>(['sky', 'teal', 'amber', 'indigo', 'emerald', 'rose']);
+
+function sanitizeLessonSlides(slides: LessonSlide[]): LessonSlide[] {
+  const accentOrder: LessonAccent[] = ['sky', 'teal', 'indigo', 'amber', 'emerald', 'rose'];
+  return slides.slice(0, 10).map((s, idx) => {
+    const title = String(s.title || `الجزء ${idx + 1}`).trim().slice(0, 160) || `الجزء ${idx + 1}`;
+    const bullets = (Array.isArray(s.bulletPoints) ? s.bulletPoints : [])
+      .map((b) => String(b || '').trim().slice(0, 260))
+      .filter(Boolean)
+      .slice(0, 5);
+    if (bullets.length === 0) bullets.push(title);
+    const keyConcept = String(s.keyConcept || '').trim().slice(0, 320);
+    const narrationScript = (
+      String(s.narrationScript || '').trim() ||
+      `${title}. ${bullets.join('. ')}. ${keyConcept}`
+    )
+      .trim()
+      .slice(0, 1200);
+    const visualAccent: LessonAccent = VALID_LESSON_ACCENTS.has(s.visualAccent)
+      ? s.visualAccent
+      : accentOrder[idx % accentOrder.length];
+    const suggestedDurationSec = Math.max(
+      6,
+      Math.min(120, Math.round(Number(s.suggestedDurationSec) || 18))
+    );
+    return {
+      title,
+      bulletPoints: bullets,
+      keyConcept,
+      narrationScript,
+      visualAccent,
+      suggestedDurationSec,
+    };
+  });
+}
+
+function mapLessonDoc(id: string, data: Record<string, unknown>): EducationalLesson {
+  const rawVoice = String(data.voice || 'Charon') as LessonVoice;
+  const voice: LessonVoice = VALID_LESSON_VOICES.has(rawVoice) ? rawVoice : 'Charon';
+  const rawSlides = Array.isArray(data.slides) ? (data.slides as LessonSlide[]) : [];
+  const slides = sanitizeLessonSlides(rawSlides);
+  return {
+    id,
+    teacherId: String(data.teacherId || ''),
+    teacherName: String(data.teacherName || 'المعلم'),
+    title: String(data.title || 'درس تعليمي'),
+    subject: String(data.subject || 'عام'),
+    summary: String(data.summary || ''),
+    voice,
+    status: data.status === 'published' ? 'published' : 'draft',
+    slides,
+    durationEstimateSeconds: Math.max(
+      10,
+      Math.min(3600, Math.round(Number(data.durationEstimateSeconds) || 60))
+    ),
+    createdAt: toIso(data.createdAt),
+    updatedAt: toIso(data.updatedAt),
+  };
+}
+
+export async function fetchLessonsForTeacher(
+  teacherId: string,
+  isAdmin = false
+): Promise<EducationalLesson[]> {
+  const path = colName('lessons');
+  try {
+    const q = isAdmin
+      ? query(collection(db, path), limit(50))
+      : query(collection(db, path), where('teacherId', '==', teacherId), limit(50));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => mapLessonDoc(d.id, d.data() as Record<string, unknown>))
+      .sort((a, b) => (b.updatedAt || b.createdAt || '').localeCompare(a.updatedAt || a.createdAt || ''));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function fetchPublishedLessonsForStudent(
+  teacherId: string
+): Promise<EducationalLesson[]> {
+  const path = colName('lessons');
+  try {
+    const q = query(
+      collection(db, path),
+      where('teacherId', '==', teacherId),
+      where('status', '==', 'published'),
+      limit(50)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => mapLessonDoc(d.id, d.data() as Record<string, unknown>))
+      .sort((a, b) => (b.updatedAt || b.createdAt || '').localeCompare(a.updatedAt || a.createdAt || ''));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function createEducationalLesson(params: {
+  teacherId: string;
+  teacherName: string;
+  title: string;
+  subject: string;
+  summary: string;
+  voice: LessonVoice;
+  status: 'draft' | 'published';
+  slides: LessonSlide[];
+}): Promise<string> {
+  const path = colName('lessons');
+  const slides = sanitizeLessonSlides(params.slides);
+  if (slides.length === 0) {
+    throw new Error('يجب أن يحتوي الدرس على شريحة واحدة على الأقل.');
+  }
+  const durationEstimateSeconds = Math.max(
+    10,
+    Math.min(
+      3600,
+      slides.reduce((sum, s) => sum + s.suggestedDurationSec, 0)
+    )
+  );
+  const voice: LessonVoice = VALID_LESSON_VOICES.has(params.voice) ? params.voice : 'Charon';
+  try {
+    const ref = await addDoc(collection(db, path), {
+      teacherId: params.teacherId,
+      teacherName: params.teacherName.trim().slice(0, 120) || 'المعلم',
+      title: params.title.trim().slice(0, 200) || 'درس تعليمي',
+      subject: params.subject.trim().slice(0, 100) || 'عام',
+      summary: params.summary.trim().slice(0, 1000),
+      voice,
+      status: params.status === 'published' ? 'published' : 'draft',
+      slides,
+      durationEstimateSeconds,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return ref.id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function updateEducationalLesson(
+  lessonId: string,
+  updates: {
+    title?: string;
+    subject?: string;
+    summary?: string;
+    voice?: LessonVoice;
+    status?: 'draft' | 'published';
+    slides?: LessonSlide[];
+  }
+): Promise<void> {
+  const path = `${colName('lessons')}/${lessonId}`;
+  const payload: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+  if (updates.title !== undefined) {
+    payload.title = updates.title.trim().slice(0, 200) || 'درس تعليمي';
+  }
+  if (updates.subject !== undefined) {
+    payload.subject = updates.subject.trim().slice(0, 100) || 'عام';
+  }
+  if (updates.summary !== undefined) {
+    payload.summary = updates.summary.trim().slice(0, 1000);
+  }
+  if (updates.voice !== undefined) {
+    payload.voice = VALID_LESSON_VOICES.has(updates.voice) ? updates.voice : 'Charon';
+  }
+  if (updates.status !== undefined) {
+    payload.status = updates.status === 'published' ? 'published' : 'draft';
+  }
+  if (updates.slides !== undefined) {
+    const cleanSlides = sanitizeLessonSlides(updates.slides);
+    if (cleanSlides.length === 0) {
+      throw new Error('يجب أن يحتوي الدرس على شريحة واحدة على الأقل.');
+    }
+    payload.slides = cleanSlides;
+    payload.durationEstimateSeconds = Math.max(
+      10,
+      Math.min(
+        3600,
+        cleanSlides.reduce((sum, s) => sum + s.suggestedDurationSec, 0)
+      )
+    );
+  }
+  try {
+    await updateDoc(doc(db, colName('lessons'), lessonId), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteEducationalLesson(lessonId: string): Promise<void> {
+  const path = `${colName('lessons')}/${lessonId}`;
+  try {
+    await deleteDoc(doc(db, colName('lessons'), lessonId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
   }
 }
 

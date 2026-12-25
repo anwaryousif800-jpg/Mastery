@@ -342,6 +342,28 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidLesson(data) {
+      return data.keys().hasAll([
+          'teacherId', 'teacherName', 'title', 'subject', 'summary',
+          'voice', 'status', 'slides', 'durationEstimateSeconds', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'teacherId', 'teacherName', 'title', 'subject', 'summary',
+          'voice', 'status', 'slides', 'durationEstimateSeconds', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.teacherId)
+        && data.teacherName is string && data.teacherName.size() >= 1 && data.teacherName.size() <= 120
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 100
+        && data.summary is string && data.summary.size() <= 1000
+        && data.voice in ['Charon', 'Kore', 'Puck', 'Fenrir', 'Zephyr']
+        && data.status in ['draft', 'published']
+        && data.slides is list && data.slides.size() >= 1 && data.slides.size() <= 10
+        && data.durationEstimateSeconds is number && data.durationEstimateSeconds >= 10 && data.durationEstimateSeconds <= 3600
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // ====================
     // Collection Rules
     // ====================
@@ -743,6 +765,35 @@ service cloud.firestore {
         && incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if isRootAdmin() && isValidId(announcementId);
+    }
+
+    match /lessons/{lessonId} {
+      allow get: if isValidId(lessonId) && (
+        (isTeacher() && (existing().teacherId == request.auth.uid || isAdmin()))
+        || (isStudent() && existing().teacherId == studentTeacherId() && existing().status == 'published')
+      );
+      allow list: if (isTeacher() && (existing().teacherId == request.auth.uid || isAdmin()))
+        || (isStudent() && existing().teacherId == studentTeacherId() && existing().status == 'published');
+      allow create: if isTeacher()
+        && isValidId(lessonId)
+        && isValidLesson(incoming())
+        && (incoming().teacherId == request.auth.uid || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isTeacher()
+        && isValidId(lessonId)
+        && isValidLesson(incoming())
+        && (existing().teacherId == request.auth.uid || isAdmin())
+        && incoming().teacherId == existing().teacherId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'subject', 'summary', 'voice', 'status', 'slides',
+          'durationEstimateSeconds', 'updatedAt'
+        ]);
+      allow delete: if isTeacher()
+        && isValidId(lessonId)
+        && (existing().teacherId == request.auth.uid || isAdmin());
     }
     // ======================================
     // BETA (PROVA) CHANNEL — ISOLATED RULES
@@ -1187,6 +1238,35 @@ service cloud.firestore {
         && incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if isRootAdmin() && isValidId(announcementId);
+    }
+
+    match /beta_lessons/{lessonId} {
+      allow get: if isValidId(lessonId) && (
+        (isBetaTeacher() && (existing().teacherId == request.auth.uid || isBetaAdmin()))
+        || (isBetaStudent() && existing().teacherId == betaStudentTeacherId() && existing().status == 'published')
+      );
+      allow list: if (isBetaTeacher() && (existing().teacherId == request.auth.uid || isBetaAdmin()))
+        || (isBetaStudent() && existing().teacherId == betaStudentTeacherId() && existing().status == 'published');
+      allow create: if isBetaTeacher()
+        && isValidId(lessonId)
+        && isValidLesson(incoming())
+        && (incoming().teacherId == request.auth.uid || isBetaAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isBetaTeacher()
+        && isValidId(lessonId)
+        && isValidLesson(incoming())
+        && (existing().teacherId == request.auth.uid || isBetaAdmin())
+        && incoming().teacherId == existing().teacherId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'subject', 'summary', 'voice', 'status', 'slides',
+          'durationEstimateSeconds', 'updatedAt'
+        ]);
+      allow delete: if isBetaTeacher()
+        && isValidId(lessonId)
+        && (existing().teacherId == request.auth.uid || isBetaAdmin());
     }
   }
 }
