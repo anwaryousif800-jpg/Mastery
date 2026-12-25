@@ -215,7 +215,7 @@ export function TeacherPortal() {
 
   return (
     <div className="grid grid-cols-12 gap-6 lg:gap-8">
-      <aside className="col-span-12 lg:col-span-3 flex lg:flex-col gap-2 overflow-x-auto lg:overflow-x-visible pb-2 lg:pb-0 no-scrollbar">
+      <aside className="col-span-12 lg:col-span-3 grid grid-cols-2 sm:grid-cols-3 lg:flex lg:flex-col gap-2">
         <div className="hidden lg:flex items-center gap-3 p-4 mb-2 glass-panel rounded-2xl">
           {teacherProfile.photoUrl ? (
             <img
@@ -244,16 +244,16 @@ export function TeacherPortal() {
             <Link
               key={item.path}
               to={item.path}
-              className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold whitespace-nowrap shrink-0 transition-colors ${
+              className={`min-h-[44px] flex items-center gap-2.5 px-3.5 py-2.5 lg:px-4 lg:py-3 rounded-xl text-xs sm:text-sm font-bold transition-colors ${
                 active
-                  ? 'bg-sky-600 text-white'
+                  ? 'bg-sky-600 text-white shadow-sm'
                   : 'glass-surface text-slate-700 dark:text-slate-200 hover:border-sky-500/40'
               }`}
             >
               <Icon className="w-4 h-4 shrink-0" />
-              <span>{item.label}</span>
+              <span className="truncate">{item.label}</span>
               {item.path === '/teacher/notifications' && unreadInboxCount > 0 && (
-                <span className="font-mono tabular-nums bg-red-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full ms-auto">
+                <span className="font-mono tabular-nums bg-red-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full ms-auto shrink-0">
                   {unreadInboxCount}
                 </span>
               )}
@@ -264,7 +264,7 @@ export function TeacherPortal() {
         <button
           type="button"
           onClick={handleLogout}
-          className="flex lg:w-full items-center gap-3 px-4 py-3 rounded-xl text-red-500 hover:bg-red-500/10 transition-colors text-sm font-bold lg:mt-4 whitespace-nowrap shrink-0"
+          className="col-span-2 sm:col-span-3 lg:col-span-1 min-h-[44px] flex lg:w-full items-center justify-center lg:justify-start gap-2.5 px-4 py-2.5 lg:py-3 rounded-xl text-red-500 border border-red-500/20 lg:border-transparent hover:bg-red-500/10 transition-colors text-xs sm:text-sm font-bold lg:mt-4"
         >
           <LogOut className="w-4 h-4 shrink-0" />
           <span>تسجيل الخروج</span>
@@ -364,48 +364,145 @@ function Dashboard() {
 
   async function downloadPDF() {
     if (exportingType) return;
-    const element = document.getElementById('submissions-report');
-    if (!element) return;
-
     setExportNotice(null);
     setExportingType('pdf');
     const filename = `تقرير_نتائج_الطلاب_${format(new Date(), 'yyyy-MM-dd')}.pdf`;
-    const prevCssText = element.style.cssText;
 
+    const escapeHtml = (value: unknown) =>
+      String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
+    const rowsHtml = filteredSubmissions
+      .map((sub, index) => {
+        const statusText =
+          sub.status === 'completed'
+            ? 'مكتمل'
+            : sub.status === 'disqualified'
+              ? 'مستبعد'
+              : 'قيد الحل';
+        const statusColor =
+          sub.status === 'completed'
+            ? '#0d9488'
+            : sub.status === 'disqualified'
+              ? '#dc2626'
+              : '#d97706';
+        const completedText = sub.completedAt
+          ? format(new Date(sub.completedAt), 'yyyy-MM-dd HH:mm')
+          : '-';
+        const rowBg = index % 2 === 0 ? '#ffffff' : '#f8fafc';
+        return `<tr style="background:${rowBg};">
+          <td style="padding:8px 6px;border:1px solid #cbd5e1;text-align:center;">${index + 1}</td>
+          <td style="padding:8px 8px;border:1px solid #cbd5e1;font-weight:700;">${escapeHtml(sub.studentName)}</td>
+          <td style="padding:8px 6px;border:1px solid #cbd5e1;text-align:center;">${escapeHtml(sub.studentCode)}</td>
+          <td style="padding:8px 8px;border:1px solid #cbd5e1;">${escapeHtml(sub.quizTitle)}</td>
+          <td style="padding:8px 6px;border:1px solid #cbd5e1;text-align:center;font-weight:700;">${escapeHtml(sub.score)} / ${escapeHtml(sub.totalPoints)}</td>
+          <td style="padding:8px 6px;border:1px solid #cbd5e1;text-align:center;font-weight:700;color:${statusColor};">${statusText}</td>
+          <td style="padding:8px 6px;border:1px solid #cbd5e1;text-align:center;font-size:11px;color:#475569;">${escapeHtml(completedText)}</td>
+        </tr>`;
+      })
+      .join('');
+
+    const reportHtml = `<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <style>
+    * { box-sizing: border-box; color: #0f172a; }
+    body { margin: 0; padding: 20px; background: #ffffff; font-family: Arial, Tahoma, sans-serif; direction: rtl; color: #0f172a; }
+    h1 { margin: 0 0 6px; font-size: 20px; font-weight: 800; color: #0c4a6e; }
+    .meta { margin: 0 0 16px; font-size: 12px; color: #475569; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; background: #ffffff; }
+    thead tr { background: #0284c7; color: #ffffff; }
+    th { padding: 9px 6px; border: 1px solid #0284c7; color: #ffffff; font-weight: 700; text-align: right; }
+    th.center { text-align: center; }
+    .footer { margin-top: 16px; font-size: 11px; color: #64748b; text-align: center; }
+  </style>
+</head>
+<body>
+  <div id="pdf-root" style="width:740px;background:#ffffff;padding:8px;">
+    <h1>تقرير نتائج الطلاب — منصة إتقان</h1>
+    <p class="meta">المعلم: ${escapeHtml(teacherProfile?.name || '-')} | تاريخ التصدير: ${escapeHtml(format(new Date(), 'yyyy-MM-dd HH:mm'))} | إجمالي السجلات: ${filteredSubmissions.length}</p>
+    <table>
+      <thead>
+        <tr>
+          <th class="center">#</th>
+          <th>اسم الطالب</th>
+          <th class="center">الكود</th>
+          <th>الاختبار</th>
+          <th class="center">الدرجة</th>
+          <th class="center">الحالة</th>
+          <th class="center">الانتهاء</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${rowsHtml || '<tr><td colspan="7" style="padding:18px;text-align:center;border:1px solid #cbd5e1;color:#64748b;">لا توجد نتائج مطابقة للعرض حالياً</td></tr>'}
+      </tbody>
+    </table>
+    <p class="footer">تم إنشاء هذا التقرير بواسطة منصة إتقان — JoTech (م. يوسف أنور فتحي)</p>
+  </div>
+</body>
+</html>`;
+
+    let iframe: HTMLIFrameElement | null = null;
     try {
-      // Force crisp A4 white light-mode layout offscreen so mobile widths and dark mode never break PDF output
-      element.style.display = 'block';
-      element.style.position = 'fixed';
-      element.style.top = '0';
-      element.style.left = '-9999px';
-      element.style.width = '794px';
-      element.style.backgroundColor = '#ffffff';
-      element.style.color = '#0f172a';
-      element.style.zIndex = '-1';
+      // Isolated iframe excludes Tailwind v4 oklch()/color-mix() stylesheets so html2canvas works on every Android WebView
+      iframe = document.createElement('iframe');
+      iframe.setAttribute('aria-hidden', 'true');
+      iframe.style.position = 'fixed';
+      iframe.style.top = '0';
+      iframe.style.left = '-10000px';
+      iframe.style.width = '794px';
+      iframe.style.height = '1123px';
+      iframe.style.border = '0';
+      iframe.style.background = '#ffffff';
+      iframe.style.visibility = 'hidden';
+      document.body.appendChild(iframe);
+
+      const frameDoc = iframe.contentDocument;
+      if (!frameDoc) {
+        throw new Error('تعذر تهيئة مستند PDF.');
+      }
+      frameDoc.open();
+      frameDoc.write(reportHtml);
+      frameDoc.close();
+
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 120));
+      const rootEl = frameDoc.getElementById('pdf-root') || frameDoc.body;
 
       const opt = {
-        margin: 10,
+        margin: 8,
         filename,
-        image: { type: 'jpeg' as const, quality: 0.96 },
-        html2canvas: { scale: 2, useCORS: true, letterRendering: true, backgroundColor: '#ffffff' },
+        image: { type: 'jpeg' as const, quality: 0.95 },
+        html2canvas: {
+          scale: 2,
+          useCORS: true,
+          letterRendering: true,
+          backgroundColor: '#ffffff',
+          windowWidth: 794,
+        },
         jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' as const },
       };
 
-      const pdfBlob = (await html2pdf().set(opt).from(element).outputPdf('blob')) as Blob;
+      const pdfBlob = (await html2pdf().set(opt).from(rootEl).outputPdf('blob')) as Blob;
       const saved = await saveExportedFile({
         filename,
         mimeType: 'application/pdf',
         blob: pdfBlob,
       });
       setExportNotice({ type: 'success', text: saved.message });
-    } catch (err: unknown) {
+    } catch {
       setExportNotice({
         type: 'error',
-        text: (err as Error)?.message || 'تعذر تصدير ملف PDF. يرجى المحاولة مرة أخرى.',
+        text: 'تعذر تصدير ملف PDF حالياً. يمكنك استخدام زر تصدير Excel كبديل فوري.',
       });
     } finally {
-      element.style.cssText = prevCssText;
-      element.style.display = 'none';
+      if (iframe && iframe.parentNode) {
+        iframe.parentNode.removeChild(iframe);
+      }
       setExportingType(null);
     }
   }

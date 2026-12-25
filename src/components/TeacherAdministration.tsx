@@ -53,68 +53,68 @@ export function TeacherAdministration() {
 
   return (
     <div className="space-y-6">
-      <div className="glass-panel rounded-2xl p-2 flex items-center gap-2 overflow-x-auto no-scrollbar">
+      <div className="glass-panel rounded-2xl p-2 grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
         <button
           type="button"
           onClick={() => setActiveTab('students')}
-          className={`px-5 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors ${
+          className={`min-h-[44px] px-3.5 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center sm:justify-start gap-2 transition-colors ${
             activeTab === 'students'
               ? 'bg-sky-600 text-white'
               : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/50 dark:hover:bg-white/[0.06]'
           }`}
         >
-          <Users className="w-4 h-4" />
-          إدارة الطلاب
+          <Users className="w-4 h-4 shrink-0" />
+          <span className="truncate">إدارة الطلاب</span>
         </button>
         <button
           type="button"
           onClick={() => setActiveTab('submissions')}
-          className={`px-5 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors ${
+          className={`min-h-[44px] px-3.5 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center sm:justify-start gap-2 transition-colors ${
             activeTab === 'submissions'
               ? 'bg-sky-600 text-white'
               : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/50 dark:hover:bg-white/[0.06]'
           }`}
         >
-          <BarChart3 className="w-4 h-4" />
-          مراجعة الإجابات
+          <BarChart3 className="w-4 h-4 shrink-0" />
+          <span className="truncate">مراجعة الإجابات</span>
         </button>
         <button
           type="button"
           onClick={() => setActiveTab('global_settings')}
-          className={`px-5 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors ${
+          className={`min-h-[44px] px-3.5 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center sm:justify-start gap-2 transition-colors ${
             activeTab === 'global_settings'
               ? 'bg-sky-600 text-white'
               : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/50 dark:hover:bg-white/[0.06]'
           }`}
         >
-          <Settings className="w-4 h-4" />
-          إعدادات النظام
+          <Settings className="w-4 h-4 shrink-0" />
+          <span className="truncate">إعدادات النظام</span>
         </button>
         {isAdmin && (
           <>
             <button
               type="button"
               onClick={() => setActiveTab('teachers')}
-              className={`px-5 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors ${
+              className={`min-h-[44px] px-3.5 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center sm:justify-start gap-2 transition-colors ${
                 activeTab === 'teachers'
                   ? 'bg-amber-600 text-white'
                   : 'text-amber-600 dark:text-amber-400 hover:bg-amber-500/10'
               }`}
             >
-              <Crown className="w-4 h-4" />
-              المعلمون والصلاحيات
+              <Crown className="w-4 h-4 shrink-0" />
+              <span className="truncate">المعلمون والصلاحيات</span>
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('backup')}
-              className={`px-5 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors ${
+              className={`min-h-[44px] px-3.5 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center sm:justify-start gap-2 transition-colors ${
                 activeTab === 'backup'
                   ? 'bg-teal-600 text-white'
                   : 'text-teal-600 dark:text-teal-400 hover:bg-teal-500/10'
               }`}
             >
-              <Database className="w-4 h-4" />
-              النسخ الاحتياطي
+              <Database className="w-4 h-4 shrink-0" />
+              <span className="truncate">النسخ الاحتياطي</span>
             </button>
           </>
         )}

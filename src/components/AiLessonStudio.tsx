@@ -21,6 +21,11 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { auth } from '../lib/firebase';
 import {
+  describeNetworkApiError,
+  describeUnreachableApiError,
+  resolveApiUrl,
+} from '../lib/api';
+import {
   createAppNotification,
   createEducationalLesson,
   deleteEducationalLesson,
@@ -140,25 +145,43 @@ export function AiLessonStudio() {
         base64Data = await fileToBase64(selectedFile);
       }
 
-      const apiBase = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
-      const resp = await fetch(`${apiBase}/api/ai/lesson-generate`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({
-          fileName: selectedFile?.name || '',
-          mimeType: selectedFile?.type || '',
-          base64Data,
-          rawTextContent: rawText.trim(),
-          defaultSubject: subjectInput.trim() || 'عام',
-          slideCount,
-          instructions: instructions.trim(),
-        }),
-      });
+      const apiEndpoint = await resolveApiUrl('/api/ai/lesson-generate');
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 55_000);
 
-      const data = (await resp.json()) as {
+      let resp: Response;
+      try {
+        resp = await fetch(apiEndpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          signal: controller.signal,
+          body: JSON.stringify({
+            fileName: selectedFile?.name || '',
+            mimeType: selectedFile?.type || '',
+            base64Data,
+            rawTextContent: rawText.trim(),
+            defaultSubject: subjectInput.trim() || 'عام',
+            slideCount,
+            instructions: instructions.trim(),
+          }),
+        });
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
+
+      const contentType = resp.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        setFeedback({
+          type: 'error',
+          text: describeUnreachableApiError('خدمة توليد فيديوهات الشرح', resp.status),
+        });
+        return;
+      }
+
+      let data: {
         error?: string;
         lesson?: {
           title: string;
@@ -166,7 +189,16 @@ export function AiLessonStudio() {
           summary: string;
           slides: LessonSlide[];
         };
-      };
+      } = {};
+      try {
+        data = (await resp.json()) as typeof data;
+      } catch {
+        setFeedback({
+          type: 'error',
+          text: describeUnreachableApiError('خدمة توليد فيديوهات الشرح', resp.status),
+        });
+        return;
+      }
 
       if (!resp.ok || !data.lesson) {
         setFeedback({
@@ -186,8 +218,14 @@ export function AiLessonStudio() {
         type: 'success',
         text: 'تم تفريغ الملف وتحويله إلى فيديو تعليمي باللغة العربية! يمكنك مراجعته وتعديله ثم نشره لطلابك.',
       });
-    } catch {
-      setFeedback({ type: 'error', text: 'حدث خطأ أثناء الاتصال بالخادم. تأكد من اتصالك بالإنترنت.' });
+    } catch (err: unknown) {
+      const isTimeout = err instanceof Error && err.name === 'AbortError';
+      setFeedback({
+        type: 'error',
+        text: isTimeout
+          ? 'استغرقت معالجة الملف وقتاً أطول من المعتاد. حاول تقسيم الملف أو تقليل عدد الشرائح ثم أعد المحاولة.'
+          : describeNetworkApiError('خدمة توليد فيديوهات الشرح'),
+      });
     } finally {
       setGenerating(false);
     }

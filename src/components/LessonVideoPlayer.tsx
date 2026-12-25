@@ -15,6 +15,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { auth } from '../lib/firebase';
+import { resolveApiUrl } from '../lib/api';
 import { saveExportedFile } from '../lib/fileDownload';
 import { LessonAccent, LessonSlide, LessonVoice } from '../types';
 
@@ -392,8 +393,8 @@ export function LessonVideoPlayer({
         const user = auth.currentUser;
         if (!user) return null;
         const idToken = await user.getIdToken();
-        const apiBase = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
-        const resp = await fetch(`${apiBase}/api/ai/lesson-tts`, {
+        const apiEndpoint = await resolveApiUrl('/api/ai/lesson-tts');
+        const resp = await fetch(apiEndpoint, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

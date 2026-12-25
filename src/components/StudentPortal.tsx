@@ -25,6 +25,7 @@ import {
   syncBackgroundNotificationConfig,
 } from '../lib/capacitorBridge';
 import { activeFirebaseConfig, auth, db } from '../lib/firebase';
+import { getApiBaseUrl } from '../lib/api';
 import { AvailableAppUpdate, checkLatestAndroidUpdate } from '../lib/appUpdates';
 import { AppNotification, EducationalLesson, Quiz } from '../types';
 import { formatArabicDateTime, formatDurationArabic } from '../lib/utils';
@@ -179,7 +180,7 @@ export function StudentPortal() {
             const refreshToken =
               (currentUser as unknown as { refreshToken?: string }).refreshToken || '';
             return syncBackgroundNotificationConfig({
-              apiBaseUrl: String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '') || undefined,
+              apiBaseUrl: getApiBaseUrl() || undefined,
               userRole: 'student',
               userUid: studentUid,
               teacherId,

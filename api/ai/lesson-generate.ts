@@ -23,6 +23,7 @@ const DEFAULT_ORIGINS = [
   'http://localhost',
   'capacitor://localhost',
   'http://localhost:3000',
+  'https://mastery-steel.vercel.app',
 ];
 
 const PROJECT_ID =
@@ -479,7 +480,7 @@ ${instructions ? `- تعليمات إضافية من المعلم: "${instructio
 
     const ai = new GoogleGenAI({
       apiKey,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' }, timeout: 35_000 },
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' }, timeout: 24_000 },
     });
 
     const schema = {
