@@ -17,6 +17,8 @@ import {
   X,
   Lock,
   Globe2,
+  Image as ImageIcon,
+  RefreshCw,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { auth } from '../lib/firebase';
@@ -33,8 +35,27 @@ import {
   updateEducationalLesson,
 } from '../lib/firestoreService';
 import { formatDurationArabic } from '../lib/utils';
-import { EducationalLesson, LessonAccent, LessonSlide, LessonVoice } from '../types';
+import { sanitizeSceneSvg, sceneSvgToDataUrl } from '../lib/sceneSvg';
+import {
+  EducationalLesson,
+  LessonAccent,
+  LessonDiagramItem,
+  LessonDiagramType,
+  LessonSlide,
+  LessonVoice,
+} from '../types';
 import { LessonVideoPlayer } from './LessonVideoPlayer';
+
+const DIAGRAM_OPTIONS: Array<{ id: LessonDiagramType; label: string }> = [
+  { id: 'none', label: 'بدون رسم توضيحي' },
+  { id: 'steps', label: 'خطوات متسلسلة' },
+  { id: 'cycle', label: 'دورة مستمرة' },
+  { id: 'compare', label: 'مقارنة جنب لجنب' },
+  { id: 'timeline', label: 'خط زمني' },
+  { id: 'hierarchy', label: 'هيكل هرمي' },
+  { id: 'bars', label: 'رسم بياني بالأعمدة' },
+  { id: 'equation', label: 'معادلة بصرية (سبب + نتيجة)' },
+];
 
 const VOICE_OPTIONS: Array<{ id: LessonVoice; label: string; hint: string }> = [
   { id: 'Charon', label: 'صوت معلم هادئ (Charon)', hint: 'واضح وعميق للشرح العلمي' },
@@ -77,7 +98,12 @@ export function AiLessonStudio() {
   const [slideCount, setSlideCount] = useState(6);
   const [voice, setVoice] = useState<LessonVoice>('Charon');
   const [instructions, setInstructions] = useState('');
+  const [includeVisuals, setIncludeVisuals] = useState(true);
+  const [generateAiScenes, setGenerateAiScenes] = useState(true);
+  const [workContext, setWorkContext] = useState('');
   const [generating, setGenerating] = useState(false);
+  const [sceneProgress, setSceneProgress] = useState<{ done: number; total: number } | null>(null);
+  const [regeneratingSlideIdx, setRegeneratingSlideIdx] = useState<number | null>(null);
 
   // Active editor state
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -166,6 +192,8 @@ export function AiLessonStudio() {
             defaultSubject: subjectInput.trim() || 'عام',
             slideCount,
             instructions: instructions.trim(),
+            includeVisuals,
+            workContext: workContext.trim(),
           }),
         });
       } finally {
@@ -208,16 +236,26 @@ export function AiLessonStudio() {
         return;
       }
 
+      const initialSlides = data.lesson.slides;
       setEditingId(null);
       setLessonTitle(data.lesson.title);
       setLessonSubject(data.lesson.subject);
       setLessonSummary(data.lesson.summary);
-      setSlides(data.lesson.slides);
+      setSlides(initialSlides);
       setPreviewOpen(true);
-      setFeedback({
-        type: 'success',
-        text: 'تم تفريغ الملف وتحويله إلى فيديو تعليمي باللغة العربية! يمكنك مراجعته وتعديله ثم نشره لطلابك.',
-      });
+
+      if (generateAiScenes && initialSlides.length > 0) {
+        setFeedback({
+          type: 'success',
+          text: 'تم تفريغ الملف! جاري الآن رسم مشاهد واقعية بالذكاء الاصطناعي لكل شريحة تلقائياً...',
+        });
+        void generateAllScenes(initialSlides, data.lesson.subject, idToken);
+      } else {
+        setFeedback({
+          type: 'success',
+          text: 'تم تفريغ الملف وتحويله إلى فيديو تعليمي باللغة العربية! يمكنك مراجعته وتعديله ثم نشره لطلابك.',
+        });
+      }
     } catch (err: unknown) {
       const isTimeout = err instanceof Error && err.name === 'AbortError';
       setFeedback({
@@ -228,6 +266,144 @@ export function AiLessonStudio() {
       });
     } finally {
       setGenerating(false);
+    }
+  }
+
+  async function requestSceneSvg(
+    slide: LessonSlide,
+    subject: string,
+    idToken: string
+  ): Promise<{ svg: string; error?: string }> {
+    const endpoint = await resolveApiUrl('/api/ai/lesson-scene');
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 40_000);
+    try {
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          title: slide.title,
+          subject,
+          keyConcept: slide.keyConcept,
+          bulletPoints: slide.bulletPoints,
+          visualAccent: slide.visualAccent,
+          workContext: workContext.trim(),
+          realWorldScenario: slide.realWorldScenario || null,
+        }),
+      });
+      const ct = resp.headers.get('content-type') || '';
+      if (!ct.includes('application/json')) {
+        return {
+          svg: '',
+          error: describeUnreachableApiError('خدمة رسم المشاهد الواقعية', resp.status),
+        };
+      }
+      const payload = (await resp.json()) as { sceneSvg?: string; error?: string };
+      if (!resp.ok) {
+        return {
+          svg: '',
+          error: payload.error || 'تعذر رسم مشهد جديد حالياً. يرجى المحاولة مرة أخرى.',
+        };
+      }
+      const clean = payload.sceneSvg ? sanitizeSceneSvg(payload.sceneSvg) : '';
+      return clean
+        ? { svg: clean }
+        : { svg: '', error: 'لم يرجع الخادم رسماً صالحاً. حاول مرة أخرى.' };
+    } catch (err: unknown) {
+      const isTimeout = err instanceof Error && err.name === 'AbortError';
+      return {
+        svg: '',
+        error: isTimeout
+          ? 'استغرق رسم المشهد وقتاً أطول من المعتاد. اضغط إعادة المحاولة.'
+          : describeNetworkApiError('خدمة رسم المشاهد الواقعية'),
+      };
+    } finally {
+      window.clearTimeout(timeoutId);
+    }
+  }
+
+  async function generateAllScenes(
+    targetSlides: LessonSlide[],
+    subject: string,
+    idToken: string
+  ) {
+    setSceneProgress({ done: 0, total: targetSlides.length });
+    let generatedCount = 0;
+    let doneCount = 0;
+
+    // Run in batches of 2 so preview stays responsive and avoids rate bursts
+    for (let i = 0; i < targetSlides.length; i += 2) {
+      const batch = targetSlides.slice(i, i + 2).map((slide, offset) => ({
+        index: i + offset,
+        slide,
+      }));
+      const results = await Promise.all(
+        batch.map(async ({ index, slide }) => {
+          const { svg } = await requestSceneSvg(slide, subject, idToken);
+          doneCount += 1;
+          setSceneProgress({ done: doneCount, total: targetSlides.length });
+          return { index, svg };
+        })
+      );
+
+      for (const { index, svg } of results) {
+        if (svg) {
+          generatedCount += 1;
+          setSlides((prev) =>
+            prev.map((s, idx) => (idx === index ? { ...s, sceneSvg: svg } : s))
+          );
+        }
+      }
+    }
+
+    setSceneProgress(null);
+    if (generatedCount > 0) {
+      setFeedback({
+        type: 'success',
+        text: `تم تجهيز الفيديو التعليمي ورسم ${generatedCount} من ${targetSlides.length} مشاهد واقعية بالذكاء الاصطناعي بنجاح!`,
+      });
+    } else {
+      setFeedback({
+        type: 'success',
+        text: 'تم إنشاء الفيديو التعليمي بنجاح! يمكنك الضغط على «توليد مشهد واقعي» داخل أي شريحة لرسم مشهدها.',
+      });
+    }
+  }
+
+  async function handleRegenerateSlideScene(idx: number) {
+    const slide = slides[idx];
+    if (!slide || regeneratingSlideIdx !== null) return;
+    setRegeneratingSlideIdx(idx);
+    try {
+      const user = auth.currentUser;
+      if (!user) {
+        setFeedback({ type: 'error', text: 'يرجى إعادة تسجيل الدخول بحساب المعلم.' });
+        return;
+      }
+      const idToken = await user.getIdToken();
+      const { svg, error } = await requestSceneSvg(
+        slide,
+        lessonSubject || subjectInput || 'عام',
+        idToken
+      );
+      if (svg) {
+        updateSlideField(idx, { sceneSvg: svg });
+        setFeedback({
+          type: 'success',
+          text: `تم رسم مشهد واقعي جديد للشريحة ${idx + 1}.`,
+        });
+      } else {
+        setFeedback({
+          type: 'error',
+          text: error || 'تعذر رسم مشهد جديد حالياً. يرجى المحاولة مرة أخرى.',
+        });
+      }
+    } finally {
+      setRegeneratingSlideIdx(null);
     }
   }
 
@@ -242,6 +418,57 @@ export function AiLessonStudio() {
         const next = [...s.bulletPoints];
         next[bulletIdx] = value;
         return { ...s, bulletPoints: next };
+      })
+    );
+  }
+
+  function updateDiagramItem(
+    slideIdx: number,
+    itemIdx: number,
+    patch: Partial<LessonDiagramItem>
+  ) {
+    setSlides((prev) =>
+      prev.map((s, i) => {
+        if (i !== slideIdx) return s;
+        const items = [...(s.diagramItems || [])];
+        if (!items[itemIdx]) return s;
+        items[itemIdx] = { ...items[itemIdx], ...patch };
+        return { ...s, diagramItems: items };
+      })
+    );
+  }
+
+  function addDiagramItem(slideIdx: number) {
+    setSlides((prev) =>
+      prev.map((s, i) => {
+        if (i !== slideIdx) return s;
+        const items = [...(s.diagramItems || [])];
+        if (items.length >= 5) return s;
+        items.push({ label: `عنصر ${items.length + 1}`, detail: '', value: 60 });
+        return { ...s, diagramItems: items };
+      })
+    );
+  }
+
+  function removeDiagramItem(slideIdx: number, itemIdx: number) {
+    setSlides((prev) =>
+      prev.map((s, i) => {
+        if (i !== slideIdx) return s;
+        const items = (s.diagramItems || []).filter((_, idx) => idx !== itemIdx);
+        return { ...s, diagramItems: items };
+      })
+    );
+  }
+
+  function updateScenario(
+    slideIdx: number,
+    patch: Partial<{ context: string; situation: string; outcome: string }>
+  ) {
+    setSlides((prev) =>
+      prev.map((s, i) => {
+        if (i !== slideIdx) return s;
+        const current = s.realWorldScenario || { context: '', situation: '', outcome: '' };
+        return { ...s, realWorldScenario: { ...current, ...patch } };
       })
     );
   }
@@ -391,7 +618,14 @@ export function AiLessonStudio() {
     setLessonSubject(lesson.subject);
     setLessonSummary(lesson.summary);
     setVoice(lesson.voice);
-    setSlides(lesson.slides.map((s) => ({ ...s, bulletPoints: [...s.bulletPoints] })));
+    setSlides(
+      lesson.slides.map((s) => ({
+        ...s,
+        bulletPoints: [...s.bulletPoints],
+        diagramItems: s.diagramItems ? s.diagramItems.map((it) => ({ ...it })) : undefined,
+        realWorldScenario: s.realWorldScenario ? { ...s.realWorldScenario } : undefined,
+      }))
+    );
     setPreviewOpen(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
@@ -539,32 +773,90 @@ export function AiLessonStudio() {
           </div>
         </div>
 
-        <div className="space-y-1">
-          <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-            تعليمات إضافية للمساعد (اختياري)
-          </label>
-          <input
-            type="text"
-            value={instructions}
-            onChange={(e) => setInstructions(e.target.value)}
-            placeholder="مثال: بسّط الشرح لطلاب الصف الأول الإعدادي وأضف مثالاً عملياً في النهاية"
-            className="glass-input w-full rounded-xl px-3.5 py-2.5 text-sm"
-          />
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="space-y-1">
+            <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+              مجال التطبيق العملي / بيئة العمل (اختياري)
+            </label>
+            <input
+              type="text"
+              value={workContext}
+              onChange={(e) => setWorkContext(e.target.value)}
+              placeholder="مثال: موقع هندسي، مستشفى، شركة برمجيات، مصنع، متجر..."
+              className="glass-input w-full rounded-xl px-3.5 py-2.5 text-sm"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+              تعليمات إضافية للمساعد (اختياري)
+            </label>
+            <input
+              type="text"
+              value={instructions}
+              onChange={(e) => setInstructions(e.target.value)}
+              placeholder="مثال: بسّط الشرح لطلاب الصف الأول الإعدادي وأضف أمثلة يومية"
+              className="glass-input w-full rounded-xl px-3.5 py-2.5 text-sm"
+            />
+          </div>
         </div>
 
-        <button
-          type="button"
-          onClick={handleGenerate}
-          disabled={generating || (!selectedFile && !rawText.trim())}
-          className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-extrabold disabled:opacity-50 transition-colors"
-        >
-          {generating ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
-          ) : (
-            <Sparkles className="w-4 h-4" />
+        <label className="flex items-start gap-3 p-3.5 rounded-2xl glass-surface border border-sky-500/25 cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={includeVisuals}
+            onChange={(e) => setIncludeVisuals(e.target.checked)}
+            className="mt-1 w-4 h-4 accent-sky-600 shrink-0"
+          />
+          <div className="space-y-0.5">
+            <p className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white">
+              إضافة رسومات توضيحية وأشكال ومواقف حقيقية من أرض العمل تلقائياً
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              يرسم المساعد مخططات (خطوات، دورات، مقارنات، أعمدة بيانية، هيكل هرمي) ويربط كل فكرة بموقف واقعي يظهر في الفيديو والملف المحمّل.
+            </p>
+          </div>
+        </label>
+
+        <label className="flex items-start gap-3 p-3.5 rounded-2xl glass-surface border border-emerald-500/25 cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={generateAiScenes}
+            onChange={(e) => setGenerateAiScenes(e.target.checked)}
+            className="mt-1 w-4 h-4 accent-emerald-600 shrink-0"
+          />
+          <div className="space-y-0.5">
+            <p className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white">
+              رسم مشاهد واقعية ملوّنة بالذكاء الاصطناعي لكل شريحة (مجاني)
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              يولّد المساعد مشهداً فيكتورياً واقعياً مخصصاً لكل شريحة (بيئة عمل، موقع هندسي، عيادة، معمل، متجر...) يعمل على النموذج المجاني ويُحفظ بخفة داخل الدرس ويظهر في الفيديو القابل للتحميل.
+            </p>
+          </div>
+        </label>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={handleGenerate}
+            disabled={generating || (!selectedFile && !rawText.trim())}
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-extrabold disabled:opacity-50 transition-colors"
+          >
+            {generating ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Sparkles className="w-4 h-4" />
+            )}
+            <span>{generating ? 'جاري تفريغ الملف وإنشاء الدرس...' : 'تفريغ وإنشاء فيديو الشرح'}</span>
+          </button>
+
+          {sceneProgress && (
+            <span className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-emerald-500/12 border border-emerald-500/30 text-xs font-extrabold text-emerald-700 dark:text-emerald-300">
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              جاري رسم المشاهد الواقعية ({sceneProgress.done} / {sceneProgress.total})...
+            </span>
           )}
-          <span>{generating ? 'جاري تفريغ الملف وإنشاء الدرس...' : 'تفريغ وإنشاء فيديو الشرح'}</span>
-        </button>
+        </div>
       </div>
 
       {/* Live Preview & Editor */}
@@ -705,6 +997,189 @@ export function AiLessonStudio() {
                     onChange={(e) => updateSlideField(idx, { narrationScript: e.target.value })}
                     className="glass-input w-full rounded-xl p-2.5 text-xs leading-relaxed"
                   />
+                </div>
+
+                {/* Diagram editor */}
+                <div className="rounded-xl border border-sky-500/20 bg-sky-500/5 p-3 space-y-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-bold text-sky-700 dark:text-sky-300">
+                        نوع الرسم التوضيحي
+                      </label>
+                      <select
+                        value={s.diagramType || 'none'}
+                        onChange={(e) => {
+                          const nextType = e.target.value as LessonDiagramType;
+                          const patch: Partial<LessonSlide> = { diagramType: nextType };
+                          if (nextType !== 'none' && (!s.diagramItems || s.diagramItems.length < 2)) {
+                            patch.diagramItems = [
+                              { label: 'العنصر الأول', detail: 'شرح مختصر', value: 75 },
+                              { label: 'العنصر الثاني', detail: 'شرح مختصر', value: 55 },
+                            ];
+                          }
+                          updateSlideField(idx, patch);
+                        }}
+                        className="glass-input w-full rounded-lg px-2.5 py-1.5 text-xs font-bold"
+                      >
+                        {DIAGRAM_OPTIONS.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    {s.diagramType && s.diagramType !== 'none' && (
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-bold text-sky-700 dark:text-sky-300">
+                          عنوان الرسم التوضيحي
+                        </label>
+                        <input
+                          type="text"
+                          value={s.diagramTitle || ''}
+                          onChange={(e) => updateSlideField(idx, { diagramTitle: e.target.value })}
+                          placeholder="مثال: مراحل التنفيذ في الموقع"
+                          className="glass-input w-full rounded-lg px-2.5 py-1.5 text-xs"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {s.diagramType && s.diagramType !== 'none' && (
+                    <div className="space-y-2">
+                      {(s.diagramItems || []).map((item, dIdx) => (
+                        <div key={dIdx} className="grid grid-cols-12 gap-1.5 items-center">
+                          <input
+                            type="text"
+                            value={item.label}
+                            onChange={(e) => updateDiagramItem(idx, dIdx, { label: e.target.value })}
+                            placeholder="العنوان"
+                            className="glass-input col-span-4 rounded-lg px-2 py-1.5 text-xs font-bold"
+                          />
+                          <input
+                            type="text"
+                            value={item.detail || ''}
+                            onChange={(e) => updateDiagramItem(idx, dIdx, { detail: e.target.value })}
+                            placeholder="وصف مختصر"
+                            className={`glass-input rounded-lg px-2 py-1.5 text-xs ${
+                              s.diagramType === 'bars' ? 'col-span-5' : 'col-span-7'
+                            }`}
+                          />
+                          {s.diagramType === 'bars' && (
+                            <input
+                              type="number"
+                              min={5}
+                              max={100}
+                              value={item.value ?? 50}
+                              onChange={(e) =>
+                                updateDiagramItem(idx, dIdx, {
+                                  value: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
+                                })
+                              }
+                              className="glass-input col-span-2 rounded-lg px-2 py-1.5 text-xs font-mono text-center"
+                            />
+                          )}
+                          {(s.diagramItems || []).length > 2 && (
+                            <button
+                              type="button"
+                              onClick={() => removeDiagramItem(idx, dIdx)}
+                              className="col-span-1 flex items-center justify-center p-1 text-red-500 hover:bg-red-500/10 rounded"
+                              aria-label="حذف العنصر"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                      {(s.diagramItems || []).length < 5 && (
+                        <button
+                          type="button"
+                          onClick={() => addDiagramItem(idx)}
+                          className="text-[11px] font-bold text-sky-600 dark:text-sky-400 hover:underline inline-flex items-center gap-1"
+                        >
+                          <Plus className="w-3 h-3" />
+                          إضافة عنصر للرسم
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Real-world scenario editor */}
+                <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 p-3 space-y-2">
+                  <p className="text-[11px] font-extrabold text-amber-700 dark:text-amber-300">
+                    موقف حقيقي من أرض الواقع / بيئة العمل (اختياري)
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      value={s.realWorldScenario?.context || ''}
+                      onChange={(e) => updateScenario(idx, { context: e.target.value })}
+                      placeholder="المكان / المجال (مثال: في عيادة / في مصنع)"
+                      className="glass-input rounded-lg px-2.5 py-1.5 text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={s.realWorldScenario?.outcome || ''}
+                      onChange={(e) => updateScenario(idx, { outcome: e.target.value })}
+                      placeholder="النتيجة العملية / الدرس المستفاد"
+                      className="glass-input rounded-lg px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={s.realWorldScenario?.situation || ''}
+                    onChange={(e) => updateScenario(idx, { situation: e.target.value })}
+                    placeholder="وصف مختصر للموقف الحقيقي وكيف تم تطبيق الفكرة عملياً..."
+                    className="glass-input w-full rounded-lg p-2 text-xs leading-relaxed"
+                  />
+                </div>
+
+                {/* AI-generated real-world SVG scene preview & regenerate */}
+                <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[11px] font-extrabold text-emerald-700 dark:text-emerald-300 inline-flex items-center gap-1.5">
+                      <ImageIcon className="w-3.5 h-3.5" />
+                      المشهد الواقعي المولّد بالذكاء الاصطناعي (مجاني)
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleRegenerateSlideScene(idx)}
+                        disabled={regeneratingSlideIdx !== null}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold disabled:opacity-50 transition-colors"
+                      >
+                        {regeneratingSlideIdx === idx ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <RefreshCw className="w-3 h-3" />
+                        )}
+                        {s.sceneSvg ? 'إعادة توليد المشهد' : 'توليد مشهد واقعي'}
+                      </button>
+                      {s.sceneSvg && (
+                        <button
+                          type="button"
+                          onClick={() => updateSlideField(idx, { sceneSvg: undefined })}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-red-500 hover:bg-red-500/10 text-[11px] font-bold"
+                        >
+                          <X className="w-3 h-3" />
+                          إزالة
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {s.sceneSvg ? (
+                    <div className="aspect-video w-full max-w-sm rounded-xl overflow-hidden border border-emerald-500/30 bg-slate-950/60">
+                      <img
+                        src={sceneSvgToDataUrl(s.sceneSvg)}
+                        alt={s.realWorldScenario?.context || s.title}
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      لم يُولَّد مشهد لهذه الشريحة بعد. اضغط على «توليد مشهد واقعي» لرسم موقف عملي مناسب لموضوع الشريحة.
+                    </p>
+                  )}
                 </div>
               </div>
             ))}

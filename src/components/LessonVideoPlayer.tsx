@@ -13,11 +13,20 @@ import {
   Sparkles,
   BookOpen,
   RotateCcw,
+  Briefcase,
+  Image as ImageIcon,
 } from 'lucide-react';
 import { auth } from '../lib/firebase';
 import { resolveApiUrl } from '../lib/api';
 import { saveExportedFile } from '../lib/fileDownload';
+import { sceneSvgToDataUrl } from '../lib/sceneSvg';
 import { LessonAccent, LessonSlide, LessonVoice } from '../types';
+import {
+  LessonDiagram,
+  SlideThemeIcon,
+  drawLessonDiagramOnCanvas,
+  hasSlideDiagram,
+} from './LessonDiagram';
 
 interface LessonVideoPlayerProps {
   title: string;
@@ -155,6 +164,25 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
+function loadSceneImage(sceneSvg?: string): Promise<HTMLImageElement | null> {
+  if (!sceneSvg) return Promise.resolve(null);
+  const url = sceneSvgToDataUrl(sceneSvg);
+  if (!url) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const img = new Image();
+    const timer = window.setTimeout(() => resolve(null), 2500);
+    img.onload = () => {
+      window.clearTimeout(timer);
+      resolve(img);
+    };
+    img.onerror = () => {
+      window.clearTimeout(timer);
+      resolve(null);
+    };
+    img.src = url;
+  });
+}
+
 function renderSlideToCanvas(
   ctx: CanvasRenderingContext2D,
   slide: LessonSlide,
@@ -163,7 +191,8 @@ function renderSlideToCanvas(
   lessonTitle: string,
   subject: string,
   teacherName: string,
-  progress: number
+  progress: number,
+  sceneImage: HTMLImageElement | null = null
 ) {
   const W = 1280;
   const H = 720;
@@ -205,58 +234,154 @@ function renderSlideToCanvas(
   ctx.fillStyle = 'rgba(255,255,255,0.14)';
   ctx.fillRect(64, 86, W - 128, 2);
 
+  const showDiagram = hasSlideDiagram(slide);
+  const showVisualPanel = showDiagram || Boolean(sceneImage);
+  const contentRight = W - 64;
+  const contentLeft = showVisualPanel ? 560 : 64;
+  const contentWidth = contentRight - contentLeft;
+
   // Slide title (animated fade/slide in)
   const titleAlpha = Math.min(1, progress / 0.14);
   ctx.save();
   ctx.globalAlpha = titleAlpha;
   ctx.textAlign = 'right';
   ctx.fillStyle = '#ffffff';
-  ctx.font = '800 44px "Cairo", "Tajawal", sans-serif';
-  const titleLines = wrapArabicText(ctx, slide.title, W - 150).slice(0, 2);
-  let y = 152 + (1 - titleAlpha) * 16;
+  ctx.font = showVisualPanel
+    ? '800 36px "Cairo", "Tajawal", sans-serif'
+    : '800 44px "Cairo", "Tajawal", sans-serif';
+  const titleLines = wrapArabicText(ctx, slide.title, contentWidth - 10).slice(0, 2);
+  let y = 148 + (1 - titleAlpha) * 14;
   for (const line of titleLines) {
-    ctx.fillText(line, W - 64, y);
-    y += 58;
+    ctx.fillText(line, contentRight, y);
+    y += showVisualPanel ? 48 : 58;
   }
   ctx.restore();
 
   // Bullet points (progressive kinetic reveal)
-  let bulletY = Math.max(255, y + 24);
-  const bullets = slide.bulletPoints.slice(0, 5);
+  let bulletY = Math.max(showDiagram ? 232 : 255, y + 18);
+  const bullets = slide.bulletPoints.slice(0, 4);
   bullets.forEach((bullet, bIdx) => {
-    const startThreshold = 0.08 + bIdx * (0.52 / Math.max(1, bullets.length));
+    const startThreshold = 0.08 + bIdx * (0.48 / Math.max(1, bullets.length));
     const localAlpha = Math.max(0, Math.min(1, (progress - startThreshold) / 0.14));
     if (localAlpha <= 0.02) return;
 
     ctx.save();
     ctx.globalAlpha = localAlpha;
-    const offset = (1 - localAlpha) * 18;
+    const offset = (1 - localAlpha) * 16;
     ctx.fillStyle = theme.canvasAccent;
     ctx.beginPath();
-    ctx.arc(W - 76, bulletY - 11 + offset, 7, 0, Math.PI * 2);
+    ctx.arc(contentRight - 10, bulletY - 10 + offset, 6, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.textAlign = 'right';
     ctx.fillStyle = '#e2e8f0';
-    ctx.font = '600 28px "Cairo", "Tajawal", sans-serif';
-    const bLines = wrapArabicText(ctx, bullet, W - 180).slice(0, 2);
+    ctx.font = showDiagram
+      ? '600 22px "Cairo", "Tajawal", sans-serif'
+      : '600 28px "Cairo", "Tajawal", sans-serif';
+    const bLines = wrapArabicText(ctx, bullet, contentWidth - 36).slice(0, 2);
     for (const line of bLines) {
-      ctx.fillText(line, W - 102, bulletY + offset);
-      bulletY += 40;
+      ctx.fillText(line, contentRight - 28, bulletY + offset);
+      bulletY += showDiagram ? 32 : 40;
     }
-    bulletY += 16;
+    bulletY += showDiagram ? 10 : 16;
     ctx.restore();
   });
 
-  // Key concept card
-  if (slide.keyConcept) {
+  // Left Visual panel (RTL): AI-generated real-world scene and/or animated diagram
+  if (sceneImage) {
+    const imgAlpha = Math.max(0.15, Math.min(1, progress / 0.18));
+    const panelX = 56;
+    const panelW = 480;
+    const panelY = showDiagram ? 114 : 185;
+    const panelH = showDiagram ? 270 : 300;
+    ctx.save();
+    ctx.globalAlpha = imgAlpha;
+    drawRoundedRect(ctx, panelX, panelY, panelW, panelH, 20);
+    ctx.clip();
+    const zoom = 1 + progress * 0.06;
+    const drawW = panelW * zoom;
+    const drawH = panelH * zoom;
+    const dx = panelX - (drawW - panelW) / 2;
+    const dy = panelY - (drawH - panelH) / 2;
+    ctx.drawImage(sceneImage, dx, dy, drawW, drawH);
+    ctx.restore();
+
+    ctx.save();
+    ctx.globalAlpha = imgAlpha;
+    drawRoundedRect(ctx, panelX, panelY, panelW, panelH, 20);
+    ctx.strokeStyle = theme.canvasAccent;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Small caption badge
+    drawRoundedRect(ctx, panelX + panelW - 146, panelY + 12, 134, 28, 14);
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.72)';
+    ctx.fill();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = '700 13px "Cairo", "Tajawal", sans-serif';
+    ctx.fillText('مشهد واقعي', panelX + panelW - 79, panelY + 31);
+    ctx.restore();
+
+    if (showDiagram) {
+      drawLessonDiagramOnCanvas(ctx, slide, theme.canvasAccent, 56, 398, 480, 212, progress);
+    }
+  } else if (showDiagram) {
+    drawLessonDiagramOnCanvas(ctx, slide, theme.canvasAccent, 56, 114, 480, 496, progress);
+  }
+
+  // Real-world / workplace scenario card OR key concept card
+  const hasScenario = Boolean(slide.realWorldScenario?.situation);
+  if (hasScenario) {
+    const scAlpha = Math.max(0, Math.min(1, (progress - 0.30) / 0.18));
+    if (scAlpha > 0.02) {
+      ctx.save();
+      ctx.globalAlpha = scAlpha;
+      const cardY = 446;
+      const cardH = 164;
+      drawRoundedRect(ctx, contentLeft, cardY, contentWidth, cardH, 20);
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.12)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.65)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#fcd34d';
+      ctx.font = '800 18px "Cairo", "Tajawal", sans-serif';
+      const ctxLabel = slide.realWorldScenario?.context
+        ? `موقف من أرض الواقع · ${slide.realWorldScenario.context}`
+        : 'موقف من أرض الواقع وبيئة العمل';
+      ctx.fillText(ctxLabel.slice(0, 46), contentRight - 20, cardY + 30);
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = '600 18px "Cairo", "Tajawal", sans-serif';
+      const sLines = wrapArabicText(ctx, slide.realWorldScenario!.situation, contentWidth - 40).slice(0, 3);
+      let sy = cardY + 60;
+      for (const line of sLines) {
+        ctx.fillText(line, contentRight - 20, sy);
+        sy += 26;
+      }
+
+      if (slide.realWorldScenario?.outcome) {
+        ctx.fillStyle = '#6ee7b7';
+        ctx.font = '700 16px "Cairo", "Tajawal", sans-serif';
+        ctx.fillText(
+          `النتيجة: ${slide.realWorldScenario.outcome}`.slice(0, 62),
+          contentRight - 20,
+          cardY + cardH - 18
+        );
+      }
+      ctx.restore();
+    }
+  } else if (slide.keyConcept) {
     const keyAlpha = Math.max(0, Math.min(1, (progress - 0.35) / 0.18));
     if (keyAlpha > 0.02) {
       ctx.save();
       ctx.globalAlpha = keyAlpha;
       const cardY = 505;
       const cardH = 104;
-      drawRoundedRect(ctx, 64, cardY, W - 128, cardH, 20);
+      drawRoundedRect(ctx, contentLeft, cardY, contentWidth, cardH, 20);
       ctx.fillStyle = 'rgba(255,255,255,0.09)';
       ctx.fill();
       ctx.strokeStyle = theme.canvasAccent;
@@ -266,14 +391,14 @@ function renderSlideToCanvas(
       ctx.textAlign = 'right';
       ctx.fillStyle = theme.canvasAccent;
       ctx.font = '800 21px "Cairo", "Tajawal", sans-serif';
-      ctx.fillText('فكرة محورية', W - 96, cardY + 34);
+      ctx.fillText('فكرة محورية', contentRight - 24, cardY + 34);
 
       ctx.fillStyle = '#f8fafc';
-      ctx.font = '700 24px "Cairo", "Tajawal", sans-serif';
-      const kLines = wrapArabicText(ctx, slide.keyConcept, W - 196).slice(0, 2);
+      ctx.font = '700 22px "Cairo", "Tajawal", sans-serif';
+      const kLines = wrapArabicText(ctx, slide.keyConcept, contentWidth - 48).slice(0, 2);
       let ky = cardY + 68;
       for (const line of kLines) {
-        ctx.fillText(line, W - 96, ky);
+        ctx.fillText(line, contentRight - 24, ky);
         ky += 30;
       }
       ctx.restore();
@@ -325,6 +450,7 @@ export function LessonVideoPlayer({
   const [exporting, setExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
   const [exportStatus, setExportStatus] = useState('');
+  const [visualTab, setVisualTab] = useState<'scene' | 'diagram'>('scene');
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -335,6 +461,11 @@ export function LessonVideoPlayer({
 
   const safeSlides = slides.length > 0 ? slides : [];
   const currentSlide = safeSlides[slideIdx] || safeSlides[0];
+  const currentSceneUrl = currentSlide?.sceneSvg ? sceneSvgToDataUrl(currentSlide.sceneSvg) : '';
+  const showDiagramTab = hasSlideDiagram(currentSlide);
+  const hasVisualPanel = Boolean(currentSceneUrl) || showDiagramTab;
+  const activeVisualTab: 'scene' | 'diagram' =
+    currentSceneUrl && showDiagramTab ? visualTab : currentSceneUrl ? 'scene' : 'diagram';
   const theme = ACCENT_THEMES[currentSlide?.visualAccent || 'sky'] || ACCENT_THEMES.sky;
 
   const stopPlayback = useCallback(() => {
@@ -670,9 +801,14 @@ export function LessonVideoPlayer({
 
       recorder.start(250);
 
+      const preloadedSceneImages = await Promise.all(
+        safeSlides.map((s) => loadSceneImage(s.sceneSvg))
+      );
+
       for (let i = 0; i < safeSlides.length; i++) {
         const s = safeSlides[i];
         const buf = decodedBuffers[i];
+        const sceneImg = preloadedSceneImages[i] || null;
         const slideDurationMs = buf
           ? Math.max(2500, Math.ceil(buf.duration * 1000) + 450)
           : Math.max(6000, (s.suggestedDurationSec || 12) * 1000);
@@ -699,7 +835,8 @@ export function LessonVideoPlayer({
               title,
               subject,
               teacherName,
-              localProgress
+              localProgress,
+              sceneImg
             );
             setExportProgress(
               Math.min(98, Math.round(40 + ((i + localProgress) / safeSlides.length) * 58))
@@ -800,49 +937,158 @@ export function LessonVideoPlayer({
           className={`pointer-events-none absolute -bottom-24 -right-16 w-80 h-80 rounded-full opacity-10 blur-3xl ${theme.dot}`}
         />
 
-        <div className="relative z-10 space-y-5 my-auto" key={slideIdx}>
-          <div className="flex items-center gap-2 text-xs font-bold text-slate-300">
-            <span className={`w-2 h-2 rounded-full ${theme.dot} ${playing ? 'animate-pulse' : ''}`} />
-            <span>الشريحة {slideIdx + 1}</span>
-            {loadingAudio && (
-              <span className="inline-flex items-center gap-1 text-sky-300 ms-2">
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                جاري تجهيز الصوت العربي...
+        <div
+          className={`relative z-10 my-auto grid gap-5 items-start ${
+            hasVisualPanel ? 'lg:grid-cols-12' : 'grid-cols-1'
+          }`}
+          key={slideIdx}
+        >
+          {/* Main Explanation Column */}
+          <div className={hasVisualPanel ? 'lg:col-span-7 space-y-4' : 'space-y-5'}>
+            <div className="flex items-center gap-2 text-xs font-bold text-slate-300 flex-wrap">
+              <span
+                className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
+                style={{ backgroundColor: `${theme.canvasAccent}24`, color: theme.canvasAccent }}
+              >
+                <SlideThemeIcon icon={currentSlide.visualIcon} className="w-4 h-4" />
               </span>
+              <span className={`w-2 h-2 rounded-full ${theme.dot} ${playing ? 'animate-pulse' : ''}`} />
+              <span>الشريحة {slideIdx + 1}</span>
+              {loadingAudio && (
+                <span className="inline-flex items-center gap-1 text-sky-300 ms-2">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  جاري تجهيز الصوت العربي...
+                </span>
+              )}
+            </div>
+
+            <h2 className="text-2xl sm:text-3xl font-extrabold leading-snug text-white">
+              {currentSlide.title}
+            </h2>
+
+            <ul className="space-y-2.5 pt-1">
+              {currentSlide.bulletPoints.map((bullet, bIdx) => {
+                const revealPoint =
+                  !playing ||
+                  slideProgress >=
+                    0.05 + bIdx * (0.45 / Math.max(1, currentSlide.bulletPoints.length));
+                return (
+                  <li
+                    key={bIdx}
+                    className={`flex items-start gap-3 text-sm sm:text-base font-semibold text-slate-100 transition-all duration-500 ${
+                      revealPoint ? 'opacity-100 translate-y-0' : 'opacity-25 translate-y-2'
+                    }`}
+                  >
+                    <span className={`w-2.5 h-2.5 rounded-full ${theme.dot} mt-2 shrink-0`} />
+                    <span className="leading-relaxed">{bullet}</span>
+                  </li>
+                );
+              })}
+            </ul>
+
+            {currentSlide.realWorldScenario?.situation && (
+              <div
+                className={`mt-3 rounded-2xl p-4 border border-amber-400/40 bg-amber-500/12 space-y-2 transition-all duration-500 ${
+                  !playing || slideProgress >= 0.25
+                    ? 'opacity-100 translate-y-0'
+                    : 'opacity-25 translate-y-2'
+                }`}
+              >
+                <div className="flex items-center gap-2 text-amber-300 text-xs font-extrabold">
+                  <Briefcase className="w-4 h-4 shrink-0" />
+                  <span>موقف من أرض الواقع</span>
+                  {currentSlide.realWorldScenario.context && (
+                    <span className="px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-200 text-[10px]">
+                      {currentSlide.realWorldScenario.context}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs sm:text-sm font-semibold text-slate-100 leading-relaxed">
+                  {currentSlide.realWorldScenario.situation}
+                </p>
+                {currentSlide.realWorldScenario.outcome && (
+                  <p className="text-[11.5px] font-bold text-emerald-300 pt-1 border-t border-amber-300/20">
+                    النتيجة العملية: {currentSlide.realWorldScenario.outcome}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {currentSlide.keyConcept && (
+              <div className={`mt-2 rounded-2xl p-3.5 border ${theme.keyBg} flex items-start gap-3`}>
+                <Sparkles className="w-4 h-4 shrink-0 mt-0.5" />
+                <div className="space-y-0.5">
+                  <p className="text-[10.5px] font-extrabold opacity-85">فكرة محورية</p>
+                  <p className="text-xs sm:text-sm font-bold leading-relaxed">
+                    {currentSlide.keyConcept}
+                  </p>
+                </div>
+              </div>
             )}
           </div>
 
-          <h2 className="text-2xl sm:text-3xl font-extrabold leading-snug text-white">
-            {currentSlide.title}
-          </h2>
+          {/* AI Real-World Scene & Animated Illustrative Diagram Column */}
+          {hasVisualPanel && (
+            <div className="lg:col-span-5 space-y-2.5">
+              {currentSceneUrl && showDiagramTab && (
+                <div className="inline-flex items-center gap-1 rounded-xl bg-white/10 p-1 text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setVisualTab('scene')}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg transition-colors ${
+                      activeVisualTab === 'scene'
+                        ? 'bg-white text-slate-900'
+                        : 'text-slate-200 hover:bg-white/10'
+                    }`}
+                  >
+                    <ImageIcon className="w-3.5 h-3.5" />
+                    مشهد واقعي
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVisualTab('diagram')}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg transition-colors ${
+                      activeVisualTab === 'diagram'
+                        ? 'bg-white text-slate-900'
+                        : 'text-slate-200 hover:bg-white/10'
+                    }`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    رسم توضيحي
+                  </button>
+                </div>
+              )}
 
-          <ul className="space-y-3 pt-1">
-            {currentSlide.bulletPoints.map((bullet, bIdx) => {
-              const revealPoint =
-                !playing || slideProgress >= 0.05 + bIdx * (0.45 / Math.max(1, currentSlide.bulletPoints.length));
-              return (
-                <li
-                  key={bIdx}
-                  className={`flex items-start gap-3 text-base sm:text-lg font-semibold text-slate-100 transition-all duration-500 ${
-                    revealPoint ? 'opacity-100 translate-y-0' : 'opacity-25 translate-y-2'
-                  }`}
+              {activeVisualTab === 'scene' && currentSceneUrl ? (
+                <div
+                  className="relative aspect-video w-full rounded-2xl overflow-hidden border bg-slate-950/60 shadow-lg"
+                  style={{ borderColor: `${theme.canvasAccent}66` }}
                 >
-                  <span className={`w-2.5 h-2.5 rounded-full ${theme.dot} mt-2.5 shrink-0`} />
-                  <span className="leading-relaxed">{bullet}</span>
-                </li>
-              );
-            })}
-          </ul>
-
-          {currentSlide.keyConcept && (
-            <div className={`mt-4 rounded-2xl p-4 border ${theme.keyBg} flex items-start gap-3`}>
-              <Sparkles className="w-5 h-5 shrink-0 mt-0.5" />
-              <div className="space-y-0.5">
-                <p className="text-[11px] font-extrabold opacity-85">فكرة محورية</p>
-                <p className="text-sm sm:text-base font-bold leading-relaxed">
-                  {currentSlide.keyConcept}
-                </p>
-              </div>
+                  <img
+                    src={currentSceneUrl}
+                    alt={currentSlide.realWorldScenario?.context || currentSlide.title}
+                    className="w-full h-full object-cover transition-transform duration-1000 ease-out"
+                    style={{
+                      transform: playing
+                        ? `scale(${(1 + slideProgress * 0.06).toFixed(3)})`
+                        : 'scale(1)',
+                    }}
+                  />
+                  <div className="absolute top-2.5 right-2.5 px-2.5 py-1 rounded-full bg-slate-950/75 border border-white/15 text-[10.5px] font-extrabold text-white inline-flex items-center gap-1.5 backdrop-blur-sm">
+                    <ImageIcon className="w-3 h-3 text-sky-300" />
+                    {currentSlide.realWorldScenario?.context || 'مشهد واقعي مولّد'}
+                  </div>
+                </div>
+              ) : (
+                showDiagramTab && (
+                  <LessonDiagram
+                    slide={currentSlide}
+                    accentHex={theme.canvasAccent}
+                    progress={slideProgress}
+                    playing={playing}
+                  />
+                )
+              )}
             </div>
           )}
         </div>

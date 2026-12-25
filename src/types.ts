@@ -215,6 +215,42 @@ export type LessonVoice = 'Charon' | 'Kore' | 'Puck' | 'Fenrir' | 'Zephyr';
 
 export type LessonAccent = 'sky' | 'teal' | 'amber' | 'indigo' | 'emerald' | 'rose';
 
+export type LessonDiagramType =
+  | 'none'
+  | 'steps'
+  | 'cycle'
+  | 'compare'
+  | 'timeline'
+  | 'hierarchy'
+  | 'bars'
+  | 'equation';
+
+export type LessonVisualIcon =
+  | 'lightbulb'
+  | 'briefcase'
+  | 'flask'
+  | 'gear'
+  | 'compass'
+  | 'chart'
+  | 'shield'
+  | 'layers'
+  | 'heart'
+  | 'rocket'
+  | 'scale'
+  | 'cpu';
+
+export interface LessonDiagramItem {
+  label: string;
+  detail?: string;
+  value?: number;
+}
+
+export interface LessonRealWorldScenario {
+  context: string;
+  situation: string;
+  outcome: string;
+}
+
 export interface LessonSlide {
   title: string;
   bulletPoints: string[];
@@ -222,6 +258,12 @@ export interface LessonSlide {
   narrationScript: string;
   visualAccent: LessonAccent;
   suggestedDurationSec: number;
+  diagramType?: LessonDiagramType;
+  diagramTitle?: string;
+  diagramItems?: LessonDiagramItem[];
+  realWorldScenario?: LessonRealWorldScenario;
+  visualIcon?: LessonVisualIcon;
+  sceneSvg?: string;
 }
 
 export interface EducationalLesson {

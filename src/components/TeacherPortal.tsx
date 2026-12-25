@@ -363,145 +363,40 @@ function Dashboard() {
     if (exportingType) return;
     setExportNotice(null);
     setExportingType('pdf');
-    const filename = `تقرير_نتائج_الطلاب_${format(new Date(), 'yyyy-MM-dd')}.pdf`;
+    const now = new Date();
+    const filename = `تقرير_نتائج_الطلاب_${format(now, 'yyyy-MM-dd')}.pdf`;
 
-    const escapeHtml = (value: unknown) =>
-      String(value ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-
-    const rowsHtml = filteredSubmissions
-      .map((sub, index) => {
-        const statusText =
-          sub.status === 'completed'
-            ? 'مكتمل'
-            : sub.status === 'disqualified'
-              ? 'مستبعد'
-              : 'قيد الحل';
-        const statusColor =
-          sub.status === 'completed'
-            ? '#0d9488'
-            : sub.status === 'disqualified'
-              ? '#dc2626'
-              : '#d97706';
-        const completedText = sub.completedAt
-          ? format(new Date(sub.completedAt), 'yyyy-MM-dd HH:mm')
-          : '-';
-        const rowBg = index % 2 === 0 ? '#ffffff' : '#f8fafc';
-        return `<tr style="background:${rowBg};">
-          <td style="padding:8px 6px;border:1px solid #cbd5e1;text-align:center;">${index + 1}</td>
-          <td style="padding:8px 8px;border:1px solid #cbd5e1;font-weight:700;">${escapeHtml(sub.studentName)}</td>
-          <td style="padding:8px 6px;border:1px solid #cbd5e1;text-align:center;">${escapeHtml(sub.studentCode)}</td>
-          <td style="padding:8px 8px;border:1px solid #cbd5e1;">${escapeHtml(sub.quizTitle)}</td>
-          <td style="padding:8px 6px;border:1px solid #cbd5e1;text-align:center;font-weight:700;">${escapeHtml(sub.score)} / ${escapeHtml(sub.totalPoints)}</td>
-          <td style="padding:8px 6px;border:1px solid #cbd5e1;text-align:center;font-weight:700;color:${statusColor};">${statusText}</td>
-          <td style="padding:8px 6px;border:1px solid #cbd5e1;text-align:center;font-size:11px;color:#475569;">${escapeHtml(completedText)}</td>
-        </tr>`;
-      })
-      .join('');
-
-    const reportHtml = `<!doctype html>
-<html lang="ar" dir="rtl">
-<head>
-  <meta charset="utf-8" />
-  <style>
-    * { box-sizing: border-box; color: #0f172a; }
-    body { margin: 0; padding: 20px; background: #ffffff; font-family: Arial, Tahoma, sans-serif; direction: rtl; color: #0f172a; }
-    h1 { margin: 0 0 6px; font-size: 20px; font-weight: 800; color: #0c4a6e; }
-    .meta { margin: 0 0 16px; font-size: 12px; color: #475569; }
-    table { width: 100%; border-collapse: collapse; font-size: 12px; background: #ffffff; }
-    thead tr { background: #0284c7; color: #ffffff; }
-    th { padding: 9px 6px; border: 1px solid #0284c7; color: #ffffff; font-weight: 700; text-align: right; }
-    th.center { text-align: center; }
-    .footer { margin-top: 16px; font-size: 11px; color: #64748b; text-align: center; }
-  </style>
-</head>
-<body>
-  <div id="pdf-root" style="width:740px;background:#ffffff;padding:8px;">
-    <h1>تقرير نتائج الطلاب — منصة إتقان</h1>
-    <p class="meta">المعلم: ${escapeHtml(teacherProfile?.name || '-')} | تاريخ التصدير: ${escapeHtml(format(new Date(), 'yyyy-MM-dd HH:mm'))} | إجمالي السجلات: ${filteredSubmissions.length}</p>
-    <table>
-      <thead>
-        <tr>
-          <th class="center">#</th>
-          <th>اسم الطالب</th>
-          <th class="center">الكود</th>
-          <th>الاختبار</th>
-          <th class="center">الدرجة</th>
-          <th class="center">الحالة</th>
-          <th class="center">الانتهاء</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${rowsHtml || '<tr><td colspan="7" style="padding:18px;text-align:center;border:1px solid #cbd5e1;color:#64748b;">لا توجد نتائج مطابقة للعرض حالياً</td></tr>'}
-      </tbody>
-    </table>
-    <p class="footer">تم إنشاء هذا التقرير بواسطة منصة إتقان — JoTech (م. يوسف أنور فتحي)</p>
-  </div>
-</body>
-</html>`;
-
-    let iframe: HTMLIFrameElement | null = null;
     try {
-      // Isolated iframe excludes Tailwind v4 oklch()/color-mix() stylesheets so html2canvas works on every Android WebView
-      iframe = document.createElement('iframe');
-      iframe.setAttribute('aria-hidden', 'true');
-      iframe.style.position = 'fixed';
-      iframe.style.top = '0';
-      iframe.style.left = '-10000px';
-      iframe.style.width = '794px';
-      iframe.style.height = '1123px';
-      iframe.style.border = '0';
-      iframe.style.background = '#ffffff';
-      iframe.style.visibility = 'hidden';
-      document.body.appendChild(iframe);
+      const { generateSubmissionsPdfBlob } = await import('../lib/pdfExport');
+      const pdfBlob = await generateSubmissionsPdfBlob({
+        teacherName: teacherProfile?.name || '-',
+        exportDateText: format(now, 'yyyy-MM-dd HH:mm'),
+        rows: filteredSubmissions.map((sub) => ({
+          studentName: sub.studentName || '-',
+          studentCode: sub.studentCode || '-',
+          quizTitle: sub.quizTitle || '-',
+          score: sub.score ?? 0,
+          totalPoints: sub.totalPoints ?? 0,
+          status: sub.status,
+          completedAtText: sub.completedAt
+            ? format(new Date(sub.completedAt), 'yyyy-MM-dd HH:mm')
+            : '-',
+        })),
+      });
 
-      const frameDoc = iframe.contentDocument;
-      if (!frameDoc) {
-        throw new Error('تعذر تهيئة مستند PDF.');
-      }
-      frameDoc.open();
-      frameDoc.write(reportHtml);
-      frameDoc.close();
-
-      await new Promise<void>((resolve) => window.setTimeout(resolve, 120));
-      const rootEl = frameDoc.getElementById('pdf-root') || frameDoc.body;
-
-      const opt = {
-        margin: 8,
-        filename,
-        image: { type: 'jpeg' as const, quality: 0.95 },
-        html2canvas: {
-          scale: 2,
-          useCORS: true,
-          letterRendering: true,
-          backgroundColor: '#ffffff',
-          windowWidth: 794,
-        },
-        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' as const },
-      };
-
-      const html2pdfModule = await import('html2pdf.js');
-      const html2pdf = html2pdfModule.default;
-      const pdfBlob = (await html2pdf().set(opt).from(rootEl).outputPdf('blob')) as Blob;
       const saved = await saveExportedFile({
         filename,
         mimeType: 'application/pdf',
         blob: pdfBlob,
       });
       setExportNotice({ type: 'success', text: saved.message });
-    } catch {
+    } catch (err) {
+      console.error('PDF export failed:', err);
       setExportNotice({
         type: 'error',
         text: 'تعذر تصدير ملف PDF حالياً. يمكنك استخدام زر تصدير Excel كبديل فوري.',
       });
     } finally {
-      if (iframe && iframe.parentNode) {
-        iframe.parentNode.removeChild(iframe);
-      }
       setExportingType(null);
     }
   }

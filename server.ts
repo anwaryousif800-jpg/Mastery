@@ -12,6 +12,7 @@ import mammoth from 'mammoth';
 import * as XLSX from 'xlsx';
 import notificationsSendHandler from './api/notifications/send.ts';
 import adminBroadcastPushHandler from './api/admin/broadcast-push.ts';
+import lessonSceneHandler from './api/ai/lesson-scene.ts';
 
 dotenv.config();
 
@@ -1458,6 +1459,8 @@ ${extraInstructions ? `تعليمات إضافية من المعلم: ${extraIns
           defaultSubject?: unknown;
           slideCount?: unknown;
           instructions?: unknown;
+          includeVisuals?: unknown;
+          workContext?: unknown;
         };
 
         const fileName = typeof body.fileName === 'string' ? body.fileName.trim() : '';
@@ -1475,6 +1478,9 @@ ${extraInstructions ? `تعليمات إضافية من المعلم: ${extraIns
             : 6;
         const instructions =
           typeof body.instructions === 'string' ? body.instructions.trim().slice(0, 1000) : '';
+        const includeVisuals = body.includeVisuals !== false;
+        const workContext =
+          typeof body.workContext === 'string' ? body.workContext.trim().slice(0, 120) : '';
 
         if (!base64Data && !rawTextContent) {
           res.status(400).json({ error: 'يرجى رفع ملف أو لصق نص الدرس لتحويله إلى فيديو تعليمي.' });
@@ -1596,25 +1602,52 @@ ${extraInstructions ? `تعليمات إضافية من المعلم: ${extraIns
           }
         }
 
-        const prompt = `اقرأ المحتوى المرفق وفرّغه بدقة، ثم حوّله إلى سيناريو فيديو تعليمي احترافي ومشوّق باللغة العربية الفصحى السلسة المبسطة للطلاب.
+        const visualsRules = includeVisuals
+          ? `6. الرسومات التوضيحية والأشكال البصرية (مهم جداً — نوّع الأشكال بين الشرائح ولا تكرر نفس الشكل مرتين متتاليتين):
+   - "diagramType": اختر أنسب رسم توضيحي للفكرة من:
+     * "steps" (خطوات متسلسلة بأسهم)
+     * "cycle" (دورة متكررة أو عملية مستمرة)
+     * "compare" (مقارنة بين عنصرين أو قبل/بعد أو مميزات/عيوب)
+     * "timeline" (تسلسل زمني أو مراحل تاريخية)
+     * "hierarchy" (فكرة رئيسية تتفرع لمكونات)
+     * "bars" (رسم بياني بالأعمدة لقيم/أوزان نسبية من 10 إلى 100)
+     * "equation" (معادلة بصرية: سبب + عامل = نتيجة)
+     * "none" (فقط لشريحة الترحيب البسيطة إذا لم يلزم رسم)
+   - "diagramTitle": عنوان قصير ومعبّر للرسم التوضيحي (بحد أقصى 60 حرفاً).
+   - "diagramItems": من 2 إلى 4 عناصر مختصرة جداً للرسم، كل عنصر يحتوي على:
+     * "label": عنوان العنصر (2-4 كلمات قصيرة واضحة).
+     * "detail": وصف موجز جداً (بحد أقصى 80 حرفاً).
+     * "value": رقم بين 10 و 100 (إجباري عند اختيار "bars" ومناسب للمقارنة الرقمية).
+   - "visualIcon": أيقونة تعبّر عن موضوع الشريحة من (lightbulb, briefcase, flask, gear, compass, chart, shield, layers, heart, rocket, scale, cpu).
+7. مواقف حقيقية من أرض الواقع وبيئة العمل (إجباري في معظم شرائح الشرح):
+   - "realWorldScenario": كائن يربط المفهوم بموقف عملي حقيقي ملموس في ${workContext ? `مجال "${workContext}"` : 'الحياة العملية وبيئة العمل المناسبة لمادة الدرس (مثل: موقع هندسي، عيادة/مستشفى، شركة/متجر، مصنع، مختبر، فريق برمجة، أو مواقف الحياة اليومية)'}:
+     * "context": اسم المكان أو بيئة العمل (2-4 كلمات، مثال: "في موقع البناء" أو "في قسم خدمة العملاء").
+     * "situation": وصف مختصر ومشوّق للموقف الحقيقي الذي واجه العامل أو الطالب وكيف طبّق الفكرة (بحد أقصى 220 حرفاً).
+     * "outcome": النتيجة الملموسة أو الدرس العملي المستفاد (بحد أقصى 160 حرفاً).
+   - اربط النص الصوتي "narrationScript" بشكل طبيعي بهذا الموقف الواقعي والرسم التوضيحي حتى يشعر الطالب أنه يشاهد فيديو شرح عملي حي!`
+          : `6. يمكنك ترك "diagramType" بقيمة "none" إذا لم تتطلب الشريحة رسماً توضيحياً.`;
+
+        const prompt = `اقرأ المحتوى المرفق وفرّغه بدقة، ثم حوّله إلى سيناريو فيديو تعليمي احترافي ومشوّق باللغة العربية الفصحى السلسة المبسطة للطلاب، مدعّم برسومات توضيحية ومواقف حقيقية من أرض الواقع وبيئة العمل.
 
 الإعدادات المطلوبة:
 - المادة الدراسية المقترحة: "${defaultSubject}"
 - عدد الشرائح (المشاهد) المطلوب: ${slideCount} شرائح (الحد الأقصى 10).
+${workContext ? `- مجال التطبيق العملي المطلوب: "${workContext}"` : ''}
 ${instructions ? `- تعليمات إضافية من المعلم: "${instructions}"` : ''}
 
 قواعد الإخراج الصارمة:
 1. "title": عنوان جذاب وواضح للدرس (بحد أقصى 120 حرفاً).
 2. "subject": اسم المادة الدراسية بالعربية.
 3. "summary": ملخص مركز للدرس في جملتين إلى 3 جمل واضحة (بحد أقصى 600 حرف).
-4. "slides": مصفوفة مرتبة تبدأ بشريحة مقدمة وترحيب بالطلاب، تليها شرائح الشرح المتسلسل للأفكار الأساسية والأمثلة، وتنتهي بشريحة خلاصة ونصيحة للمذاكرة.
+4. "slides": مصفوفة مرتبة تبدأ بشريحة مقدمة وترحيب بالطلاب، تليها شرائح الشرح المتسلسل للأفكار الأساسية والأشكال التوضيحية والأمثلة العملية، وتنتهي بشريحة خلاصة ونصيحة تطبيقية.
 5. لكل شريحة:
    - "title": عنوان مختصر للشريحة (بحد أقصى 100 حرف).
-   - "bulletPoints": من 2 إلى 4 نقاط قصيرة ومباشرة وواضحة للعرض على الشاشة (كل نقطة بحد أقصى 180 حرفاً).
-   - "keyConcept": أهم معلومة أو قاعدة أو تعريف يجب أن يتذكره الطالب (بحد أقصى 220 حرفاً).
-   - "narrationScript": نص صوتي طبيعي جداً يشرحه المعلم للطلاب وكأنه يتحدث معهم في حصة تفاعلية باللغة العربية الواضحة (من 35 إلى 110 كلمات تقريباً، بدون رموز أو إيموجي أو تنسيق Markdown).
+   - "bulletPoints": من 2 إلى 3 نقاط قصيرة ومباشرة وواضحة للعرض على الشاشة (كل نقطة بحد أقصى 150 حرفاً).
+   - "keyConcept": أهم معلومة أو قاعدة أو تعريف يجب أن يتذكره الطالب (بحد أقصى 200 حرف).
+   - "narrationScript": نص صوتي طبيعي جداً يشرحه المعلم للطلاب وكأنه يتحدث معهم في حصة تفاعلية باللغة العربية الواضحة ويشير إلى المثال الواقعي والشكل التوضيحي (من 40 إلى 110 كلمات تقريباً، بدون رموز أو إيموجي أو تنسيق Markdown).
    - "visualAccent": اختر واحداً من (sky, teal, amber, indigo, emerald, rose).
-   - "suggestedDurationSec": المدة التقريبية لقراءة الشرح الصوتي بالثواني (بين 12 و 60 ثانية).`;
+   - "suggestedDurationSec": المدة التقريبية لقراءة الشرح الصوتي بالثواني (بين 14 و 60 ثانية).
+${visualsRules}`;
 
         multimodalBlocks.push({ type: 'text', text: prompt });
 
@@ -1647,6 +1680,49 @@ ${instructions ? `- تعليمات إضافية من المعلم: "${instructio
                         enum: ['sky', 'teal', 'amber', 'indigo', 'emerald', 'rose'],
                       },
                       suggestedDurationSec: { type: 'number' },
+                      diagramType: {
+                        type: 'string',
+                        enum: ['none', 'steps', 'cycle', 'compare', 'timeline', 'hierarchy', 'bars', 'equation'],
+                      },
+                      diagramTitle: { type: 'string' },
+                      diagramItems: {
+                        type: 'array',
+                        items: {
+                          type: 'object',
+                          properties: {
+                            label: { type: 'string' },
+                            detail: { type: 'string' },
+                            value: { type: 'number' },
+                          },
+                          required: ['label'],
+                        },
+                      },
+                      realWorldScenario: {
+                        type: 'object',
+                        properties: {
+                          context: { type: 'string' },
+                          situation: { type: 'string' },
+                          outcome: { type: 'string' },
+                        },
+                        required: ['context', 'situation', 'outcome'],
+                      },
+                      visualIcon: {
+                        type: 'string',
+                        enum: [
+                          'lightbulb',
+                          'briefcase',
+                          'flask',
+                          'gear',
+                          'compass',
+                          'chart',
+                          'shield',
+                          'layers',
+                          'heart',
+                          'rocket',
+                          'scale',
+                          'cpu',
+                        ],
+                      },
                     },
                     required: [
                       'title',
@@ -1677,6 +1753,30 @@ ${instructions ? `- تعليمات إضافية من المعلم: "${instructio
 
         const allowedAccents = new Set(['sky', 'teal', 'amber', 'indigo', 'emerald', 'rose']);
         const accentOrder = ['sky', 'teal', 'indigo', 'amber', 'emerald', 'rose'];
+        const allowedDiagramTypes = new Set([
+          'none',
+          'steps',
+          'cycle',
+          'compare',
+          'timeline',
+          'hierarchy',
+          'bars',
+          'equation',
+        ]);
+        const allowedIcons = new Set([
+          'lightbulb',
+          'briefcase',
+          'flask',
+          'gear',
+          'compass',
+          'chart',
+          'shield',
+          'layers',
+          'heart',
+          'rocket',
+          'scale',
+          'cpu',
+        ]);
 
         const title = String(parsed.title || 'درس تعليمي').trim().slice(0, 200) || 'درس تعليمي';
         const subject = String(parsed.subject || defaultSubject || 'عام').trim().slice(0, 100) || 'عام';
@@ -1710,7 +1810,8 @@ ${instructions ? `- تعليمات إضافية من المعلم: "${instructio
             Number.isFinite(suggestedRaw) && suggestedRaw >= 6 && suggestedRaw <= 120
               ? Math.round(suggestedRaw)
               : fallbackSec;
-          return {
+
+          const slideOut: Record<string, unknown> = {
             title: slideTitle,
             bulletPoints,
             keyConcept,
@@ -1718,6 +1819,58 @@ ${instructions ? `- تعليمات إضافية من المعلم: "${instructio
             visualAccent,
             suggestedDurationSec,
           };
+
+          const rawDiagramType = String(s.diagramType || '').trim().toLowerCase();
+          if (allowedDiagramTypes.has(rawDiagramType) && rawDiagramType !== 'none') {
+            const rawItems = Array.isArray(s.diagramItems) ? s.diagramItems : [];
+            const diagramItems = rawItems
+              .map((dItem) => {
+                const dObj = (dItem && typeof dItem === 'object' ? dItem : {}) as Record<
+                  string,
+                  unknown
+                >;
+                const label = String(dObj.label || '').trim().slice(0, 80);
+                if (!label) return null;
+                const cleanItem: Record<string, unknown> = { label };
+                const detail = String(dObj.detail || '').trim().slice(0, 140);
+                if (detail) cleanItem.detail = detail;
+                const num = Number(dObj.value);
+                if (Number.isFinite(num) && num >= 0 && num <= 100) {
+                  cleanItem.value = Math.round(num);
+                }
+                return cleanItem;
+              })
+              .filter((x): x is Record<string, unknown> => x !== null)
+              .slice(0, 5);
+
+            if (diagramItems.length >= 2) {
+              slideOut.diagramType = rawDiagramType;
+              const diagramTitle = String(s.diagramTitle || '').trim().slice(0, 100);
+              if (diagramTitle) slideOut.diagramTitle = diagramTitle;
+              slideOut.diagramItems = diagramItems;
+            }
+          }
+
+          if (s.realWorldScenario && typeof s.realWorldScenario === 'object') {
+            const rws = s.realWorldScenario as Record<string, unknown>;
+            const ctxText = String(rws.context || '').trim().slice(0, 90);
+            const sitText = String(rws.situation || '').trim().slice(0, 260);
+            const outText = String(rws.outcome || '').trim().slice(0, 200);
+            if (sitText) {
+              slideOut.realWorldScenario = {
+                context: ctxText || 'تطبيق عملي',
+                situation: sitText,
+                outcome: outText,
+              };
+            }
+          }
+
+          const rawIcon = String(s.visualIcon || '').trim().toLowerCase();
+          if (allowedIcons.has(rawIcon)) {
+            slideOut.visualIcon = rawIcon;
+          }
+
+          return slideOut;
         });
 
         if (slides.length === 0) {
@@ -1731,7 +1884,7 @@ ${instructions ? `- تعليمات إضافية من المعلم: "${instructio
           10,
           Math.min(
             3600,
-            slides.reduce((sum, s) => sum + s.suggestedDurationSec, 0)
+            slides.reduce((sum, s) => sum + Number(s.suggestedDurationSec || 18), 0)
           )
         );
 
@@ -1766,6 +1919,13 @@ ${instructions ? `- تعليمات إضافية من المعلم: "${instructio
       }
     }
   );
+
+  // ============================================
+  // AI Endpoint 5b: Free AI Real-World SVG Scene Illustration (Teacher Authenticated)
+  // ============================================
+  app.post('/api/ai/lesson-scene', (req: Request, res: Response) => {
+    void lessonSceneHandler(req, res);
+  });
 
   // ============================================
   // AI Endpoint 6: Arabic Teacher Narration TTS (Signed-In Teachers & Students)
