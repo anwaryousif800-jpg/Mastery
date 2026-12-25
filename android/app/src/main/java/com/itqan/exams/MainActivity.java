@@ -133,11 +133,24 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
     }
   }
 
+  private void hideSystemActionBar() {
+    try {
+      if (getSupportActionBar() != null) {
+        getSupportActionBar().hide();
+      }
+    } catch (Throwable ignored) {}
+    try {
+      if (getActionBar() != null) {
+        getActionBar().hide();
+      }
+    } catch (Throwable ignored) {}
+  }
+
   @Override
   protected void onCreate(Bundle savedInstanceState) {
-    enforceScreenshotBlock();
     registerPlugin(ItqanPrefsPlugin.class);
     super.onCreate(savedInstanceState);
+    hideSystemActionBar();
     enforceScreenshotBlock();
     setupWebViewMediaPermissions();
     createUpdatesNotificationChannel();

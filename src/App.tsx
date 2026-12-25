@@ -1,11 +1,22 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { HashRouter as Router, Routes, Route, Link, useLocation, useNavigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { TeacherPortal } from './components/TeacherPortal';
-import { TeacherLogin } from './components/TeacherLogin';
-import { StudentPortal } from './components/StudentPortal';
-import { ExamRoom } from './components/ExamRoom';
+import heroGlassCampus from './assets/images/hero_glass_campus_1797609602822.jpg';
+import examShieldEmblem from './assets/images/exam_shield_emblem_1797609603859.jpg';
+
+const TeacherPortal = lazy(() =>
+  import('./components/TeacherPortal').then((m) => ({ default: m.TeacherPortal }))
+);
+const TeacherLogin = lazy(() =>
+  import('./components/TeacherLogin').then((m) => ({ default: m.TeacherLogin }))
+);
+const StudentPortal = lazy(() =>
+  import('./components/StudentPortal').then((m) => ({ default: m.StudentPortal }))
+);
+const ExamRoom = lazy(() =>
+  import('./components/ExamRoom').then((m) => ({ default: m.ExamRoom }))
+);
 import {
   AnnouncementsInboxButton,
   AnnouncementsProvider,
@@ -315,13 +326,21 @@ function AppShell() {
       {!isExamView && <TopAnnouncementBanner />}
 
       <main className="flex-1 max-w-7xl w-full min-w-0 mx-auto px-3.5 sm:px-6 py-5 md:py-10">
-        <Routes>
-          <Route path="/" element={<Home />} />
-          <Route path="/teacher/login" element={<TeacherLogin />} />
-          <Route path="/teacher/*" element={<TeacherPortal />} />
-          <Route path="/student" element={<StudentPortal />} />
-          <Route path="/exam/:quizId" element={<ExamRoom />} />
-        </Routes>
+        <Suspense
+          fallback={
+            <div className="flex items-center justify-center py-24">
+              <div className="w-10 h-10 border-4 border-sky-500 border-t-transparent rounded-full animate-spin" />
+            </div>
+          }
+        >
+          <Routes>
+            <Route path="/" element={<Home />} />
+            <Route path="/teacher/login" element={<TeacherLogin />} />
+            <Route path="/teacher/*" element={<TeacherPortal />} />
+            <Route path="/student" element={<StudentPortal />} />
+            <Route path="/exam/:quizId" element={<ExamRoom />} />
+          </Routes>
+        </Suspense>
       </main>
 
       {!isExamView && (
@@ -427,7 +446,7 @@ function Home() {
 
         <div className="lg:col-span-5 relative min-h-[260px] lg:min-h-full bg-slate-900">
           <img
-            src="/src/assets/images/hero_glass_campus_1797609602822.jpg"
+            src={heroGlassCampus}
             alt="منصة إتقان للاختبارات الإلكترونية"
             referrerPolicy="no-referrer"
             className="w-full h-full object-cover"
@@ -435,7 +454,7 @@ function Home() {
           <div className="absolute inset-0 bg-gradient-to-t from-[#070B14]/85 via-[#070B14]/25 to-transparent flex items-end p-6">
             <div className="flex items-center gap-4 text-white">
               <img
-                src="/src/assets/images/exam_shield_emblem_1797609603859.jpg"
+                src={examShieldEmblem}
                 alt="شعار الحماية"
                 referrerPolicy="no-referrer"
                 className="w-12 h-12 rounded-xl object-cover border border-white/20 shrink-0"

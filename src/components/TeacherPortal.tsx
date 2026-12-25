@@ -30,9 +30,6 @@ import { BankQuestion, QuestionType, Quiz, StudentAccount, Submission } from '..
 import { formatArabicDateTime, formatDurationArabic, toLocalISO } from '../lib/utils';
 import { format } from 'date-fns';
 import { ar } from 'date-fns/locale';
-// @ts-ignore
-import html2pdf from 'html2pdf.js';
-import * as XLSX from 'xlsx';
 import {
   Plus,
   BookOpen,
@@ -487,6 +484,8 @@ function Dashboard() {
         jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' as const },
       };
 
+      const html2pdfModule = await import('html2pdf.js');
+      const html2pdf = html2pdfModule.default;
       const pdfBlob = (await html2pdf().set(opt).from(rootEl).outputPdf('blob')) as Blob;
       const saved = await saveExportedFile({
         filename,
@@ -532,6 +531,7 @@ function Dashboard() {
         'سبب الاستبعاد': sub.disqualificationReason || '-',
       }));
 
+      const XLSX = await import('xlsx');
       const worksheet = XLSX.utils.json_to_sheet(data);
       const workbook = XLSX.utils.book_new();
       if (!workbook.Workbook) workbook.Workbook = {};
@@ -2001,6 +2001,7 @@ function QuestionBank() {
     const reader = new FileReader();
     reader.onload = async (evt) => {
       try {
+        const XLSX = await import('xlsx');
         const bstr = evt.target?.result;
         const wb = XLSX.read(bstr, { type: 'binary' });
         const ws = wb.Sheets[wb.SheetNames[0]];

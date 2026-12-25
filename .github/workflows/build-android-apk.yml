@@ -266,6 +266,7 @@ jobs:
             echo "Syncing Capacitor for BETA / PROVA (com.itqan.exams.beta / إتقان بروفا)"
             npm run cap:sync:beta
           fi
+          rm -rf dist/assets/aistudio android/app/src/main/assets/public/assets/aistudio
           if [ -n "${VITE_API_BASE_URL:-}" ]; then
             SAFE_API=$(printf '%s' "$VITE_API_BASE_URL" | sed 's|/|\\/|g')
             sed -i "s|<string name=\"itqan_api_base_url\">.*</string>|<string name=\"itqan_api_base_url\">${SAFE_API}</string>|" android/app/src/main/res/values/strings.xml
