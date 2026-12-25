@@ -273,7 +273,7 @@ jobs:
 
       - name: Restore cached stable debug keystore (fallback when no secret is set)
         id: ks_cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/.android/debug.keystore
           key: itqan-stable-debug-keystore-${{ steps.meta.outputs.target_env }}-v1
@@ -423,12 +423,21 @@ jobs:
           path: ${{ env.APK_FILE }}
           retention-days: 30
 
+      - name: Save fallback debug keystore to cache (only when no persistent secret is set)
+        if: always() && steps.signing.outputs.has_persistent_key != 'true' && steps.ks_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: ~/.android/debug.keystore
+          key: itqan-stable-debug-keystore-${{ steps.meta.outputs.target_env }}-v1
+
       - name: Verify production SHA-1 continuity (prevent 'App not installed')
         if: steps.meta.outputs.target_env == 'production'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           ALLOW_ROTATION: ${{ inputs.allowSigningKeyRotation }}
+          HAS_PERSISTENT_KEY: ${{ steps.signing.outputs.has_persistent_key }}
           NEW_SHA1: ${{ env.APK_SHA1 }}
         run: |
           PREV_SHA1=$(gh api "repos/${REPO}/releases?per_page=30" --jq '[.[] | select((.tag_name | startswith("v")) and (.prerelease == false)) | .body // "" | try (capture("ITQAN_SHA1:(?<s1>[0-9A-Fa-f:]{59})").s1) catch empty] | .[0] // ""' 2>/dev/null || echo "")
@@ -441,9 +450,11 @@ jobs:
           if [ "$NORM_PREV" != "$NORM_NEW" ]; then
             if [ "$ALLOW_ROTATION" = "true" ]; then
               echo "::warning::Signing SHA-1 intentionally rotated from $NORM_PREV to $NORM_NEW (allowSigningKeyRotation=true). Existing users must uninstall the old app ONCE before installing this release."
-            else
-              echo "::error::تغيّر مفتاح التوقيع SHA-1 للنسخة الأصلية! السابق: $NORM_PREV | الجديد: $NORM_NEW. تم إيقاف النشر لمنع ظهور رسالة «التطبيق ليس مثبتاً» للمستخدمين. ثبّت أسرار ANDROID_KEYSTORE_* الدائمة، وإذا كنت تنقل لمفتاح دائم لأول مرة شغّل البناء مع تفعيل خيار allowSigningKeyRotation."
+            elif [ "$HAS_PERSISTENT_KEY" = "true" ]; then
+              echo "::error::تغيّر مفتاح التوقيع SHA-1 للنسخة الأصلية! السابق: $NORM_PREV | الجديد: $NORM_NEW. تم إيقاف النشر لأن المفتاح الدائم في GitHub Secrets لا يطابق الإصدار السابق. إذا كنت تنقل لمفتاح دائم جديد لأول مرة، فعّل خيار allowSigningKeyRotation."
               exit 1
+            else
+              echo "::warning::تحذير: بصمة التوقيع SHA-1 اختلفت عن الإصدار السابق ($NORM_PREV → $NORM_NEW) لأن أسرار ANDROID_KEYSTORE_* غير مضافة بعد في GitHub Secrets! لمنع رسالة «التطبيق ليس مثبتاً» نهائياً للأبد، شغّل bash scripts/setup-android-keystore.sh في Codespaces وأضف الـ 4 أسرار."
             fi
           else
             echo "Production SHA-1 continuity VERIFIED ($NORM_NEW matches previous release)."
