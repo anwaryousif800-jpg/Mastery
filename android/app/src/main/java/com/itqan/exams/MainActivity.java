@@ -1,6 +1,7 @@
 package com.itqan.exams;
 
 import android.Manifest;
+import android.app.Activity;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.Intent;
@@ -8,6 +9,9 @@ import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
+import android.view.SurfaceView;
+import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.PermissionRequest;
 import androidx.core.app.ActivityCompat;
@@ -29,6 +33,7 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
   private static final String BETA_UPDATES_CHANNEL_ID = "itqan_beta_updates";
   private static final int REQ_MEDIA_PERMS = 9042;
   private PermissionRequest pendingWebPermissionRequest = null;
+  private Object screenCaptureCallback = null;
 
   private boolean isBetaBuild() {
     String pkg = getPackageName();
@@ -39,18 +44,139 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
     return isBetaBuild() ? BETA_UPDATES_CHANNEL_ID : PROD_UPDATES_CHANNEL_ID;
   }
 
+  private void enforceScreenshotBlock() {
+    try {
+      if (getWindow() != null) {
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        getWindow().setFlags(
+          WindowManager.LayoutParams.FLAG_SECURE,
+          WindowManager.LayoutParams.FLAG_SECURE
+        );
+      }
+    } catch (Throwable ignored) {
+      // Ignore on restricted ROMs
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      try {
+        setRecentsScreenshotEnabled(false);
+      } catch (Throwable ignored) {
+        // Ignore if OEM disables this API
+      }
+    }
+    try {
+      if (getWindow() != null && getWindow().getDecorView() != null) {
+        secureSurfaceViews(getWindow().getDecorView());
+      }
+    } catch (Throwable ignored) {
+      // Ignore traversal failures
+    }
+  }
+
+  private void secureSurfaceViews(View view) {
+    if (view instanceof SurfaceView) {
+      try {
+        ((SurfaceView) view).setSecure(true);
+      } catch (Throwable ignored) {
+        // Ignore on older GPUs
+      }
+    } else if (view instanceof ViewGroup) {
+      ViewGroup group = (ViewGroup) view;
+      for (int i = 0; i < group.getChildCount(); i++) {
+        secureSurfaceViews(group.getChildAt(i));
+      }
+    }
+  }
+
+  private static final class CaptureWatcherApi34 {
+    static Object register(final MainActivity activity) {
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return null;
+      final Activity.ScreenCaptureCallback callback = () -> activity.runOnUiThread(() -> {
+        activity.enforceScreenshotBlock();
+        try {
+          if (activity.getBridge() != null && activity.getBridge().getWebView() != null) {
+            activity.getBridge().getWebView().evaluateJavascript(
+              "window.dispatchEvent(new CustomEvent('itqan-screenshot-attempt'));",
+              null
+            );
+          }
+        } catch (Throwable ignored) {}
+      });
+      activity.registerScreenCaptureCallback(activity.getMainExecutor(), callback);
+      return callback;
+    }
+
+    static void unregister(final MainActivity activity, final Object callback) {
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE || callback == null) return;
+      activity.unregisterScreenCaptureCallback((Activity.ScreenCaptureCallback) callback);
+    }
+  }
+
+  private void registerCaptureWatcher() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      try {
+        if (screenCaptureCallback != null) {
+          CaptureWatcherApi34.unregister(this, screenCaptureCallback);
+        }
+        screenCaptureCallback = CaptureWatcherApi34.register(this);
+      } catch (Throwable ignored) {
+        // Ignore if callback registration is restricted
+      }
+    }
+  }
+
+  private void unregisterCaptureWatcher() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && screenCaptureCallback != null) {
+      try {
+        CaptureWatcherApi34.unregister(this, screenCaptureCallback);
+      } catch (Throwable ignored) {}
+      screenCaptureCallback = null;
+    }
+  }
+
+  private void hideSystemActionBar() {
+    try {
+      if (getSupportActionBar() != null) {
+        getSupportActionBar().hide();
+      }
+    } catch (Throwable ignored) {}
+    try {
+      if (getActionBar() != null) {
+        getActionBar().hide();
+      }
+    } catch (Throwable ignored) {}
+  }
+
   @Override
   protected void onCreate(Bundle savedInstanceState) {
     registerPlugin(ItqanPrefsPlugin.class);
     super.onCreate(savedInstanceState);
-    getWindow().setFlags(
-      WindowManager.LayoutParams.FLAG_SECURE,
-      WindowManager.LayoutParams.FLAG_SECURE
-    );
+    hideSystemActionBar();
+    enforceScreenshotBlock();
     setupWebViewMediaPermissions();
     createUpdatesNotificationChannel();
     subscribeToUpdatesTopicSafely();
     startBackgroundNotificationServiceSafely();
+  }
+
+  @Override
+  public void onStart() {
+    super.onStart();
+    enforceScreenshotBlock();
+    registerCaptureWatcher();
+  }
+
+  @Override
+  public void onStop() {
+    unregisterCaptureWatcher();
+    super.onStop();
+  }
+
+  @Override
+  public void onWindowFocusChanged(boolean hasFocus) {
+    super.onWindowFocusChanged(hasFocus);
+    if (hasFocus) {
+      enforceScreenshotBlock();
+    }
   }
 
   private void setupWebViewMediaPermissions() {
@@ -126,6 +252,7 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
   @Override
   public void onResume() {
     super.onResume();
+    enforceScreenshotBlock();
     startBackgroundNotificationServiceSafely();
   }
 

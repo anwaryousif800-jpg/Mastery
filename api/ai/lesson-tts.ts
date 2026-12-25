@@ -20,6 +20,7 @@ const DEFAULT_ORIGINS = [
   'http://localhost',
   'capacitor://localhost',
   'http://localhost:3000',
+  'https://mastery-steel.vercel.app',
 ];
 
 const PROJECT_ID =

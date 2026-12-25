@@ -26,6 +26,7 @@ import {
   buildStudentLoginEmail,
 } from '../lib/firebase';
 import { colName } from '../lib/channel';
+import { getApiBaseUrl } from '../lib/api';
 import { StudentAccount, TeacherInvite, TeacherProfile } from '../types';
 import {
   clearBackgroundNotificationSession,
@@ -277,7 +278,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             const refreshToken =
               (firebaseUser as unknown as { refreshToken?: string }).refreshToken || '';
             return syncBackgroundNotificationConfig({
-              apiBaseUrl: String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '') || undefined,
+              apiBaseUrl: getApiBaseUrl() || undefined,
               userRole: 'student',
               userUid: studentProfile.uid,
               teacherId: studentProfile.teacherId,
@@ -303,7 +304,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             const refreshToken =
               (firebaseUser as unknown as { refreshToken?: string }).refreshToken || '';
             return syncBackgroundNotificationConfig({
-              apiBaseUrl: String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '') || undefined,
+              apiBaseUrl: getApiBaseUrl() || undefined,
               userRole: 'teacher',
               userUid: teacherProfile.uid,
               teacherId: teacherProfile.uid,

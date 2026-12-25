@@ -266,6 +266,7 @@ jobs:
             echo "Syncing Capacitor for BETA / PROVA (com.itqan.exams.beta / إتقان بروفا)"
             npm run cap:sync:beta
           fi
+          rm -rf dist/assets/aistudio android/app/src/main/assets/public/assets/aistudio
           if [ -n "${VITE_API_BASE_URL:-}" ]; then
             SAFE_API=$(printf '%s' "$VITE_API_BASE_URL" | sed 's|/|\\/|g')
             sed -i "s|<string name=\"itqan_api_base_url\">.*</string>|<string name=\"itqan_api_base_url\">${SAFE_API}</string>|" android/app/src/main/res/values/strings.xml
@@ -448,6 +449,7 @@ jobs:
           REPO: ${{ github.repository }}
           ALLOW_ROTATION: ${{ inputs.allowSigningKeyRotation }}
           HAS_PERSISTENT_KEY: ${{ steps.signing.outputs.has_persistent_key }}
+          KEYSTORE_SOURCE: ${{ steps.signing.outputs.keystore_source }}
           NEW_SHA1: ${{ env.APK_SHA1 }}
         run: |
           PREV_SHA1=$(gh api "repos/${REPO}/releases?per_page=30" --jq '[.[] | select((.tag_name | startswith("v")) and (.prerelease == false)) | .body // "" | try (capture("ITQAN_SHA1:(?<s1>[0-9A-Fa-f:]{59})").s1) catch empty] | .[0] // ""' 2>/dev/null || echo "")
@@ -463,6 +465,8 @@ jobs:
             elif [ "$HAS_PERSISTENT_KEY" = "true" ]; then
               echo "::error::تغيّر مفتاح التوقيع SHA-1 للنسخة الأصلية! السابق: $NORM_PREV | الجديد: $NORM_NEW. تم إيقاف النشر لأن المفتاح الدائم في GitHub Secrets لا يطابق الإصدار السابق. إذا كنت تنقل لمفتاح دائم جديد لأول مرة، فعّل خيار allowSigningKeyRotation."
               exit 1
+            elif [ "$KEYSTORE_SOURCE" = "fixed-repo-prod-debug" ]; then
+              echo "::warning::انتقال لمرة واحدة إلى المفتاح الثابت الدائم المدمج في المستودع ($NORM_PREV → $NORM_NEW). بعد هذا الإصدار سيتطابق SHA-1 تلقائياً مع كل التحديثات القادمة."
             else
               echo "::warning::تحذير: بصمة التوقيع SHA-1 اختلفت عن الإصدار السابق ($NORM_PREV → $NORM_NEW) لأن أسرار ANDROID_KEYSTORE_* غير مضافة بعد في GitHub Secrets! لمنع رسالة «التطبيق ليس مثبتاً» نهائياً للأبد، شغّل bash scripts/setup-android-keystore.sh في Codespaces وأضف الـ 4 أسرار."
             fi

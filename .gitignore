@@ -12,3 +12,4 @@ android/key.properties
 android/beta-key.properties
 *.jks
 *.keystore
+public/assets/aistudio/

@@ -1266,6 +1266,7 @@ export function ExamRoom() {
       document.addEventListener('visibilitychange', handleVisibilityChange);
       window.addEventListener('keydown', blockShortcuts);
       window.addEventListener('pagehide', handlePageHide);
+      window.addEventListener('itqan-screenshot-attempt', handleNativeScreenshotAttempt);
 
       focusIntervalRef.current = setInterval(() => {
         if (
@@ -1305,6 +1306,7 @@ export function ExamRoom() {
     document.removeEventListener('visibilitychange', handleVisibilityChange);
     window.removeEventListener('keydown', blockShortcuts);
     window.removeEventListener('pagehide', handlePageHide);
+    window.removeEventListener('itqan-screenshot-attempt', handleNativeScreenshotAttempt);
     document.removeEventListener('contextmenu', preventDefaultHandler);
     document.removeEventListener('copy', preventDefaultHandler);
     document.removeEventListener('paste', preventDefaultHandler);
@@ -1327,6 +1329,13 @@ export function ExamRoom() {
       void recoverOrResumeVideo();
     }
     handleReturnFromAway('window_blur', 1_000);
+  }
+
+  function handleNativeScreenshotAttempt() {
+    if (isSubmittedRef.current || isDisqualifiedRef.current || !isExamLockEnabled(quizRef.current)) {
+      return;
+    }
+    void processProctorEvent('screenshot_shortcut', 0, collectDeviceSignals(), true);
   }
 
   function handlePageHide() {
