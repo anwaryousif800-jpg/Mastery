@@ -42,6 +42,11 @@ on:
         required: false
         default: false
         type: boolean
+      allowSigningKeyRotation:
+        description: 'السماح بتغيير مفتاح التوقيع SHA-1 لمرة واحدة فقط (عند تفعيل Keystore دائم جديد)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -56,6 +61,9 @@ jobs:
 
       - name: Determine release channel & version
         id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             TARGET_ENV="${{ inputs.environment }}"
@@ -71,6 +79,18 @@ jobs:
             VERSION_CODE="$INPUT_CODE"
           else
             VERSION_CODE="${{ github.run_number }}"
+          fi
+
+          # Guarantee strictly increasing versionCode per channel so Android never rejects updates as downgrades
+          if [ "$TARGET_ENV" = "production" ]; then
+            HIGHEST=$(gh api "repos/${REPO}/releases?per_page=100" --jq '[.[] | select((.tag_name | startswith("v")) and (.prerelease == false)) | .tag_name | try (capture("build\\.(?<n>[0-9]+)$").n | tonumber) catch empty] | max // 0' 2>/dev/null || echo "0")
+          else
+            HIGHEST=$(gh api "repos/${REPO}/releases?per_page=100" --jq '[.[] | select(.tag_name | startswith("beta-")) | .tag_name | try (capture("-(?<n>[0-9]+)$").n | tonumber) catch empty] | max // 0' 2>/dev/null || echo "0")
+          fi
+          if [[ "$HIGHEST" =~ ^[0-9]+$ ]] && [ "$VERSION_CODE" -le "$HIGHEST" ]; then
+            NEXT_SAFE=$((HIGHEST + 1))
+            echo "::warning::Requested versionCode ($VERSION_CODE) <= latest published $TARGET_ENV versionCode ($HIGHEST); auto-bumping to $NEXT_SAFE to prevent 'App not installed' downgrade failure."
+            VERSION_CODE="$NEXT_SAFE"
           fi
 
           if [ "$TARGET_ENV" = "production" ]; then
@@ -253,7 +273,7 @@ jobs:
 
       - name: Restore cached stable debug keystore (fallback when no secret is set)
         id: ks_cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/.android/debug.keystore
           key: itqan-stable-debug-keystore-${{ steps.meta.outputs.target_env }}-v1
@@ -302,21 +322,34 @@ jobs:
           fi
 
           if [ -n "$KS_B64" ]; then
-            echo "$KS_B64" | base64 -d > "android/app/$KS_FILE"
+            CLEAN_KS_B64=$(printf '%s' "$KS_B64" | tr -d '\r\n\t ')
+            CLEAN_KS_PASS=$(printf '%s' "$KS_PASS" | tr -d '\r\n')
+            CLEAN_KEY_ALIAS=$(printf '%s' "$KEY_ALIAS" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+            CLEAN_KEY_PASS=$(printf '%s' "$KEY_PASS" | tr -d '\r\n')
+            printf '%s' "$CLEAN_KS_B64" | base64 -d > "android/app/$KS_FILE"
+            if ! keytool -list -v -keystore "android/app/$KS_FILE" -storepass "$CLEAN_KS_PASS" -alias "$CLEAN_KEY_ALIAS" > /tmp/cert_info.txt 2>&1; then
+              echo "::error::فشل فتح مفتاح التوقيع ($TARGET_ENV). تحقق من صحة ANDROID_KEYSTORE_BASE64 وكلمة المرور واسم Alias في GitHub Secrets."
+              cat /tmp/cert_info.txt || true
+              exit 1
+            fi
             cat > "$KEY_PROPS" <<EOF
           storeFile=$KS_FILE
-          storePassword=$KS_PASS
-          keyAlias=$KEY_ALIAS
-          keyPassword=$KEY_PASS
+          storePassword=$CLEAN_KS_PASS
+          keyAlias=$CLEAN_KEY_ALIAS
+          keyPassword=$CLEAN_KEY_PASS
           EOF
             echo "has_persistent_key=true" >> "$GITHUB_OUTPUT"
             echo "keystore_source=github-secret-$TARGET_ENV" >> "$GITHUB_OUTPUT"
-            keytool -list -v -keystore "android/app/$KS_FILE" -storepass "$KS_PASS" -alias "$KEY_ALIAS" > /tmp/cert_info.txt 2>&1 || true
           elif [ "$TARGET_ENV" = "beta" ] && [ -f "android/app/staging-debug.p12" ]; then
             echo "has_persistent_key=false" >> "$GITHUB_OUTPUT"
             echo "keystore_source=fixed-repo-beta-debug" >> "$GITHUB_OUTPUT"
             echo "Using permanent fixed beta debug keystore: android/app/staging-debug.p12"
             keytool -list -v -keystore android/app/staging-debug.p12 -storetype PKCS12 -storepass android -alias androiddebugkey > /tmp/cert_info.txt 2>&1 || true
+          elif [ "$TARGET_ENV" = "production" ] && [ -f "android/app/prod-debug.p12" ]; then
+            echo "has_persistent_key=false" >> "$GITHUB_OUTPUT"
+            echo "keystore_source=fixed-repo-prod-debug" >> "$GITHUB_OUTPUT"
+            echo "Using permanent fixed production keystore: android/app/prod-debug.p12"
+            keytool -list -v -keystore android/app/prod-debug.p12 -storetype PKCS12 -storepass android -alias androiddebugkey > /tmp/cert_info.txt 2>&1 || true
           else
             echo "has_persistent_key=false" >> "$GITHUB_OUTPUT"
             echo "::warning::No persistent keystore secret configured! Using cached debug.keystore fallback (GitHub caches expire after 7 days of inactivity)."
@@ -361,6 +394,11 @@ jobs:
             OUT_APK="itqan-${TARGET_ENV}-v${APP_VERSION_NAME}-${APP_VERSION_CODE}.apk"
             cp android/app/build/outputs/apk/debug/app-debug.apk "$OUT_APK"
             echo "APK_MODE=fixed-beta-debug" >> "$GITHUB_ENV"
+          elif [ "$TARGET_ENV" = "production" ] && [ -f "android/app/prod-debug.p12" ]; then
+            (cd android && ./gradlew assembleDebug -PappChannel="$TARGET_ENV" -PappId="$APP_ID" -PappVersionCode="$APP_VERSION_CODE" -PappVersionName="$APP_VERSION_NAME" --no-daemon)
+            OUT_APK="itqan-${TARGET_ENV}-v${APP_VERSION_NAME}-${APP_VERSION_CODE}.apk"
+            cp android/app/build/outputs/apk/debug/app-debug.apk "$OUT_APK"
+            echo "APK_MODE=fixed-prod-debug" >> "$GITHUB_ENV"
           else
             (cd android && ./gradlew assembleDebug -PappChannel="$TARGET_ENV" -PappId="$APP_ID" -PappVersionCode="$APP_VERSION_CODE" -PappVersionName="$APP_VERSION_NAME" --no-daemon)
             OUT_APK="itqan-${TARGET_ENV}-v${APP_VERSION_NAME}-${APP_VERSION_CODE}.apk"
@@ -395,6 +433,43 @@ jobs:
           path: ${{ env.APK_FILE }}
           retention-days: 30
 
+      - name: Save fallback debug keystore to cache (only when no fixed or secret keystore is used)
+        if: always() && steps.signing.outputs.keystore_source == 'new-debug-keystore'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: ~/.android/debug.keystore
+          key: itqan-stable-debug-keystore-${{ steps.meta.outputs.target_env }}-v1
+
+      - name: Verify production SHA-1 continuity (prevent 'App not installed')
+        if: steps.meta.outputs.target_env == 'production'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ALLOW_ROTATION: ${{ inputs.allowSigningKeyRotation }}
+          HAS_PERSISTENT_KEY: ${{ steps.signing.outputs.has_persistent_key }}
+          NEW_SHA1: ${{ env.APK_SHA1 }}
+        run: |
+          PREV_SHA1=$(gh api "repos/${REPO}/releases?per_page=30" --jq '[.[] | select((.tag_name | startswith("v")) and (.prerelease == false)) | .body // "" | try (capture("ITQAN_SHA1:(?<s1>[0-9A-Fa-f:]{59})").s1) catch empty] | .[0] // ""' 2>/dev/null || echo "")
+          if [ -z "$PREV_SHA1" ]; then
+            echo "No previous recorded production ITQAN_SHA1 found; recording $NEW_SHA1 as baseline."
+            exit 0
+          fi
+          NORM_PREV=$(printf '%s' "$PREV_SHA1" | tr '[:lower:]' '[:upper:]')
+          NORM_NEW=$(printf '%s' "$NEW_SHA1" | tr '[:lower:]' '[:upper:]')
+          if [ "$NORM_PREV" != "$NORM_NEW" ]; then
+            if [ "$ALLOW_ROTATION" = "true" ]; then
+              echo "::warning::Signing SHA-1 intentionally rotated from $NORM_PREV to $NORM_NEW (allowSigningKeyRotation=true). Existing users must uninstall the old app ONCE before installing this release."
+            elif [ "$HAS_PERSISTENT_KEY" = "true" ]; then
+              echo "::error::تغيّر مفتاح التوقيع SHA-1 للنسخة الأصلية! السابق: $NORM_PREV | الجديد: $NORM_NEW. تم إيقاف النشر لأن المفتاح الدائم في GitHub Secrets لا يطابق الإصدار السابق. إذا كنت تنقل لمفتاح دائم جديد لأول مرة، فعّل خيار allowSigningKeyRotation."
+              exit 1
+            else
+              echo "::warning::تحذير: بصمة التوقيع SHA-1 اختلفت عن الإصدار السابق ($NORM_PREV → $NORM_NEW) لأن أسرار ANDROID_KEYSTORE_* غير مضافة بعد في GitHub Secrets! لمنع رسالة «التطبيق ليس مثبتاً» نهائياً للأبد، شغّل bash scripts/setup-android-keystore.sh في Codespaces وأضف الـ 4 أسرار."
+            fi
+          else
+            echo "Production SHA-1 continuity VERIFIED ($NORM_NEW matches previous release)."
+          fi
+
       - name: Prepare GitHub Release notes
         id: notes
         env:
@@ -403,6 +478,7 @@ jobs:
           VERSION_NAME: ${{ steps.meta.outputs.version_name }}
           VERSION_CODE: ${{ steps.meta.outputs.version_code }}
           TARGET_ENV: ${{ steps.meta.outputs.target_env }}
+          RECORDED_SHA1: ${{ env.APK_SHA1 }}
         run: |
           BODY="$INPUT_NOTES"
           if [ -z "$BODY" ]; then
@@ -415,8 +491,16 @@ jobs:
           if [ "$FORCE_UPDATE" = "true" ]; then
             BODY="${BODY}"$'\n'"[FORCE_UPDATE]"
           fi
+          if [ -n "$RECORDED_SHA1" ]; then
+            BODY="${BODY}"$'\n'"<!-- ITQAN_SHA1:${RECORDED_SHA1} -->"
+          fi
           echo "$BODY" > /tmp/release_notes.txt
-          echo "clean_body=$BODY" >> "$GITHUB_OUTPUT"
+          DELIM="EOF_$(date +%s%N)"
+          {
+            echo "clean_body<<${DELIM}"
+            echo "$BODY"
+            echo "${DELIM}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Publish to GitHub Releases
         id: release
@@ -510,7 +594,7 @@ jobs:
             echo "- **قناة الإشعارات (FCM Topic):** \`${{ steps.meta.outputs.fcm_topic }}\`"
             echo ""
             echo "#### حالة إعدادات التحديث التلقائي والإشعارات (بدون عرض أي أسرار)"
-            if [ "${{ steps.signing.outputs.has_persistent_key }}" = "true" ]; then echo "- ✅ مفتاح التوقيع الثابت (Keystore) — SHA-1 محمي بشكل دائم"; else echo "- ⚠️ مفتاح التوقيع الثابت (\`ANDROID_KEYSTORE_BASE64\` / \`ANDROID_STAGING_KEYSTORE_BASE64\`) — غير مضاف (يستخدم بديل مؤقت)"; fi
+            if [ "${{ steps.signing.outputs.has_persistent_key }}" = "true" ]; then echo "- ✅ مفتاح التوقيع الثابت (GitHub Secret Keystore) — SHA-1 محمي بشكل دائم وسري"; elif [ "${{ steps.signing.outputs.keystore_source }}" = "fixed-repo-prod-debug" ] || [ "${{ steps.signing.outputs.keystore_source }}" = "fixed-repo-beta-debug" ]; then echo "- ✅ مفتاح التوقيع الثابت المدمج (\`${{ steps.signing.outputs.keystore_source }}\`) — SHA-1 ثابت ولن يتغيّر مع التحديثات"; else echo "- ⚠️ مفتاح التوقيع الثابت — غير مضاف (يستخدم بديل مؤقت)"; fi
             if [ "$HAS_API_BASE" = "true" ]; then echo "- ✅ رابط الخادم (\`VITE_API_BASE_URL_*\`)"; else echo "- ⚠️ رابط الخادم (\`VITE_API_BASE_URL_STAGING\` / \`VITE_API_BASE_URL_PROD\`) — غير مضاف (تم استخدام رابط التحميل المباشر من GitHub Releases)"; fi
             if [ "$GS_STATUS" = "matched" ]; then echo "- ✅ ملف \`google-services.json\` مطابق للحزمة \`${{ steps.meta.outputs.app_id }}\` (المشروع: \`$GS_DETAIL\` — المصدر: \`$GS_SOURCE\`)"; elif [ "$GS_STATUS" = "mismatch" ]; then echo "- ❌ ملف \`google-services.json\` لا يحتوي على الحزمة \`${{ steps.meta.outputs.app_id }}\` (الحزم الموجودة: \`$GS_DETAIL\`) — إشعارات FCM والتطبيق مقفول لن تعمل"; elif [ "$GS_STATUS" = "invalid" ]; then echo "- ❌ ملف \`google-services.json\` في GitHub Secrets غير صالح (JSON غير سليم) — أعد لصقه كاملاً من \`{\` إلى \`}\`"; else echo "- ❌ ملف \`google-services.json\` غير مضاف في GitHub Secrets — إشعارات FCM والتطبيق مقفول لن تعمل"; fi
             if [ "$FCM_STATUS" = "sent" ]; then echo "- ✅ تم إرسال إشعار التحديث الفوري عبر FCM إلى القناة \`${{ steps.meta.outputs.fcm_topic }}\`"; elif [ "$FCM_STATUS" = "failed" ]; then echo "- ❌ فشل إرسال إشعار التحديث عبر FCM (راجع سجل خطوة الإرسال)"; elif [ "$HAS_FCM_SA" = "true" ]; then echo "- ⚠️ تم تخطي إرسال FCM ($FCM_STATUS)"; else echo "- ❌ مفتاح \`FIREBASE_SERVICE_ACCOUNT_JSON\` غير مضاف في GitHub Secrets"; fi
@@ -519,8 +603,8 @@ jobs:
             echo "أضف هذه البصمات داخل **Firebase Console → Project Settings → Your apps → Android (${{ steps.meta.outputs.app_id }})**:"
             echo "- **SHA-1:** \`$APK_SHA1\`"
             echo "- **SHA-256:** \`$APK_SHA256\`"
-            if [ "${{ steps.signing.outputs.has_persistent_key }}" != "true" ]; then
+            if [ "${{ steps.signing.outputs.has_persistent_key }}" != "true" ] && [ "${{ steps.signing.outputs.keystore_source }}" != "fixed-repo-prod-debug" ] && [ "${{ steps.signing.outputs.keystore_source }}" != "fixed-repo-beta-debug" ]; then
               echo ""
-              echo "> **هام جداً للنسخة الأصلية:** لتثبيت SHA-1 بشكل دائم مدى الحياة ومنع رسالة «التطبيق ليس مثبتاً» مع كل تحديث، أضف أسرار \`ANDROID_KEYSTORE_BASE64\` و\`ANDROID_KEYSTORE_PASSWORD\` و\`ANDROID_KEY_ALIAS\` و\`ANDROID_KEY_PASSWORD\` في GitHub Secrets."
+              echo "> **هام جداً للنسخة الأصلية:** لتثبيت SHA-1 بشكل دائم مدى الحياة ومنع رسالة «التطبيق ليس مثبتاً» مع كل تحديث، شغّل \`bash scripts/setup-android-keystore.sh\` (داخل GitHub Codespaces من المتصفح أو Git Bash)، ثم أضف أسرار \`ANDROID_KEYSTORE_BASE64\` و\`ANDROID_KEYSTORE_PASSWORD\` و\`ANDROID_KEY_ALIAS\` و\`ANDROID_KEY_PASSWORD\` في GitHub Secrets، وفي أول بناء بعد ذلك فعّل خيار \`allowSigningKeyRotation\`."
             fi
           } >> "$GITHUB_STEP_SUMMARY"

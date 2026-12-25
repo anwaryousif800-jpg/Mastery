@@ -64,7 +64,7 @@ jobs:
           REPO: ${{ github.repository }}
           TARGET_TAG: ${{ inputs.targetTag }}
         run: |
-          HIGHEST=$(gh api "repos/${REPO}/releases?per_page=50" --jq '[.[] | .tag_name] | map(capture("(?:build\\.|-)?(?<n>[0-9]+)$").n | tonumber) | max // 100' 2>/dev/null || echo "100")
+          HIGHEST=$(gh api "repos/${REPO}/releases?per_page=100" --jq '[.[] | select((.tag_name | startswith("v")) and (.prerelease == false)) | .tag_name | try (capture("build\\.(?<n>[0-9]+)$").n | tonumber) catch empty] | max // 100' 2>/dev/null || echo "100")
           NEXT_CODE=$((HIGHEST + 1))
           if [ "$NEXT_CODE" -le "${{ github.run_number }}" ]; then
             NEXT_CODE=$((${{ github.run_number }} + 1000))
@@ -153,14 +153,26 @@ jobs:
           PROD_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ -n "$PROD_KS_B64" ] && [ -n "$PROD_KS_PASS" ] && [ -n "$PROD_KEY_ALIAS" ] && [ -n "$PROD_KEY_PASS" ]; then
-            echo "$PROD_KS_B64" | base64 -d > android/app/itqan-release.jks
+            CLEAN_KS_B64=$(printf '%s' "$PROD_KS_B64" | tr -d '\r\n\t ')
+            CLEAN_KS_PASS=$(printf '%s' "$PROD_KS_PASS" | tr -d '\r\n')
+            CLEAN_KEY_ALIAS=$(printf '%s' "$PROD_KEY_ALIAS" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+            CLEAN_KEY_PASS=$(printf '%s' "$PROD_KEY_PASS" | tr -d '\r\n')
+            printf '%s' "$CLEAN_KS_B64" | base64 -d > android/app/itqan-release.jks
+            if ! keytool -list -v -keystore android/app/itqan-release.jks -storepass "$CLEAN_KS_PASS" -alias "$CLEAN_KEY_ALIAS" > /tmp/cert_info.txt 2>&1; then
+              echo "::error::Failed to open production keystore from GitHub Secrets. Check ANDROID_KEYSTORE_BASE64, password, and alias."
+              cat /tmp/cert_info.txt || true
+              exit 1
+            fi
             cat > android/key.properties <<EOF
           storeFile=itqan-release.jks
-          storePassword=$PROD_KS_PASS
-          keyAlias=$PROD_KEY_ALIAS
-          keyPassword=$PROD_KEY_PASS
+          storePassword=$CLEAN_KS_PASS
+          keyAlias=$CLEAN_KEY_ALIAS
+          keyPassword=$CLEAN_KEY_PASS
           EOF
             echo "has_persistent_key=true" >> "$GITHUB_OUTPUT"
+          elif [ -f "android/app/prod-debug.p12" ]; then
+            echo "has_persistent_key=false" >> "$GITHUB_OUTPUT"
+            echo "Using permanent fixed production keystore: android/app/prod-debug.p12"
           else
             echo "has_persistent_key=false" >> "$GITHUB_OUTPUT"
             echo "::warning::ANDROID_KEYSTORE_BASE64 is not set; using cached debug keystore fallback (cache-hit=${{ steps.ks_cache.outputs.cache-hit }})."
@@ -211,10 +223,14 @@ jobs:
           INPUT_NOTES: ${{ inputs.releaseNotes }}
           FORCE_UPDATE: ${{ inputs.forceUpdate }}
           SOURCE_TAG: ${{ steps.meta.outputs.source_tag }}
+          RECORDED_SHA1: ${{ env.APK_SHA1 }}
         run: |
           BODY="${INPUT_NOTES} (العودة إلى الإصدار المستقر: ${SOURCE_TAG})"
           if [ "$FORCE_UPDATE" = "true" ]; then
             BODY="${BODY}"$'\n'"[FORCE_UPDATE]"
+          fi
+          if [ -n "$RECORDED_SHA1" ]; then
+            BODY="${BODY}"$'\n'"<!-- ITQAN_SHA1:${RECORDED_SHA1} -->"
           fi
           echo "$BODY" > /tmp/prod_rollback_notes.txt
 

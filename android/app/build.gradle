@@ -29,7 +29,9 @@ if (activeKeystorePropertiesFile.exists()) {
 }
 
 def stagingDebugKeystoreFile = file('staging-debug.p12')
+def prodDebugKeystoreFile = file('prod-debug.p12')
 def useCommittedBetaKey = isBetaBuild && !betaKeystorePropertiesFile.exists() && stagingDebugKeystoreFile.exists()
+def useCommittedProdKey = !isBetaBuild && !prodKeystorePropertiesFile.exists() && prodDebugKeystoreFile.exists()
 
 android {
     namespace "com.itqan.exams"
@@ -72,10 +74,10 @@ android {
     signingConfigs {
         if (activeKeystorePropertiesFile.exists()) {
             release {
-                storeFile file(activeKeystoreProperties['storeFile'])
-                storePassword activeKeystoreProperties['storePassword']
-                keyAlias activeKeystoreProperties['keyAlias']
-                keyPassword activeKeystoreProperties['keyPassword']
+                storeFile file(activeKeystoreProperties['storeFile'].toString().trim())
+                storePassword activeKeystoreProperties['storePassword'].toString().trim()
+                keyAlias activeKeystoreProperties['keyAlias'].toString().trim()
+                keyPassword activeKeystoreProperties['keyPassword'].toString().trim()
                 v1SigningEnabled true
                 v2SigningEnabled true
             }
@@ -83,6 +85,17 @@ android {
         if (useCommittedBetaKey) {
             betaFixed {
                 storeFile stagingDebugKeystoreFile
+                storeType 'PKCS12'
+                storePassword 'android'
+                keyAlias 'androiddebugkey'
+                keyPassword 'android'
+                v1SigningEnabled true
+                v2SigningEnabled true
+            }
+        }
+        if (useCommittedProdKey) {
+            prodFixed {
+                storeFile prodDebugKeystoreFile
                 storeType 'PKCS12'
                 storePassword 'android'
                 keyAlias 'androiddebugkey'
@@ -99,6 +112,8 @@ android {
                 signingConfig signingConfigs.release
             } else if (useCommittedBetaKey) {
                 signingConfig signingConfigs.betaFixed
+            } else if (useCommittedProdKey) {
+                signingConfig signingConfigs.prodFixed
             }
         }
         release {
@@ -106,6 +121,8 @@ android {
                 signingConfig signingConfigs.release
             } else if (useCommittedBetaKey) {
                 signingConfig signingConfigs.betaFixed
+            } else if (useCommittedProdKey) {
+                signingConfig signingConfigs.prodFixed
             }
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
