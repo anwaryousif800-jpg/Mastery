@@ -345,6 +345,11 @@ jobs:
             echo "keystore_source=fixed-repo-beta-debug" >> "$GITHUB_OUTPUT"
             echo "Using permanent fixed beta debug keystore: android/app/staging-debug.p12"
             keytool -list -v -keystore android/app/staging-debug.p12 -storetype PKCS12 -storepass android -alias androiddebugkey > /tmp/cert_info.txt 2>&1 || true
+          elif [ "$TARGET_ENV" = "production" ] && [ -f "android/app/prod-debug.p12" ]; then
+            echo "has_persistent_key=false" >> "$GITHUB_OUTPUT"
+            echo "keystore_source=fixed-repo-prod-debug" >> "$GITHUB_OUTPUT"
+            echo "Using permanent fixed production keystore: android/app/prod-debug.p12"
+            keytool -list -v -keystore android/app/prod-debug.p12 -storetype PKCS12 -storepass android -alias androiddebugkey > /tmp/cert_info.txt 2>&1 || true
           else
             echo "has_persistent_key=false" >> "$GITHUB_OUTPUT"
             echo "::warning::No persistent keystore secret configured! Using cached debug.keystore fallback (GitHub caches expire after 7 days of inactivity)."
@@ -389,6 +394,11 @@ jobs:
             OUT_APK="itqan-${TARGET_ENV}-v${APP_VERSION_NAME}-${APP_VERSION_CODE}.apk"
             cp android/app/build/outputs/apk/debug/app-debug.apk "$OUT_APK"
             echo "APK_MODE=fixed-beta-debug" >> "$GITHUB_ENV"
+          elif [ "$TARGET_ENV" = "production" ] && [ -f "android/app/prod-debug.p12" ]; then
+            (cd android && ./gradlew assembleDebug -PappChannel="$TARGET_ENV" -PappId="$APP_ID" -PappVersionCode="$APP_VERSION_CODE" -PappVersionName="$APP_VERSION_NAME" --no-daemon)
+            OUT_APK="itqan-${TARGET_ENV}-v${APP_VERSION_NAME}-${APP_VERSION_CODE}.apk"
+            cp android/app/build/outputs/apk/debug/app-debug.apk "$OUT_APK"
+            echo "APK_MODE=fixed-prod-debug" >> "$GITHUB_ENV"
           else
             (cd android && ./gradlew assembleDebug -PappChannel="$TARGET_ENV" -PappId="$APP_ID" -PappVersionCode="$APP_VERSION_CODE" -PappVersionName="$APP_VERSION_NAME" --no-daemon)
             OUT_APK="itqan-${TARGET_ENV}-v${APP_VERSION_NAME}-${APP_VERSION_CODE}.apk"
@@ -423,8 +433,8 @@ jobs:
           path: ${{ env.APK_FILE }}
           retention-days: 30
 
-      - name: Save fallback debug keystore to cache (only when no persistent secret is set)
-        if: always() && steps.signing.outputs.has_persistent_key != 'true' && steps.ks_cache.outputs.cache-hit != 'true'
+      - name: Save fallback debug keystore to cache (only when no fixed or secret keystore is used)
+        if: always() && steps.signing.outputs.keystore_source == 'new-debug-keystore'
         uses: actions/cache/save@v4
         continue-on-error: true
         with:
@@ -584,7 +594,7 @@ jobs:
             echo "- **قناة الإشعارات (FCM Topic):** \`${{ steps.meta.outputs.fcm_topic }}\`"
             echo ""
             echo "#### حالة إعدادات التحديث التلقائي والإشعارات (بدون عرض أي أسرار)"
-            if [ "${{ steps.signing.outputs.has_persistent_key }}" = "true" ]; then echo "- ✅ مفتاح التوقيع الثابت (Keystore) — SHA-1 محمي بشكل دائم"; else echo "- ⚠️ مفتاح التوقيع الثابت (\`ANDROID_KEYSTORE_BASE64\` / \`ANDROID_STAGING_KEYSTORE_BASE64\`) — غير مضاف (يستخدم بديل مؤقت)"; fi
+            if [ "${{ steps.signing.outputs.has_persistent_key }}" = "true" ]; then echo "- ✅ مفتاح التوقيع الثابت (GitHub Secret Keystore) — SHA-1 محمي بشكل دائم وسري"; elif [ "${{ steps.signing.outputs.keystore_source }}" = "fixed-repo-prod-debug" ] || [ "${{ steps.signing.outputs.keystore_source }}" = "fixed-repo-beta-debug" ]; then echo "- ✅ مفتاح التوقيع الثابت المدمج (\`${{ steps.signing.outputs.keystore_source }}\`) — SHA-1 ثابت ولن يتغيّر مع التحديثات"; else echo "- ⚠️ مفتاح التوقيع الثابت — غير مضاف (يستخدم بديل مؤقت)"; fi
             if [ "$HAS_API_BASE" = "true" ]; then echo "- ✅ رابط الخادم (\`VITE_API_BASE_URL_*\`)"; else echo "- ⚠️ رابط الخادم (\`VITE_API_BASE_URL_STAGING\` / \`VITE_API_BASE_URL_PROD\`) — غير مضاف (تم استخدام رابط التحميل المباشر من GitHub Releases)"; fi
             if [ "$GS_STATUS" = "matched" ]; then echo "- ✅ ملف \`google-services.json\` مطابق للحزمة \`${{ steps.meta.outputs.app_id }}\` (المشروع: \`$GS_DETAIL\` — المصدر: \`$GS_SOURCE\`)"; elif [ "$GS_STATUS" = "mismatch" ]; then echo "- ❌ ملف \`google-services.json\` لا يحتوي على الحزمة \`${{ steps.meta.outputs.app_id }}\` (الحزم الموجودة: \`$GS_DETAIL\`) — إشعارات FCM والتطبيق مقفول لن تعمل"; elif [ "$GS_STATUS" = "invalid" ]; then echo "- ❌ ملف \`google-services.json\` في GitHub Secrets غير صالح (JSON غير سليم) — أعد لصقه كاملاً من \`{\` إلى \`}\`"; else echo "- ❌ ملف \`google-services.json\` غير مضاف في GitHub Secrets — إشعارات FCM والتطبيق مقفول لن تعمل"; fi
             if [ "$FCM_STATUS" = "sent" ]; then echo "- ✅ تم إرسال إشعار التحديث الفوري عبر FCM إلى القناة \`${{ steps.meta.outputs.fcm_topic }}\`"; elif [ "$FCM_STATUS" = "failed" ]; then echo "- ❌ فشل إرسال إشعار التحديث عبر FCM (راجع سجل خطوة الإرسال)"; elif [ "$HAS_FCM_SA" = "true" ]; then echo "- ⚠️ تم تخطي إرسال FCM ($FCM_STATUS)"; else echo "- ❌ مفتاح \`FIREBASE_SERVICE_ACCOUNT_JSON\` غير مضاف في GitHub Secrets"; fi
@@ -593,7 +603,7 @@ jobs:
             echo "أضف هذه البصمات داخل **Firebase Console → Project Settings → Your apps → Android (${{ steps.meta.outputs.app_id }})**:"
             echo "- **SHA-1:** \`$APK_SHA1\`"
             echo "- **SHA-256:** \`$APK_SHA256\`"
-            if [ "${{ steps.signing.outputs.has_persistent_key }}" != "true" ]; then
+            if [ "${{ steps.signing.outputs.has_persistent_key }}" != "true" ] && [ "${{ steps.signing.outputs.keystore_source }}" != "fixed-repo-prod-debug" ] && [ "${{ steps.signing.outputs.keystore_source }}" != "fixed-repo-beta-debug" ]; then
               echo ""
               echo "> **هام جداً للنسخة الأصلية:** لتثبيت SHA-1 بشكل دائم مدى الحياة ومنع رسالة «التطبيق ليس مثبتاً» مع كل تحديث، شغّل \`bash scripts/setup-android-keystore.sh\` (داخل GitHub Codespaces من المتصفح أو Git Bash)، ثم أضف أسرار \`ANDROID_KEYSTORE_BASE64\` و\`ANDROID_KEYSTORE_PASSWORD\` و\`ANDROID_KEY_ALIAS\` و\`ANDROID_KEY_PASSWORD\` في GitHub Secrets، وفي أول بناء بعد ذلك فعّل خيار \`allowSigningKeyRotation\`."
             fi

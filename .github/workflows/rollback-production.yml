@@ -170,6 +170,9 @@ jobs:
           keyPassword=$CLEAN_KEY_PASS
           EOF
             echo "has_persistent_key=true" >> "$GITHUB_OUTPUT"
+          elif [ -f "android/app/prod-debug.p12" ]; then
+            echo "has_persistent_key=false" >> "$GITHUB_OUTPUT"
+            echo "Using permanent fixed production keystore: android/app/prod-debug.p12"
           else
             echo "has_persistent_key=false" >> "$GITHUB_OUTPUT"
             echo "::warning::ANDROID_KEYSTORE_BASE64 is not set; using cached debug keystore fallback (cache-hit=${{ steps.ks_cache.outputs.cache-hit }})."
