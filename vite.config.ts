@@ -36,7 +36,7 @@ export default defineConfig({
             return 'vendor-react';
           }
           if (id.includes('xlsx')) return 'vendor-xlsx';
-          if (id.includes('html2pdf') || id.includes('jspdf') || id.includes('html2canvas')) {
+          if (id.includes('jspdf')) {
             return 'vendor-pdf';
           }
           if (id.includes('date-fns')) return 'vendor-date';

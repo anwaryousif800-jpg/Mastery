@@ -22,6 +22,9 @@
     "api/ai/lesson-generate.ts": {
       "maxDuration": 60
     },
+    "api/ai/lesson-scene.ts": {
+      "maxDuration": 60
+    },
     "api/ai/*.ts": {
       "maxDuration": 30
     },

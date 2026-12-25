@@ -22,6 +22,7 @@ import {
   buildStudentLoginEmail,
 } from './firebase';
 import { colName } from './channel';
+import { sanitizeSceneSvg } from './sceneSvg';
 import {
   AppNotification,
   AppRelease,
@@ -1313,6 +1314,30 @@ export async function saveAndroidRelease(params: {
 // ====================
 const VALID_LESSON_VOICES = new Set<LessonVoice>(['Charon', 'Kore', 'Puck', 'Fenrir', 'Zephyr']);
 const VALID_LESSON_ACCENTS = new Set<LessonAccent>(['sky', 'teal', 'amber', 'indigo', 'emerald', 'rose']);
+const VALID_DIAGRAM_TYPES = new Set([
+  'none',
+  'steps',
+  'cycle',
+  'compare',
+  'timeline',
+  'hierarchy',
+  'bars',
+  'equation',
+]);
+const VALID_VISUAL_ICONS = new Set([
+  'lightbulb',
+  'briefcase',
+  'flask',
+  'gear',
+  'compass',
+  'chart',
+  'shield',
+  'layers',
+  'heart',
+  'rocket',
+  'scale',
+  'cpu',
+]);
 
 function sanitizeLessonSlides(slides: LessonSlide[]): LessonSlide[] {
   const accentOrder: LessonAccent[] = ['sky', 'teal', 'indigo', 'amber', 'emerald', 'rose'];
@@ -1337,7 +1362,8 @@ function sanitizeLessonSlides(slides: LessonSlide[]): LessonSlide[] {
       6,
       Math.min(120, Math.round(Number(s.suggestedDurationSec) || 18))
     );
-    return {
+
+    const out: LessonSlide = {
       title,
       bulletPoints: bullets,
       keyConcept,
@@ -1345,6 +1371,64 @@ function sanitizeLessonSlides(slides: LessonSlide[]): LessonSlide[] {
       visualAccent,
       suggestedDurationSec,
     };
+
+    const rawDiagramType = String(s.diagramType || '').trim();
+    if (VALID_DIAGRAM_TYPES.has(rawDiagramType) && rawDiagramType !== 'none') {
+      const items = (Array.isArray(s.diagramItems) ? s.diagramItems : [])
+        .map((item) => {
+          const obj = (item && typeof item === 'object' ? item : {}) as {
+            label?: unknown;
+            detail?: unknown;
+            value?: unknown;
+          };
+          const label = String(obj.label || '').trim().slice(0, 80);
+          if (!label) return null;
+          const cleanItem: { label: string; detail?: string; value?: number } = { label };
+          const detail = String(obj.detail || '').trim().slice(0, 140);
+          if (detail) cleanItem.detail = detail;
+          const numVal = Number(obj.value);
+          if (Number.isFinite(numVal) && numVal >= 0 && numVal <= 100) {
+            cleanItem.value = Math.round(numVal);
+          }
+          return cleanItem;
+        })
+        .filter((x): x is { label: string; detail?: string; value?: number } => x !== null)
+        .slice(0, 5);
+
+      if (items.length >= 2) {
+        out.diagramType = rawDiagramType as LessonSlide['diagramType'];
+        const diagramTitle = String(s.diagramTitle || '').trim().slice(0, 100);
+        if (diagramTitle) out.diagramTitle = diagramTitle;
+        out.diagramItems = items;
+      }
+    }
+
+    if (s.realWorldScenario && typeof s.realWorldScenario === 'object') {
+      const ctxText = String(s.realWorldScenario.context || '').trim().slice(0, 90);
+      const sitText = String(s.realWorldScenario.situation || '').trim().slice(0, 260);
+      const outText = String(s.realWorldScenario.outcome || '').trim().slice(0, 200);
+      if (sitText) {
+        out.realWorldScenario = {
+          context: ctxText || 'تطبيق عملي',
+          situation: sitText,
+          outcome: outText,
+        };
+      }
+    }
+
+    const rawIcon = String(s.visualIcon || '').trim();
+    if (VALID_VISUAL_ICONS.has(rawIcon)) {
+      out.visualIcon = rawIcon as LessonSlide['visualIcon'];
+    }
+
+    if (typeof s.sceneSvg === 'string' && s.sceneSvg.trim()) {
+      const cleanSvg = sanitizeSceneSvg(s.sceneSvg);
+      if (cleanSvg) {
+        out.sceneSvg = cleanSvg;
+      }
+    }
+
+    return out;
   });
 }
 
