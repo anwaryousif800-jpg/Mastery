@@ -285,3 +285,16 @@ export interface EducationalLesson {
   createdAt?: string;
   updatedAt?: string;
 }
+
+export interface AccountRecoveryRequest {
+  id: string;
+  requestCode: string;
+  fullName: string;
+  studentCode?: string;
+  contactInfo?: string;
+  channel: 'production' | 'beta';
+  status: 'pending' | 'resolved' | 'rejected';
+  resolvedByUid?: string;
+  createdAt?: string;
+  resolvedAt?: string;
+}

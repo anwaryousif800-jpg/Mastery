@@ -821,6 +821,53 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AccountRecoveryRequest": {
+      "title": "AccountRecoveryRequest",
+      "description": "Pre-login student identity verification request submitted via the assistant for admin verification.",
+      "type": "object",
+      "properties": {
+        "requestCode": {
+          "type": "string",
+          "minLength": 9,
+          "maxLength": 12,
+          "pattern": "^RC-[A-Z0-9]{6}$"
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "studentCode": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "contactInfo": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "channel": {
+          "type": "string",
+          "enum": ["production", "beta"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "resolved", "rejected"]
+        },
+        "resolvedByUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "resolvedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["requestCode", "fullName", "channel", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -935,6 +982,14 @@
     "/beta_lessons/{lessonId}": {
       "schema": { "$ref": "#/entities/Lesson" },
       "description": "[BETA] Isolated beta/prova educational video lessons strictly owned per teacher."
+    },
+    "/recovery_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/AccountRecoveryRequest" },
+      "description": "Write-only pre-login student recovery requests readable and managed exclusively by admins."
+    },
+    "/beta_recovery_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/AccountRecoveryRequest" },
+      "description": "[BETA] Isolated write-only pre-login student recovery requests readable and managed exclusively by beta admins."
     }
   }
 }

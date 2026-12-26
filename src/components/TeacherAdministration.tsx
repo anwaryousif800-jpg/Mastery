@@ -6,6 +6,7 @@ import {
   deleteStudentAccount,
   deleteTeacherAccount,
   deleteTeacherInvite,
+  fetchAccountRecoveryRequests,
   fetchAllTeachers,
   fetchApprovedTeachers,
   fetchStudentsForTeacher,
@@ -20,6 +21,7 @@ import {
   updateTeacherAccess,
   updateTeacherInvite,
 } from '../lib/firestoreService';
+import { AccountRecoveryManager } from './AccountRecoveryManager';
 import { BackupManager } from './BackupManager';
 import { StudentAccount, StudentAnswer, Submission, TeacherInvite, TeacherProfile } from '../types';
 import { formatArabicDateTime } from '../lib/utils';
@@ -43,13 +45,22 @@ import {
   X,
   RotateCcw,
   Database,
+  KeyRound,
 } from 'lucide-react';
 
 export function TeacherAdministration() {
   const { isAdmin } = useAuth();
   const [activeTab, setActiveTab] = useState<
-    'students' | 'submissions' | 'global_settings' | 'teachers' | 'backup'
+    'students' | 'submissions' | 'global_settings' | 'recovery' | 'teachers' | 'backup'
   >('students');
+  const [pendingRecoveryCount, setPendingRecoveryCount] = useState(0);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    void fetchAccountRecoveryRequests()
+      .then((rows) => setPendingRecoveryCount(rows.filter((r) => r.status === 'pending').length))
+      .catch(() => {});
+  }, [isAdmin]);
 
   return (
     <div className="space-y-6">
@@ -94,6 +105,23 @@ export function TeacherAdministration() {
           <>
             <button
               type="button"
+              onClick={() => setActiveTab('recovery')}
+              className={`min-h-[44px] px-3.5 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center sm:justify-start gap-2 transition-colors ${
+                activeTab === 'recovery'
+                  ? 'bg-sky-600 text-white'
+                  : 'text-sky-600 dark:text-sky-400 hover:bg-sky-500/10'
+              }`}
+            >
+              <KeyRound className="w-4 h-4 shrink-0" />
+              <span className="truncate">استرجاع الحسابات</span>
+              {pendingRecoveryCount > 0 && (
+                <span className="font-mono tabular-nums bg-red-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">
+                  {pendingRecoveryCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab('teachers')}
               className={`min-h-[44px] px-3.5 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center sm:justify-start gap-2 transition-colors ${
                 activeTab === 'teachers'
@@ -123,6 +151,9 @@ export function TeacherAdministration() {
       {activeTab === 'students' && <StudentManagement />}
       {activeTab === 'submissions' && <SubmissionManagement />}
       {activeTab === 'global_settings' && <GlobalSettings />}
+      {activeTab === 'recovery' && isAdmin && (
+        <AccountRecoveryManager onPendingCountChange={setPendingRecoveryCount} />
+      )}
       {activeTab === 'teachers' && isAdmin && <TeacherAccessManagement />}
       {activeTab === 'backup' && isAdmin && <BackupManager />}
     </div>
