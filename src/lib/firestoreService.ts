@@ -23,6 +23,7 @@ import {
 } from './firebase';
 import { colName } from './channel';
 import { sanitizeSceneSvg } from './sceneSvg';
+import { parseExternalVideoUrl } from './videoEmbed';
 import {
   AppNotification,
   AppRelease,
@@ -30,6 +31,7 @@ import {
   EducationalLesson,
   LessonAccent,
   LessonSlide,
+  LessonSourceType,
   LessonVoice,
   Quiz,
   QuizQuestion,
@@ -1435,9 +1437,12 @@ function sanitizeLessonSlides(slides: LessonSlide[]): LessonSlide[] {
 function mapLessonDoc(id: string, data: Record<string, unknown>): EducationalLesson {
   const rawVoice = String(data.voice || 'Charon') as LessonVoice;
   const voice: LessonVoice = VALID_LESSON_VOICES.has(rawVoice) ? rawVoice : 'Charon';
+  const rawSource = String(data.sourceType || 'ai_slides');
+  const sourceType: LessonSourceType =
+    rawSource === 'youtube' || rawSource === 'google_drive' ? rawSource : 'ai_slides';
   const rawSlides = Array.isArray(data.slides) ? (data.slides as LessonSlide[]) : [];
-  const slides = sanitizeLessonSlides(rawSlides);
-  return {
+  const slides = rawSlides.length > 0 ? sanitizeLessonSlides(rawSlides) : [];
+  const lesson: EducationalLesson = {
     id,
     teacherId: String(data.teacherId || ''),
     teacherName: String(data.teacherName || 'المعلم'),
@@ -1446,14 +1451,22 @@ function mapLessonDoc(id: string, data: Record<string, unknown>): EducationalLes
     summary: String(data.summary || ''),
     voice,
     status: data.status === 'published' ? 'published' : 'draft',
+    sourceType,
     slides,
     durationEstimateSeconds: Math.max(
       10,
-      Math.min(3600, Math.round(Number(data.durationEstimateSeconds) || 60))
+      Math.min(86400, Math.round(Number(data.durationEstimateSeconds) || 60))
     ),
     createdAt: toIso(data.createdAt),
     updatedAt: toIso(data.updatedAt),
   };
+  if (typeof data.externalVideoUrl === 'string' && data.externalVideoUrl.trim()) {
+    lesson.externalVideoUrl = data.externalVideoUrl.trim();
+  }
+  if (typeof data.externalVideoId === 'string' && data.externalVideoId.trim()) {
+    lesson.externalVideoId = data.externalVideoId.trim();
+  }
+  return lesson;
 }
 
 export async function fetchLessonsForTeacher(
@@ -1502,35 +1515,59 @@ export async function createEducationalLesson(params: {
   summary: string;
   voice: LessonVoice;
   status: 'draft' | 'published';
+  sourceType?: LessonSourceType;
+  externalVideoUrl?: string;
+  durationEstimateSeconds?: number;
   slides: LessonSlide[];
 }): Promise<string> {
   const path = colName('lessons');
-  const slides = sanitizeLessonSlides(params.slides);
-  if (slides.length === 0) {
-    throw new Error('يجب أن يحتوي الدرس على شريحة واحدة على الأقل.');
-  }
-  const durationEstimateSeconds = Math.max(
-    10,
-    Math.min(
-      3600,
-      slides.reduce((sum, s) => sum + s.suggestedDurationSec, 0)
-    )
-  );
   const voice: LessonVoice = VALID_LESSON_VOICES.has(params.voice) ? params.voice : 'Charon';
+  const requestedSource: LessonSourceType = params.sourceType || 'ai_slides';
+  const isExternal = requestedSource === 'youtube' || requestedSource === 'google_drive';
+
+  const docData: Record<string, unknown> = {
+    teacherId: params.teacherId,
+    teacherName: params.teacherName.trim().slice(0, 120) || 'المعلم',
+    title: params.title.trim().slice(0, 200) || 'درس تعليمي',
+    subject: params.subject.trim().slice(0, 100) || 'عام',
+    summary: params.summary.trim().slice(0, 1000),
+    voice,
+    status: params.status === 'published' ? 'published' : 'draft',
+    sourceType: requestedSource,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (isExternal) {
+    const parsed = parseExternalVideoUrl(params.externalVideoUrl || '');
+    if (!parsed) {
+      throw new Error('رابط الفيديو غير صالح. يرجى لصق رابط YouTube أو Google Drive صحيح.');
+    }
+    docData.sourceType = parsed.sourceType;
+    docData.externalVideoUrl = parsed.normalizedUrl;
+    docData.externalVideoId = parsed.videoId;
+    docData.slides = [];
+    docData.durationEstimateSeconds = Math.max(
+      10,
+      Math.min(86400, Math.round(Number(params.durationEstimateSeconds) || 600))
+    );
+  } else {
+    const slides = sanitizeLessonSlides(params.slides);
+    if (slides.length === 0) {
+      throw new Error('يجب أن يحتوي الدرس على شريحة واحدة على الأقل.');
+    }
+    docData.slides = slides;
+    docData.durationEstimateSeconds = Math.max(
+      10,
+      Math.min(
+        86400,
+        slides.reduce((sum, s) => sum + s.suggestedDurationSec, 0)
+      )
+    );
+  }
+
   try {
-    const ref = await addDoc(collection(db, path), {
-      teacherId: params.teacherId,
-      teacherName: params.teacherName.trim().slice(0, 120) || 'المعلم',
-      title: params.title.trim().slice(0, 200) || 'درس تعليمي',
-      subject: params.subject.trim().slice(0, 100) || 'عام',
-      summary: params.summary.trim().slice(0, 1000),
-      voice,
-      status: params.status === 'published' ? 'published' : 'draft',
-      slides,
-      durationEstimateSeconds,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    const ref = await addDoc(collection(db, path), docData);
     return ref.id;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
@@ -1545,6 +1582,9 @@ export async function updateEducationalLesson(
     summary?: string;
     voice?: LessonVoice;
     status?: 'draft' | 'published';
+    sourceType?: LessonSourceType;
+    externalVideoUrl?: string;
+    durationEstimateSeconds?: number;
     slides?: LessonSlide[];
   }
 ): Promise<void> {
@@ -1567,7 +1607,21 @@ export async function updateEducationalLesson(
   if (updates.status !== undefined) {
     payload.status = updates.status === 'published' ? 'published' : 'draft';
   }
-  if (updates.slides !== undefined) {
+  const isExternalUpdate =
+    updates.sourceType === 'youtube' ||
+    updates.sourceType === 'google_drive' ||
+    updates.externalVideoUrl !== undefined;
+
+  if (isExternalUpdate && updates.externalVideoUrl !== undefined) {
+    const parsed = parseExternalVideoUrl(updates.externalVideoUrl);
+    if (!parsed) {
+      throw new Error('رابط الفيديو غير صالح. يرجى لصق رابط YouTube أو Google Drive صحيح.');
+    }
+    payload.sourceType = parsed.sourceType;
+    payload.externalVideoUrl = parsed.normalizedUrl;
+    payload.externalVideoId = parsed.videoId;
+    payload.slides = [];
+  } else if (updates.slides !== undefined) {
     const cleanSlides = sanitizeLessonSlides(updates.slides);
     if (cleanSlides.length === 0) {
       throw new Error('يجب أن يحتوي الدرس على شريحة واحدة على الأقل.');
@@ -1576,9 +1630,15 @@ export async function updateEducationalLesson(
     payload.durationEstimateSeconds = Math.max(
       10,
       Math.min(
-        3600,
+        86400,
         cleanSlides.reduce((sum, s) => sum + s.suggestedDurationSec, 0)
       )
+    );
+  }
+  if (updates.durationEstimateSeconds !== undefined) {
+    payload.durationEstimateSeconds = Math.max(
+      10,
+      Math.min(86400, Math.round(Number(updates.durationEstimateSeconds) || 600))
     );
   }
   try {

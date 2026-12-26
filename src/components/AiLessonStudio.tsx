@@ -19,6 +19,7 @@ import {
   Globe2,
   Image as ImageIcon,
   RefreshCw,
+  Link2,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { auth } from '../lib/firebase';
@@ -36,6 +37,7 @@ import {
 } from '../lib/firestoreService';
 import { formatDurationArabic } from '../lib/utils';
 import { sanitizeSceneSvg, sceneSvgToDataUrl } from '../lib/sceneSvg';
+import { getExternalVideoLabel, parseExternalVideoUrl } from '../lib/videoEmbed';
 import {
   EducationalLesson,
   LessonAccent,
@@ -45,6 +47,7 @@ import {
   LessonVoice,
 } from '../types';
 import { LessonVideoPlayer } from './LessonVideoPlayer';
+import { ExternalVideoPlayer } from './ExternalVideoPlayer';
 
 const DIAGRAM_OPTIONS: Array<{ id: LessonDiagramType; label: string }> = [
   { id: 'none', label: 'بدون رسم توضيحي' },
@@ -90,6 +93,18 @@ function fileToBase64(file: File): Promise<string> {
 export function AiLessonStudio() {
   const { teacherProfile } = useAuth();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Studio mode: AI slide generation vs external link-only video (YouTube / Google Drive)
+  const [studioMode, setStudioMode] = useState<'ai' | 'link'>('ai');
+
+  // External link-only video inputs
+  const [linkUrl, setLinkUrl] = useState('');
+  const [linkTitle, setLinkTitle] = useState('');
+  const [linkSubject, setLinkSubject] = useState('');
+  const [linkSummary, setLinkSummary] = useState('');
+  const [linkDurationMin, setLinkDurationMin] = useState('');
+  const [editingLinkId, setEditingLinkId] = useState<string | null>(null);
+  const [savingLink, setSavingLink] = useState(false);
 
   // Generation inputs
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -612,7 +627,108 @@ export function AiLessonStudio() {
     }
   }
 
+  async function handleSaveLinkLesson(status: 'draft' | 'published') {
+    if (!teacherProfile) return;
+    const parsed = parseExternalVideoUrl(linkUrl);
+    if (!parsed) {
+      setFeedback({
+        type: 'error',
+        text: 'يرجى لصق رابط فيديو صحيح من YouTube أو Google Drive (تأكد أنه رابط ملف فيديو وليس مجلد).',
+      });
+      return;
+    }
+    if (!linkTitle.trim()) {
+      setFeedback({ type: 'error', text: 'يرجى إدخال عنوان للفيديو قبل الحفظ.' });
+      return;
+    }
+
+    const minutesNum = Number(linkDurationMin);
+    const durationSec =
+      Number.isFinite(minutesNum) && minutesNum > 0
+        ? Math.max(60, Math.min(86400, Math.round(minutesNum * 60)))
+        : 600;
+
+    setSavingLink(true);
+    setFeedback(null);
+    try {
+      const cleanTitle = linkTitle.trim();
+      const cleanSubject = linkSubject.trim() || 'عام';
+      const cleanSummary = linkSummary.trim();
+
+      if (editingLinkId) {
+        const previous = lessons.find((l) => l.id === editingLinkId);
+        await updateEducationalLesson(editingLinkId, {
+          title: cleanTitle,
+          subject: cleanSubject,
+          summary: cleanSummary,
+          status,
+          sourceType: parsed.sourceType,
+          externalVideoUrl: parsed.normalizedUrl,
+          durationEstimateSeconds: durationSec,
+        });
+        if (status === 'published' && previous?.status !== 'published') {
+          await notifyTeacherStudents(cleanTitle, cleanSubject);
+        }
+      } else {
+        await createEducationalLesson({
+          teacherId: teacherProfile.uid,
+          teacherName: teacherProfile.name,
+          title: cleanTitle,
+          subject: cleanSubject,
+          summary: cleanSummary,
+          voice: 'Charon',
+          status,
+          sourceType: parsed.sourceType,
+          externalVideoUrl: parsed.normalizedUrl,
+          durationEstimateSeconds: durationSec,
+          slides: [],
+        });
+        if (status === 'published') {
+          await notifyTeacherStudents(cleanTitle, cleanSubject);
+        }
+      }
+
+      await loadLessons(teacherProfile.uid);
+      setEditingLinkId(null);
+      setLinkUrl('');
+      setLinkTitle('');
+      setLinkSubject('');
+      setLinkSummary('');
+      setLinkDurationMin('');
+      setFeedback({
+        type: 'success',
+        text:
+          status === 'published'
+            ? `تم نشر رابط فيديو (${getExternalVideoLabel(parsed.sourceType)}) لطلابك وإرسال إشعار لهم بنجاح دون تخزين الفيديو في قاعدة البيانات!`
+            : 'تم حفظ رابط الفيديو كمسودة خاصة بك فقط.',
+      });
+    } catch (err: unknown) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'تعذر حفظ رابط الفيديو حالياً.',
+      });
+    } finally {
+      setSavingLink(false);
+    }
+  }
+
   function handleEditExisting(lesson: EducationalLesson) {
+    if (lesson.sourceType === 'youtube' || lesson.sourceType === 'google_drive') {
+      setStudioMode('link');
+      setEditingLinkId(lesson.id);
+      setLinkUrl(lesson.externalVideoUrl || '');
+      setLinkTitle(lesson.title);
+      setLinkSubject(lesson.subject);
+      setLinkSummary(lesson.summary);
+      setLinkDurationMin(
+        lesson.durationEstimateSeconds > 0
+          ? String(Math.max(1, Math.round(lesson.durationEstimateSeconds / 60)))
+          : ''
+      );
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    setStudioMode('ai');
     setEditingId(lesson.id);
     setLessonTitle(lesson.title);
     setLessonSubject(lesson.subject);
@@ -629,6 +745,8 @@ export function AiLessonStudio() {
     setPreviewOpen(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
+
+  const parsedLinkPreview = linkUrl.trim() ? parseExternalVideoUrl(linkUrl) : null;
 
   return (
     <div className="space-y-6">
@@ -674,7 +792,204 @@ export function AiLessonStudio() {
         </div>
       )}
 
+      {/* Mode Switcher: AI Video vs External Link (YouTube / Google Drive) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <button
+          type="button"
+          onClick={() => setStudioMode('ai')}
+          className={`flex items-center justify-center gap-2.5 px-4 py-3.5 rounded-2xl border text-sm font-extrabold transition-colors ${
+            studioMode === 'ai'
+              ? 'bg-sky-600 border-sky-500 text-white shadow-sm'
+              : 'glass-surface border-slate-200/70 dark:border-white/[0.10] text-slate-700 dark:text-slate-200 hover:border-sky-500/40'
+          }`}
+        >
+          <Sparkles className="w-4 h-4 shrink-0" />
+          <span>توليد فيديو من ملف (AI)</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setStudioMode('link')}
+          className={`flex items-center justify-center gap-2.5 px-4 py-3.5 rounded-2xl border text-sm font-extrabold transition-colors ${
+            studioMode === 'link'
+              ? 'bg-teal-600 border-teal-500 text-white shadow-sm'
+              : 'glass-surface border-slate-200/70 dark:border-white/[0.10] text-slate-700 dark:text-slate-200 hover:border-teal-500/40'
+          }`}
+        >
+          <Link2 className="w-4 h-4 shrink-0" />
+          <span>إضافة فيديو برابط (YouTube / Google Drive)</span>
+        </button>
+      </div>
+
+      {/* External Link-Only Video Form (Zero DB media storage — supports long videos!) */}
+      {studioMode === 'link' && (
+        <div className="glass-panel rounded-3xl p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-base font-extrabold text-slate-900 dark:text-white">
+              <Link2 className="w-5 h-5 text-teal-500" />
+              <span>
+                {editingLinkId
+                  ? 'تعديل فيديو الرابط الخارجي'
+                  : 'إضافة فيديو طويل برابط YouTube أو Google Drive'}
+              </span>
+            </div>
+            {editingLinkId && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingLinkId(null);
+                  setLinkUrl('');
+                  setLinkTitle('');
+                  setLinkSubject('');
+                  setLinkSummary('');
+                  setLinkDurationMin('');
+                }}
+                className="text-xs font-bold text-slate-500 hover:text-red-500 inline-flex items-center gap-1"
+              >
+                <X className="w-3.5 h-3.5" />
+                إلغاء التعديل
+              </button>
+            )}
+          </div>
+
+          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed bg-teal-500/10 border border-teal-500/25 rounded-2xl p-3.5">
+            يتم حفظ <strong>الرابط فقط</strong> داخل قاعدة البيانات (حجم أقل من 1 كيلوبايت!) وتشغيل الفيديو مباشرة داخل التطبيق، مما يسمح لك بإضافة محاضرات وفيديوهات طويلة جداً (ساعة أو ساعتين أو أكثر) بدون أي استهلاك لمساحة التخزين.
+          </p>
+
+          <div className="space-y-2">
+            <label className="text-xs font-bold text-slate-700 dark:text-slate-200 block">
+              رابط الفيديو (YouTube أو Google Drive) *
+            </label>
+            <input
+              type="url"
+              dir="ltr"
+              value={linkUrl}
+              onChange={(e) => setLinkUrl(e.target.value)}
+              placeholder="https://www.youtube.com/watch?v=...  أو  https://drive.google.com/file/d/.../view"
+              className="glass-input w-full rounded-xl px-3.5 py-3 text-sm text-left"
+            />
+            {linkUrl.trim() && (
+              parsedLinkPreview ? (
+                <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-emerald-700 dark:text-emerald-300 pt-1">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>
+                    تم التعرّف على الرابط بنجاح ({getExternalVideoLabel(parsedLinkPreview.sourceType)})
+                  </span>
+                </div>
+              ) : (
+                <p className="text-xs font-bold text-amber-600 dark:text-amber-400 pt-1">
+                  الرابط غير مدعوم حالياً. يرجى لصق رابط فيديو مباشر من YouTube (youtube.com / youtu.be) أو ملف فيديو من Google Drive (drive.google.com/file/d/...).
+                </p>
+              )
+            )}
+          </div>
+
+          {/* Live Embed Preview */}
+          {parsedLinkPreview && (
+            <div className="space-y-2">
+              <p className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                معاينة التشغيل داخل التطبيق:
+              </p>
+              <div className="relative w-full max-w-2xl aspect-video rounded-2xl overflow-hidden bg-black border border-white/15">
+                <iframe
+                  src={parsedLinkPreview.embedUrl}
+                  title="معاينة الفيديو"
+                  className="absolute inset-0 w-full h-full border-0"
+                  allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
+                  allowFullScreen
+                  referrerPolicy="strict-origin-when-cross-origin"
+                />
+              </div>
+              {parsedLinkPreview.sourceType === 'google_drive' && (
+                <p className="text-[11px] text-amber-700 dark:text-amber-300 font-semibold">
+                  مهم جداً لروابط Google Drive: افتح إعدادات مشاركة الفيديو في Drive واجعل الصلاحية «أي شخص لديه الرابط — عارض» حتى يظهر للطلاب بدون طلب إذن.
+                </p>
+              )}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="space-y-1.5 sm:col-span-2">
+              <label className="text-xs font-bold text-slate-700 dark:text-slate-200 block">
+                عنوان الدرس / الفيديو *
+              </label>
+              <input
+                type="text"
+                value={linkTitle}
+                onChange={(e) => setLinkTitle(e.target.value)}
+                placeholder="مثال: المحاضرة الأولى — شرح كامل للوحدة الكهربائية"
+                className="glass-input w-full rounded-xl px-3.5 py-2.5 text-sm"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-slate-700 dark:text-slate-200 block">
+                المادة الدراسية
+              </label>
+              <input
+                type="text"
+                value={linkSubject}
+                onChange={(e) => setLinkSubject(e.target.value)}
+                placeholder="مثال: الفيزياء / الكهرباء"
+                className="glass-input w-full rounded-xl px-3.5 py-2.5 text-sm"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="space-y-1.5 sm:col-span-2">
+              <label className="text-xs font-bold text-slate-700 dark:text-slate-200 block">
+                وصف أو ملاحظات للطلاب (اختياري)
+              </label>
+              <textarea
+                rows={2}
+                value={linkSummary}
+                onChange={(e) => setLinkSummary(e.target.value)}
+                placeholder="ملخص سريع لما سيتعلمه الطالب من الفيديو أو أهم النقاط..."
+                className="glass-input w-full rounded-xl px-3.5 py-2.5 text-sm"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-slate-700 dark:text-slate-200 block">
+                مدة الفيديو بالدقائق (اختياري)
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={1440}
+                value={linkDurationMin}
+                onChange={(e) => setLinkDurationMin(e.target.value)}
+                placeholder="مثال: 90"
+                className="glass-input w-full rounded-xl px-3.5 py-2.5 text-sm tabular-nums"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-200/70 dark:border-white/[0.10]">
+            <button
+              type="button"
+              onClick={() => void handleSaveLinkLesson('published')}
+              disabled={savingLink || !parsedLinkPreview || !linkTitle.trim()}
+              className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-sm font-extrabold disabled:opacity-50 transition-colors"
+            >
+              {savingLink ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+              <span>نشر لطلابي وإرسال إشعار</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSaveLinkLesson('draft')}
+              disabled={savingLink || !parsedLinkPreview || !linkTitle.trim()}
+              className="inline-flex items-center gap-2 px-5 py-3 rounded-xl glass-surface text-slate-800 dark:text-slate-100 text-sm font-bold hover:border-teal-500/40 disabled:opacity-50"
+            >
+              <Save className="w-4 h-4" />
+              <span>حفظ كمسودة خاصة</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Upload & Generate Panel */}
+      {studioMode === 'ai' && (
       <div className="glass-panel rounded-3xl p-6 space-y-5">
         <div className="flex items-center gap-2 text-base font-extrabold text-slate-900 dark:text-white">
           <Sparkles className="w-5 h-5 text-sky-500" />
@@ -858,6 +1173,7 @@ export function AiLessonStudio() {
           )}
         </div>
       </div>
+      )}
 
       {/* Live Preview & Editor */}
       {slides.length > 0 && (
@@ -1222,16 +1538,30 @@ export function AiLessonStudio() {
 
       {/* Active Playback Modal */}
       {playingLesson && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm p-3 sm:p-6 flex items-center justify-center overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm p-3 sm:p-6 flex items-center justify-center overflow-y-auto">
           <div className="w-full max-w-4xl">
-            <LessonVideoPlayer
-              title={playingLesson.title}
-              subject={playingLesson.subject}
-              teacherName={playingLesson.teacherName}
-              voice={playingLesson.voice}
-              slides={playingLesson.slides}
-              onClose={() => setPlayingLesson(null)}
-            />
+            {playingLesson.sourceType === 'youtube' ||
+            playingLesson.sourceType === 'google_drive' ? (
+              <ExternalVideoPlayer
+                title={playingLesson.title}
+                subject={playingLesson.subject}
+                teacherName={playingLesson.teacherName}
+                summary={playingLesson.summary}
+                sourceType={playingLesson.sourceType}
+                externalVideoUrl={playingLesson.externalVideoUrl}
+                externalVideoId={playingLesson.externalVideoId}
+                onClose={() => setPlayingLesson(null)}
+              />
+            ) : (
+              <LessonVideoPlayer
+                title={playingLesson.title}
+                subject={playingLesson.subject}
+                teacherName={playingLesson.teacherName}
+                voice={playingLesson.voice}
+                slides={playingLesson.slides}
+                onClose={() => setPlayingLesson(null)}
+              />
+            )}
           </div>
         </div>
       )}
@@ -1260,10 +1590,25 @@ export function AiLessonStudio() {
                 className="glass-surface rounded-2xl p-5 space-y-3 flex flex-col justify-between"
               >
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-sky-500/15 text-sky-600 dark:text-sky-400">
-                      {lesson.subject}
-                    </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-sky-500/15 text-sky-600 dark:text-sky-400">
+                        {lesson.subject}
+                      </span>
+                      {(lesson.sourceType === 'youtube' ||
+                        lesson.sourceType === 'google_drive') && (
+                        <span
+                          className={`inline-flex items-center gap-1 text-[10.5px] font-extrabold px-2 py-0.5 rounded-full ${
+                            lesson.sourceType === 'google_drive'
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-red-500/15 text-red-600 dark:text-red-300'
+                          }`}
+                        >
+                          <Link2 className="w-3 h-3" />
+                          {getExternalVideoLabel(lesson.sourceType)}
+                        </span>
+                      )}
+                    </div>
                     <span
                       className={`inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full ${
                         lesson.status === 'published'
@@ -1295,7 +1640,11 @@ export function AiLessonStudio() {
                     <Clock className="w-3.5 h-3.5" />
                     <span>{formatDurationArabic(Math.max(1, Math.round(lesson.durationEstimateSeconds / 60)))}</span>
                     <span>·</span>
-                    <span>{lesson.slides.length} شرائح</span>
+                    <span>
+                      {lesson.sourceType === 'youtube' || lesson.sourceType === 'google_drive'
+                        ? 'فيديو برابط مباشر'
+                        : `${lesson.slides.length} شرائح`}
+                    </span>
                   </div>
                 </div>
 

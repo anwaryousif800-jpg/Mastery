@@ -349,7 +349,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'teacherId', 'teacherName', 'title', 'subject', 'summary',
-          'voice', 'status', 'slides', 'durationEstimateSeconds', 'createdAt', 'updatedAt'
+          'voice', 'status', 'slides', 'durationEstimateSeconds', 'createdAt', 'updatedAt',
+          'sourceType', 'externalVideoUrl', 'externalVideoId'
         ])
         && isValidId(data.teacherId)
         && data.teacherName is string && data.teacherName.size() >= 1 && data.teacherName.size() <= 120
@@ -358,8 +359,25 @@ service cloud.firestore {
         && data.summary is string && data.summary.size() <= 1000
         && data.voice in ['Charon', 'Kore', 'Puck', 'Fenrir', 'Zephyr']
         && data.status in ['draft', 'published']
-        && data.slides is list && data.slides.size() >= 1 && data.slides.size() <= 10
-        && data.durationEstimateSeconds is number && data.durationEstimateSeconds >= 10 && data.durationEstimateSeconds <= 3600
+        && (!('sourceType' in data) || data.sourceType in ['ai_slides', 'youtube', 'google_drive'])
+        && (!('externalVideoUrl' in data) || (
+          data.externalVideoUrl is string
+          && data.externalVideoUrl.size() >= 1
+          && data.externalVideoUrl.size() <= 500
+          && data.externalVideoUrl.matches('^https://(www\\.)?(youtube\\.com|youtu\\.be|m\\.youtube\\.com|drive\\.google\\.com|www\\.youtube-nocookie\\.com)/.+$')
+        ))
+        && (!('externalVideoId' in data) || (
+          data.externalVideoId is string
+          && data.externalVideoId.size() >= 1
+          && data.externalVideoId.size() <= 100
+          && data.externalVideoId.matches('^[a-zA-Z0-9_\\-]+$')
+        ))
+        && (
+          ('sourceType' in data && data.sourceType in ['youtube', 'google_drive'])
+            ? ('externalVideoUrl' in data && 'externalVideoId' in data && data.slides is list && data.slides.size() <= 10)
+            : (data.slides is list && data.slides.size() >= 1 && data.slides.size() <= 10)
+        )
+        && data.durationEstimateSeconds is number && data.durationEstimateSeconds >= 10 && data.durationEstimateSeconds <= 86400
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -789,7 +807,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'subject', 'summary', 'voice', 'status', 'slides',
-          'durationEstimateSeconds', 'updatedAt'
+          'durationEstimateSeconds', 'sourceType', 'externalVideoUrl', 'externalVideoId', 'updatedAt'
         ]);
       allow delete: if isTeacher()
         && isValidId(lessonId)
@@ -1262,7 +1280,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'subject', 'summary', 'voice', 'status', 'slides',
-          'durationEstimateSeconds', 'updatedAt'
+          'durationEstimateSeconds', 'sourceType', 'externalVideoUrl', 'externalVideoId', 'updatedAt'
         ]);
       allow delete: if isBetaTeacher()
         && isValidId(lessonId)

@@ -266,6 +266,8 @@ export interface LessonSlide {
   sceneSvg?: string;
 }
 
+export type LessonSourceType = 'ai_slides' | 'youtube' | 'google_drive';
+
 export interface EducationalLesson {
   id: string;
   teacherId: string;
@@ -275,6 +277,9 @@ export interface EducationalLesson {
   summary: string;
   voice: LessonVoice;
   status: 'draft' | 'published';
+  sourceType?: LessonSourceType;
+  externalVideoUrl?: string;
+  externalVideoId?: string;
   slides: LessonSlide[];
   durationEstimateSeconds: number;
   createdAt?: string;
