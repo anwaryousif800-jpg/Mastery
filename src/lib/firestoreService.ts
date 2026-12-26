@@ -21,10 +21,11 @@ import {
   createSecondaryAuthAccount,
   buildStudentLoginEmail,
 } from './firebase';
-import { colName } from './channel';
+import { IS_BETA, colName } from './channel';
 import { sanitizeSceneSvg } from './sceneSvg';
 import { parseExternalVideoUrl } from './videoEmbed';
 import {
+  AccountRecoveryRequest,
   AppNotification,
   AppRelease,
   BankQuestion,
@@ -1656,5 +1657,115 @@ export async function deleteEducationalLesson(lessonId: string): Promise<void> {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
 }
+
+// ==========================================
+// Account Recovery Requests (Pre-login flow)
+// ==========================================
+function generateRecoveryCode(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = new Uint8Array(6);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  let code = 'RC-';
+  for (let i = 0; i < bytes.length; i++) {
+    code += alphabet[bytes[i] % alphabet.length];
+  }
+  return code;
+}
+
+export async function submitAccountRecoveryRequest(params: {
+  fullName: string;
+  studentCode?: string;
+  contactInfo?: string;
+}): Promise<{ id: string; requestCode: string }> {
+  const cleanName = params.fullName.trim().slice(0, 120);
+  if (cleanName.length < 2) {
+    throw new Error('يرجى إدخال الاسم الكامل (حرفين على الأقل).');
+  }
+  const cleanCode = (params.studentCode || '').trim().slice(0, 64);
+  const cleanContact = (params.contactInfo || '').trim().slice(0, 160);
+  const requestCode = generateRecoveryCode();
+  const colPath = colName('recovery_requests');
+  const docRef = doc(collection(db, colPath));
+
+  const payload: Record<string, unknown> = {
+    requestCode,
+    fullName: cleanName,
+    channel: IS_BETA ? 'beta' : 'production',
+    status: 'pending',
+    createdAt: serverTimestamp(),
+  };
+  if (cleanCode) payload.studentCode = cleanCode;
+  if (cleanContact) payload.contactInfo = cleanContact;
+
+  try {
+    await setDoc(docRef, payload);
+    return { id: docRef.id, requestCode };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `${colPath}/${docRef.id}`);
+  }
+}
+
+export async function fetchAccountRecoveryRequests(): Promise<AccountRecoveryRequest[]> {
+  const colPath = colName('recovery_requests');
+  try {
+    const snap = await getDocs(query(collection(db, colPath), limit(100)));
+    const rows: AccountRecoveryRequest[] = snap.docs.map((d) => {
+      const data = d.data() as Record<string, unknown>;
+      const createdAt =
+        data.createdAt instanceof Timestamp ? data.createdAt.toDate().toISOString() : undefined;
+      const resolvedAt =
+        data.resolvedAt instanceof Timestamp ? data.resolvedAt.toDate().toISOString() : undefined;
+      return {
+        id: d.id,
+        requestCode: String(data.requestCode || ''),
+        fullName: String(data.fullName || ''),
+        studentCode: typeof data.studentCode === 'string' ? data.studentCode : undefined,
+        contactInfo: typeof data.contactInfo === 'string' ? data.contactInfo : undefined,
+        channel: data.channel === 'beta' ? 'beta' : 'production',
+        status:
+          data.status === 'resolved' || data.status === 'rejected' ? data.status : 'pending',
+        resolvedByUid: typeof data.resolvedByUid === 'string' ? data.resolvedByUid : undefined,
+        createdAt,
+        resolvedAt,
+      };
+    });
+    return rows.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, colPath);
+  }
+}
+
+export async function updateAccountRecoveryRequestStatus(
+  requestId: string,
+  status: 'resolved' | 'rejected',
+  adminUid: string
+): Promise<void> {
+  const path = `${colName('recovery_requests')}/${requestId}`;
+  try {
+    await updateDoc(doc(db, colName('recovery_requests'), requestId), {
+      status,
+      resolvedByUid: adminUid,
+      resolvedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteAccountRecoveryRequest(requestId: string): Promise<void> {
+  const path = `${colName('recovery_requests')}/${requestId}`;
+  try {
+    await deleteDoc(doc(db, colName('recovery_requests'), requestId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
 
 

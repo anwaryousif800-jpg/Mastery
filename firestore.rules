@@ -382,6 +382,21 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidRecoveryRequest(data) {
+      return data.keys().hasAll(['requestCode', 'fullName', 'channel', 'status', 'createdAt'])
+        && data.keys().hasOnly(['requestCode', 'fullName', 'studentCode', 'contactInfo', 'channel', 'status', 'resolvedByUid', 'createdAt', 'resolvedAt'])
+        && data.requestCode is string && data.requestCode.size() >= 9 && data.requestCode.size() <= 12
+        && data.requestCode.matches('^RC-[A-Z0-9]{6}$')
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
+        && (!('studentCode' in data) || (data.studentCode is string && data.studentCode.size() <= 64))
+        && (!('contactInfo' in data) || (data.contactInfo is string && data.contactInfo.size() <= 160))
+        && data.channel in ['production', 'beta']
+        && data.status in ['pending', 'resolved', 'rejected']
+        && (!('resolvedByUid' in data) || (data.resolvedByUid is string && isValidId(data.resolvedByUid)))
+        && data.createdAt is timestamp
+        && (!('resolvedAt' in data) || data.resolvedAt is timestamp);
+    }
+
     // ====================
     // Collection Rules
     // ====================
@@ -812,6 +827,30 @@ service cloud.firestore {
       allow delete: if isTeacher()
         && isValidId(lessonId)
         && (existing().teacherId == request.auth.uid || isAdmin());
+    }
+
+    match /recovery_requests/{requestId} {
+      allow get: if isAdmin() && isValidId(requestId);
+      allow list: if isAdmin();
+      allow create: if isValidId(requestId)
+        && isValidRecoveryRequest(incoming())
+        && incoming().channel == 'production'
+        && incoming().status == 'pending'
+        && !('resolvedByUid' in incoming())
+        && !('resolvedAt' in incoming())
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(requestId)
+        && isValidRecoveryRequest(incoming())
+        && incoming().requestCode == existing().requestCode
+        && incoming().fullName == existing().fullName
+        && incoming().channel == existing().channel
+        && incoming().createdAt == existing().createdAt
+        && incoming().status in ['resolved', 'rejected']
+        && incoming().resolvedByUid == request.auth.uid
+        && incoming().resolvedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolvedByUid', 'resolvedAt']);
+      allow delete: if isAdmin() && isValidId(requestId);
     }
     // ======================================
     // BETA (PROVA) CHANNEL — ISOLATED RULES
@@ -1285,6 +1324,30 @@ service cloud.firestore {
       allow delete: if isBetaTeacher()
         && isValidId(lessonId)
         && (existing().teacherId == request.auth.uid || isBetaAdmin());
+    }
+
+    match /beta_recovery_requests/{requestId} {
+      allow get: if isBetaAdmin() && isValidId(requestId);
+      allow list: if isBetaAdmin();
+      allow create: if isValidId(requestId)
+        && isValidRecoveryRequest(incoming())
+        && incoming().channel == 'beta'
+        && incoming().status == 'pending'
+        && !('resolvedByUid' in incoming())
+        && !('resolvedAt' in incoming())
+        && incoming().createdAt == request.time;
+      allow update: if isBetaAdmin()
+        && isValidId(requestId)
+        && isValidRecoveryRequest(incoming())
+        && incoming().requestCode == existing().requestCode
+        && incoming().fullName == existing().fullName
+        && incoming().channel == existing().channel
+        && incoming().createdAt == existing().createdAt
+        && incoming().status in ['resolved', 'rejected']
+        && incoming().resolvedByUid == request.auth.uid
+        && incoming().resolvedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolvedByUid', 'resolvedAt']);
+      allow delete: if isBetaAdmin() && isValidId(requestId);
     }
   }
 }
