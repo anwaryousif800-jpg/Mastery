@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { useAuth } from '../contexts/AuthContext';
@@ -786,34 +787,37 @@ export function StudentPortal() {
         )}
       </div>
 
-      {activeLesson && (
-        <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm p-3 sm:p-6 flex items-center justify-center overflow-y-auto">
-          <div className="w-full max-w-4xl">
-            {activeLesson.sourceType === 'youtube' ||
-            activeLesson.sourceType === 'google_drive' ? (
-              <ExternalVideoPlayer
-                title={activeLesson.title}
-                subject={activeLesson.subject}
-                teacherName={activeLesson.teacherName}
-                summary={activeLesson.summary}
-                sourceType={activeLesson.sourceType}
-                externalVideoUrl={activeLesson.externalVideoUrl}
-                externalVideoId={activeLesson.externalVideoId}
-                onClose={() => setActiveLesson(null)}
-              />
-            ) : (
-              <LessonVideoPlayer
-                title={activeLesson.title}
-                subject={activeLesson.subject}
-                teacherName={activeLesson.teacherName}
-                voice={activeLesson.voice}
-                slides={activeLesson.slides}
-                onClose={() => setActiveLesson(null)}
-              />
-            )}
-          </div>
-        </div>
-      )}
+      {activeLesson &&
+        createPortal(
+          <div className="fixed inset-0 z-[100] p-3 sm:p-6 flex items-center justify-center overflow-y-auto">
+            <div className="fixed inset-0 bg-slate-950/85 backdrop-blur-sm" aria-hidden="true" />
+            <div className="relative z-10 w-full max-w-4xl">
+              {activeLesson.sourceType === 'youtube' ||
+              activeLesson.sourceType === 'google_drive' ? (
+                <ExternalVideoPlayer
+                  title={activeLesson.title}
+                  subject={activeLesson.subject}
+                  teacherName={activeLesson.teacherName}
+                  summary={activeLesson.summary}
+                  sourceType={activeLesson.sourceType}
+                  externalVideoUrl={activeLesson.externalVideoUrl}
+                  externalVideoId={activeLesson.externalVideoId}
+                  onClose={() => setActiveLesson(null)}
+                />
+              ) : (
+                <LessonVideoPlayer
+                  title={activeLesson.title}
+                  subject={activeLesson.subject}
+                  teacherName={activeLesson.teacherName}
+                  voice={activeLesson.voice}
+                  slides={activeLesson.slides}
+                  onClose={() => setActiveLesson(null)}
+                />
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
 
       <StudentAiHelper currentError={error} enteredIdentifier={studentProfile.username} />
     </div>

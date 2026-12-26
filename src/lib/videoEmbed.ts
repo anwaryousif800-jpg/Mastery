@@ -90,7 +90,7 @@ export function parseExternalVideoUrl(rawUrl: string): ParsedExternalVideo | nul
       sourceType: 'youtube',
       videoId: ytId,
       normalizedUrl: `https://www.youtube.com/watch?v=${ytId}`,
-      embedUrl: `https://www.youtube-nocookie.com/embed/${ytId}?rel=0&modestbranding=1`,
+      embedUrl: `https://www.youtube-nocookie.com/embed/${ytId}?rel=0&modestbranding=1&fs=0&iv_load_policy=3&playsinline=1`,
       thumbnailUrl: `https://img.youtube.com/vi/${ytId}/hqdefault.jpg`,
     };
   }
@@ -114,7 +114,7 @@ export function buildSafeEmbedUrl(
   fallbackUrl?: string
 ): string | null {
   if (sourceType === 'youtube' && videoId && YOUTUBE_ID_RE.test(videoId)) {
-    return `https://www.youtube-nocookie.com/embed/${videoId}?rel=0&modestbranding=1`;
+    return `https://www.youtube-nocookie.com/embed/${videoId}?rel=0&modestbranding=1&fs=0&iv_load_policy=3&playsinline=1`;
   }
   if (sourceType === 'google_drive' && videoId && DRIVE_ID_RE.test(videoId)) {
     return `https://drive.google.com/file/d/${videoId}/preview`;

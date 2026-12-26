@@ -8,12 +8,14 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Message;
 import android.util.Log;
 import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.PermissionRequest;
+import android.webkit.WebView;
 import androidx.core.app.ActivityCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
@@ -183,6 +185,12 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
     try {
       if (getBridge() == null || getBridge().getWebView() == null) return;
       getBridge().getWebView().setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
+        @Override
+        public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
+          // Keep all embedded video navigation strictly inside the app (block popups/external redirects)
+          return false;
+        }
+
         @Override
         public void onPermissionRequest(final PermissionRequest request) {
           runOnUiThread(() -> {

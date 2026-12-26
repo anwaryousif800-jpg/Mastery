@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Video,
   Upload,
@@ -47,7 +48,7 @@ import {
   LessonVoice,
 } from '../types';
 import { LessonVideoPlayer } from './LessonVideoPlayer';
-import { ExternalVideoPlayer } from './ExternalVideoPlayer';
+import { ExternalVideoPlayer, SafeInAppVideoFrame } from './ExternalVideoPlayer';
 
 const DIAGRAM_OPTIONS: Array<{ id: LessonDiagramType; label: string }> = [
   { id: 'none', label: 'بدون رسم توضيحي' },
@@ -890,13 +891,10 @@ export function AiLessonStudio() {
                 معاينة التشغيل داخل التطبيق:
               </p>
               <div className="relative w-full max-w-2xl aspect-video rounded-2xl overflow-hidden bg-black border border-white/15">
-                <iframe
-                  src={parsedLinkPreview.embedUrl}
-                  title="معاينة الفيديو"
-                  className="absolute inset-0 w-full h-full border-0"
-                  allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
-                  allowFullScreen
-                  referrerPolicy="strict-origin-when-cross-origin"
+                <SafeInAppVideoFrame
+                  embedUrl={parsedLinkPreview.embedUrl}
+                  title="معاينة الفيديو داخل المنصة"
+                  isDrive={parsedLinkPreview.sourceType === 'google_drive'}
                 />
               </div>
               {parsedLinkPreview.sourceType === 'google_drive' && (
@@ -1537,34 +1535,37 @@ export function AiLessonStudio() {
       )}
 
       {/* Active Playback Modal */}
-      {playingLesson && (
-        <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm p-3 sm:p-6 flex items-center justify-center overflow-y-auto">
-          <div className="w-full max-w-4xl">
-            {playingLesson.sourceType === 'youtube' ||
-            playingLesson.sourceType === 'google_drive' ? (
-              <ExternalVideoPlayer
-                title={playingLesson.title}
-                subject={playingLesson.subject}
-                teacherName={playingLesson.teacherName}
-                summary={playingLesson.summary}
-                sourceType={playingLesson.sourceType}
-                externalVideoUrl={playingLesson.externalVideoUrl}
-                externalVideoId={playingLesson.externalVideoId}
-                onClose={() => setPlayingLesson(null)}
-              />
-            ) : (
-              <LessonVideoPlayer
-                title={playingLesson.title}
-                subject={playingLesson.subject}
-                teacherName={playingLesson.teacherName}
-                voice={playingLesson.voice}
-                slides={playingLesson.slides}
-                onClose={() => setPlayingLesson(null)}
-              />
-            )}
-          </div>
-        </div>
-      )}
+      {playingLesson &&
+        createPortal(
+          <div className="fixed inset-0 z-[100] p-3 sm:p-6 flex items-center justify-center overflow-y-auto">
+            <div className="fixed inset-0 bg-slate-950/85 backdrop-blur-sm" aria-hidden="true" />
+            <div className="relative z-10 w-full max-w-4xl">
+              {playingLesson.sourceType === 'youtube' ||
+              playingLesson.sourceType === 'google_drive' ? (
+                <ExternalVideoPlayer
+                  title={playingLesson.title}
+                  subject={playingLesson.subject}
+                  teacherName={playingLesson.teacherName}
+                  summary={playingLesson.summary}
+                  sourceType={playingLesson.sourceType}
+                  externalVideoUrl={playingLesson.externalVideoUrl}
+                  externalVideoId={playingLesson.externalVideoId}
+                  onClose={() => setPlayingLesson(null)}
+                />
+              ) : (
+                <LessonVideoPlayer
+                  title={playingLesson.title}
+                  subject={playingLesson.subject}
+                  teacherName={playingLesson.teacherName}
+                  voice={playingLesson.voice}
+                  slides={playingLesson.slides}
+                  onClose={() => setPlayingLesson(null)}
+                />
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* Saved Lessons List */}
       <div className="glass-panel rounded-3xl p-6 space-y-4">
