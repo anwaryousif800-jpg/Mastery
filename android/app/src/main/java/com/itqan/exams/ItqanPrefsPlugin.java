@@ -5,6 +5,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -438,6 +439,29 @@ public class ItqanPrefsPlugin extends Plugin {
             return "export_file";
         }
         return base.length() > 120 ? base.substring(base.length() - 120) : base;
+    }
+
+    @PluginMethod
+    public void setOrientation(PluginCall call) {
+        final String mode = call.getString("mode", "auto");
+        if (getActivity() == null) {
+            call.resolve();
+            return;
+        }
+        getActivity().runOnUiThread(() -> {
+            try {
+                if ("landscape".equalsIgnoreCase(mode)) {
+                    getActivity().setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                } else if ("portrait".equalsIgnoreCase(mode)) {
+                    getActivity().setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+                } else {
+                    getActivity().setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                }
+            } catch (Throwable ignored) {
+                // Ignore orientation denial on restricted multi-window devices
+            }
+            call.resolve();
+        });
     }
 
     private void startNotificationService(boolean checkNow) {

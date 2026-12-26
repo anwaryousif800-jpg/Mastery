@@ -33,6 +33,7 @@ interface ItqanPrefsNativePlugin {
     base64Data: string;
     openAfterSave?: boolean;
   }): Promise<{ saved: boolean; filename: string; location: string; uri: string }>;
+  setOrientation(options: { mode: 'landscape' | 'portrait' | 'auto' }): Promise<void>;
 }
 
 const ItqanPrefs = registerPlugin<ItqanPrefsNativePlugin>('ItqanPrefs');
@@ -485,6 +486,18 @@ export async function saveNativeExportFile(options: {
   openAfterSave?: boolean;
 }): Promise<{ saved: boolean; filename: string; location: string; uri: string }> {
   return ItqanPrefs.saveFile(options);
+}
+
+export async function setNativeScreenOrientation(
+  mode: 'landscape' | 'portrait' | 'auto'
+): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) return false;
+  try {
+    await ItqanPrefs.setOrientation({ mode });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function getInstalledAppVersion(): Promise<{

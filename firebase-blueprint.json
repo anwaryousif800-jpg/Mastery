@@ -779,8 +779,22 @@
         },
         "slides": {
           "type": "array",
-          "minItems": 1,
+          "minItems": 0,
           "maxItems": 10
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["ai_slides", "youtube", "google_drive"]
+        },
+        "externalVideoUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^https://(www\\.)?(youtube\\.com|youtu\\.be|m\\.youtube\\.com|drive\\.google\\.com|www\\.youtube-nocookie\\.com)/.+$"
+        },
+        "externalVideoId": {
+          "type": "string",
+          "maxLength": 100,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "durationEstimateSeconds": {
           "type": "number"

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { useAuth } from '../contexts/AuthContext';
@@ -46,6 +47,8 @@ import {
 } from 'lucide-react';
 import { StudentAiHelper } from './StudentAiHelper';
 import { LessonVideoPlayer } from './LessonVideoPlayer';
+import { ExternalVideoPlayer } from './ExternalVideoPlayer';
+import { getExternalVideoLabel } from '../lib/videoEmbed';
 
 const SEEN_NOTIFS_KEY = 'itqan_seen_notifications';
 
@@ -744,6 +747,18 @@ export function StudentPortal() {
                     <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-teal-500/15 text-teal-700 dark:text-teal-300">
                       {lesson.subject}
                     </span>
+                    {(lesson.sourceType === 'youtube' ||
+                      lesson.sourceType === 'google_drive') && (
+                      <span
+                        className={`text-[10.5px] font-extrabold px-2 py-0.5 rounded-full ${
+                          lesson.sourceType === 'google_drive'
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-red-500/15 text-red-600 dark:text-red-300'
+                        }`}
+                      >
+                        {getExternalVideoLabel(lesson.sourceType)}
+                      </span>
+                    )}
                   </div>
                   {lesson.summary && (
                     <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2 leading-relaxed">
@@ -751,7 +766,10 @@ export function StudentPortal() {
                     </p>
                   )}
                   <p className="text-[11px] text-slate-500 tabular-nums">
-                    {lesson.slides.length} شرائح ·{' '}
+                    {lesson.sourceType === 'youtube' || lesson.sourceType === 'google_drive'
+                      ? `فيديو عبر ${getExternalVideoLabel(lesson.sourceType)}`
+                      : `${lesson.slides.length} شرائح`}{' '}
+                    ·{' '}
                     {formatDurationArabic(Math.max(1, Math.round(lesson.durationEstimateSeconds / 60)))}
                   </p>
                 </div>
@@ -769,20 +787,37 @@ export function StudentPortal() {
         )}
       </div>
 
-      {activeLesson && (
-        <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm p-3 sm:p-6 flex items-center justify-center overflow-y-auto">
-          <div className="w-full max-w-4xl">
-            <LessonVideoPlayer
-              title={activeLesson.title}
-              subject={activeLesson.subject}
-              teacherName={activeLesson.teacherName}
-              voice={activeLesson.voice}
-              slides={activeLesson.slides}
-              onClose={() => setActiveLesson(null)}
-            />
-          </div>
-        </div>
-      )}
+      {activeLesson &&
+        createPortal(
+          <div className="fixed inset-0 z-[100] p-3 sm:p-6 flex items-center justify-center overflow-y-auto">
+            <div className="fixed inset-0 bg-slate-950/85 backdrop-blur-sm" aria-hidden="true" />
+            <div className="relative z-10 w-full max-w-4xl">
+              {activeLesson.sourceType === 'youtube' ||
+              activeLesson.sourceType === 'google_drive' ? (
+                <ExternalVideoPlayer
+                  title={activeLesson.title}
+                  subject={activeLesson.subject}
+                  teacherName={activeLesson.teacherName}
+                  summary={activeLesson.summary}
+                  sourceType={activeLesson.sourceType}
+                  externalVideoUrl={activeLesson.externalVideoUrl}
+                  externalVideoId={activeLesson.externalVideoId}
+                  onClose={() => setActiveLesson(null)}
+                />
+              ) : (
+                <LessonVideoPlayer
+                  title={activeLesson.title}
+                  subject={activeLesson.subject}
+                  teacherName={activeLesson.teacherName}
+                  voice={activeLesson.voice}
+                  slides={activeLesson.slides}
+                  onClose={() => setActiveLesson(null)}
+                />
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
 
       <StudentAiHelper currentError={error} enteredIdentifier={studentProfile.username} />
     </div>
