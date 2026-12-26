@@ -854,6 +854,10 @@
           "type": "string",
           "enum": ["pending", "resolved", "rejected"]
         },
+        "adminReply": {
+          "type": "string",
+          "maxLength": 800
+        },
         "resolvedByUid": {
           "type": "string",
           "maxLength": 128

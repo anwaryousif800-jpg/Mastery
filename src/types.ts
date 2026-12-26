@@ -294,6 +294,7 @@ export interface AccountRecoveryRequest {
   contactInfo?: string;
   channel: 'production' | 'beta';
   status: 'pending' | 'resolved' | 'rejected';
+  adminReply?: string;
   resolvedByUid?: string;
   createdAt?: string;
   resolvedAt?: string;

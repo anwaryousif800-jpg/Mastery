@@ -1,7 +1,15 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { describeNetworkApiError, describeUnreachableApiError, resolveApiUrl } from '../lib/api';
+import {
+  getChannelStorageItem,
+  removeChannelStorageItem,
+  setChannelStorageItem,
+} from '../lib/channel';
 import { auth } from '../lib/firebase';
-import { submitAccountRecoveryRequest } from '../lib/firestoreService';
+import {
+  fetchRecoveryRequestById,
+  submitAccountRecoveryRequest,
+} from '../lib/firestoreService';
 import {
   Sparkles,
   Send,
@@ -13,6 +21,7 @@ import {
   Copy,
   Check,
   ShieldCheck,
+  RefreshCw,
 } from 'lucide-react';
 
 export interface SignedInStudentContext {
@@ -28,6 +37,43 @@ interface ChatMessage {
   text: string;
   copyText?: string;
   copyLabel?: string;
+  badge?: string;
+}
+
+interface StoredRecoveryRequest {
+  id: string;
+  requestCode: string;
+  lastReply?: string;
+  status?: 'pending' | 'resolved' | 'rejected';
+}
+
+const RECOVERY_STORAGE_KEY = 'active_recovery_req';
+
+function loadStoredRecovery(): StoredRecoveryRequest | null {
+  const raw = getChannelStorageItem(RECOVERY_STORAGE_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<StoredRecoveryRequest>;
+    if (
+      parsed &&
+      typeof parsed.id === 'string' &&
+      parsed.id.length >= 32 &&
+      typeof parsed.requestCode === 'string'
+    ) {
+      return {
+        id: parsed.id,
+        requestCode: parsed.requestCode,
+        lastReply: typeof parsed.lastReply === 'string' ? parsed.lastReply : undefined,
+        status:
+          parsed.status === 'resolved' || parsed.status === 'rejected'
+            ? parsed.status
+            : 'pending',
+      };
+    }
+  } catch {
+    // Ignore malformed localStorage entries
+  }
+  return null;
 }
 
 type RecoveryStep = 'idle' | 'await_name' | 'await_code' | 'await_contact';
@@ -126,6 +172,12 @@ export function StudentAiHelper({
     fullName: string;
     studentCode: string;
   }>({ fullName: '', studentCode: '' });
+  const [activeRecovery, setActiveRecovery] = useState<StoredRecoveryRequest | null>(() =>
+    !isSignedIn ? loadStoredRecovery() : null
+  );
+  const [checkingReply, setCheckingReply] = useState(false);
+  const [hasUnreadAdminReply, setHasUnreadAdminReply] = useState(false);
+  const autoCheckedRef = useRef<string | null>(null);
 
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
@@ -139,8 +191,121 @@ export function StudentAiHelper({
   useEffect(() => {
     if (open) {
       endRef.current?.scrollIntoView({ behavior: 'smooth' });
+      if (hasUnreadAdminReply) {
+        setHasUnreadAdminReply(false);
+      }
     }
-  }, [messages, open, loading]);
+  }, [messages, open, loading, hasUnreadAdminReply]);
+
+  async function checkActiveRecoveryReply(manual: boolean) {
+    if (isSignedIn || !activeRecovery?.id) return;
+    setCheckingReply(true);
+    try {
+      const remote = await fetchRecoveryRequestById(activeRecovery.id);
+      if (!remote) {
+        removeChannelStorageItem(RECOVERY_STORAGE_KEY);
+        setActiveRecovery(null);
+        setHasUnreadAdminReply(false);
+        if (manual) {
+          setMessages((prev) => [
+            ...prev,
+            {
+              role: 'assistant',
+              text: 'تمت إزالة هذا الطلب من الإدارة أو انتهت صلاحيته. يمكنك إرسال طلب جديد في أي وقت.',
+            },
+          ]);
+        }
+        return;
+      }
+
+      const nextReply = (remote.adminReply || '').trim();
+      const updated: StoredRecoveryRequest = {
+        id: remote.id,
+        requestCode: remote.requestCode || activeRecovery.requestCode,
+        status: remote.status,
+        lastReply: nextReply || activeRecovery.lastReply,
+      };
+
+      const isNewReply = Boolean(nextReply && nextReply !== activeRecovery.lastReply);
+      const justStatusChanged =
+        remote.status !== 'pending' && remote.status !== activeRecovery.status && !nextReply;
+
+      setActiveRecovery(updated);
+      setChannelStorageItem(RECOVERY_STORAGE_KEY, JSON.stringify(updated));
+
+      if (isNewReply) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: 'assistant',
+            badge:
+              remote.status === 'rejected'
+                ? `رد الإدارة (مرفوض) — ${updated.requestCode}`
+                : `رد رسمي من إدارة المنصة — ${updated.requestCode}`,
+            text: nextReply,
+            copyText: nextReply,
+            copyLabel: 'نسخ الرد',
+          },
+        ]);
+        if (!open) setHasUnreadAdminReply(true);
+      } else if (manual && nextReply) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: 'assistant',
+            badge:
+              remote.status === 'rejected'
+                ? `رد الإدارة (مرفوض) — ${updated.requestCode}`
+                : `رد رسمي من إدارة المنصة — ${updated.requestCode}`,
+            text: nextReply,
+            copyText: nextReply,
+            copyLabel: 'نسخ الرد',
+          },
+        ]);
+      } else if (justStatusChanged) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: 'assistant',
+            text:
+              remote.status === 'resolved'
+                ? `تمت مراجعة طلبك رقم ${updated.requestCode} من الإدارة.`
+                : `تم رفض طلبك رقم ${updated.requestCode}. تأكد من كتابة اسمك الكامل وكود الطالب بشكل صحيح وحاول مرة أخرى.`,
+          },
+        ]);
+        if (!open) setHasUnreadAdminReply(true);
+      } else if (manual && remote.status === 'pending') {
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: 'assistant',
+            text: `طلبك رقم ${updated.requestCode} ما زال قيد المراجعة لدى الإدارة. اضغط «فحص رد الإدارة الآن» بعد قليل.`,
+          },
+        ]);
+      }
+    } catch {
+      if (manual) {
+        setError('تعذر فحص حالة الطلب الآن. تحقق من الاتصال بالإنترنت وحاول مرة أخرى.');
+      }
+    } finally {
+      setCheckingReply(false);
+    }
+  }
+
+  // Single automatic check on mount when student has a saved recovery request ID
+  useEffect(() => {
+    if (isSignedIn || !activeRecovery?.id) return;
+    if (autoCheckedRef.current === activeRecovery.id) return;
+    autoCheckedRef.current = activeRecovery.id;
+    void checkActiveRecoveryReply(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSignedIn, activeRecovery?.id]);
+
+  function clearSavedRecovery() {
+    removeChannelStorageItem(RECOVERY_STORAGE_KEY);
+    setActiveRecovery(null);
+    setHasUnreadAdminReply(false);
+  }
 
   async function handleCopyText(idx: number, copyText: string) {
     try {
@@ -256,6 +421,14 @@ export function StudentAiHelper({
           studentCode: recoveryDraft.studentCode,
           contactInfo: trimmed.slice(0, 160),
         });
+        const stored: StoredRecoveryRequest = {
+          id: result.id,
+          requestCode: result.requestCode,
+          status: 'pending',
+        };
+        setChannelStorageItem(RECOVERY_STORAGE_KEY, JSON.stringify(stored));
+        autoCheckedRef.current = result.id;
+        setActiveRecovery(stored);
         setRecoveryStep('idle');
         setRecoveryDraft({ fullName: '', studentCode: '' });
         setMessages((prev) => [
@@ -269,7 +442,7 @@ export function StudentAiHelper({
               (recoveryDraft.studentCode ? `• كود الطالب: ${recoveryDraft.studentCode}\n` : '') +
               `• وسيلة التأكيد والتواصل: ${trimmed.slice(0, 160)}\n\n` +
               'لحماية خصوصية الطلاب، لا يتم كشف بيانات الحساب بالاسم فقط قبل المراجعة.\n' +
-              'سيقوم مسؤول المنصة أو معلمك بمطابقة بياناتك وإرسال **اسم المستخدم** لك (أو تعيين كلمة مرور جديدة لأن كلمات المرور مشفّرة بالكامل ولا يمكن عرضها نصاً). احتفظ برقم الطلب المرجعي.',
+              'سيصلك رد الإدارة وبيانات حسابك **هنا داخل نفس الشات** بمجرد مراجعة الطلب — اضغط «فحص رد الإدارة الآن» أو ارجع لنفس المحادثة لاحقاً.',
             copyText: result.requestCode,
             copyLabel: 'نسخ رقم الطلب',
           },
@@ -464,15 +637,24 @@ export function StudentAiHelper({
               <Sparkles className="w-5 h-5" />
             </div>
             <div>
-              <p className="text-sm font-bold text-slate-900 dark:text-white">
-                {isSignedIn
-                  ? 'تحتاج بيانات حسابك أو مساعدة في الاختبار؟ اسأل المساعد الذكي'
-                  : 'مش عارف تسجّل الدخول؟ اسأل المساعد الذكي'}
+              <p className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
+                <span>
+                  {isSignedIn
+                    ? 'تحتاج بيانات حسابك أو مساعدة في الاختبار؟ اسأل المساعد الذكي'
+                    : 'مش عارف تسجّل الدخول؟ اسأل المساعد الذكي'}
+                </span>
+                {!isSignedIn && hasUnreadAdminReply && (
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold">
+                    وصلك رد جديد
+                  </span>
+                )}
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 {isSignedIn
                   ? 'عرض بيانات الدخول المسجّلة لحسابك (بدون كلمة المرور) وحلول فورية للاختبارات'
-                  : 'تحقق آمن من الهوية لاسترجاع بيانات الدخول وحلول فورية'}
+                  : activeRecovery
+                    ? `لديك طلب استرجاع رقم ${activeRecovery.requestCode} — افتح لمتابعة رد الإدارة داخل الشات`
+                    : 'تحقق آمن من الهوية لاسترجاع بيانات الدخول وحلول فورية'}
               </p>
             </div>
           </div>
@@ -536,6 +718,40 @@ export function StudentAiHelper({
             </div>
           )}
 
+          {!isSignedIn && activeRecovery && recoveryStep === 'idle' && (
+            <div className="px-4 py-2.5 bg-sky-500/10 border-b border-sky-500/25 flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-sky-700 dark:text-sky-300">
+              <span className="inline-flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  طلبك <strong className="font-mono">{activeRecovery.requestCode}</strong> —{' '}
+                  {activeRecovery.status === 'resolved'
+                    ? 'وصل رد الإدارة ✅'
+                    : activeRecovery.status === 'rejected'
+                      ? 'تم رفض الطلب'
+                      : 'بانتظار رد الإدارة'}
+                </span>
+              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={checkingReply}
+                  onClick={() => void checkActiveRecoveryReply(true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3 h-3 ${checkingReply ? 'animate-spin' : ''}`} />
+                  <span>فحص رد الإدارة</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={clearSavedRecovery}
+                  className="text-slate-500 hover:text-rose-500 underline"
+                >
+                  إخفاء
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="p-4 space-y-3 max-h-72 overflow-y-auto">
             {messages.map((msg, idx) => (
               <div
@@ -546,9 +762,17 @@ export function StudentAiHelper({
                   className={`max-w-[90%] rounded-2xl px-4 py-2.5 text-xs sm:text-sm leading-relaxed whitespace-pre-wrap space-y-2 ${
                     msg.role === 'user'
                       ? 'bg-sky-600 text-white font-semibold'
-                      : 'glass-surface text-slate-800 dark:text-slate-100'
+                      : msg.badge
+                        ? 'bg-emerald-500/15 border border-emerald-500/35 text-slate-900 dark:text-white'
+                        : 'glass-surface text-slate-800 dark:text-slate-100'
                   }`}
                 >
+                  {msg.badge && (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-emerald-700 dark:text-emerald-300">
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      {msg.badge}
+                    </span>
+                  )}
                   <p>{msg.text}</p>
                   {msg.copyText && (
                     <button
