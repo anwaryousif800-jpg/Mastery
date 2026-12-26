@@ -819,7 +819,17 @@ export function StudentPortal() {
           document.body
         )}
 
-      <StudentAiHelper currentError={error} enteredIdentifier={studentProfile.username} />
+      <StudentAiHelper
+        currentError={error}
+        enteredIdentifier={studentProfile.username}
+        studentAccount={{
+          name: studentProfile.name,
+          code: studentProfile.code,
+          username: studentProfile.username,
+          contactEmail: studentProfile.contactEmail,
+          subjectTag: studentProfile.subjectTag,
+        }}
+      />
     </div>
   );
 }

@@ -72,10 +72,15 @@ const SYSTEM_INSTRUCTION = `أنت المساعد الذكي الرسمي للد
    - "الاختبار خاص ولم يتم إضافتك إليه": هذا الاختبار مخصص لطلاب محددين ويجب أن يضيفك المعلم إلى قائمة طلاب الاختبار.
    - "لم يبدأ وقت هذا الاختبار بعد" أو "انتهى الوقت المحدد": يجب الالتزام بنافذة الوقت المحددة من المعلم.
    - "تم استبعادك" أو "استنفدت جميع المحاولات": اطلب من المعلم منحك فرصة إضافية (إعادة فتح المحاولة) من لوحة التحكم.
-3. أسلوب الرد:
+3. مشاركة بيانات حساب الطالب:
+   - إذا توفرت في السياق "بيانات الحساب الموثّق للطالب المسجّل حالياً"، فأجب بكل وضوح وأرسل له بياناته الشخصية المسموح بها عند السؤال عنها (الاسم، اسم المستخدم Username، كود الطالب، البريد المسجّل إن وُجد، المادة أو المجموعة إن وُجدت).
+   - لا تشارك أبداً بيانات أي طالب آخر غير الطالب المسجّل حالياً.
+   - إذا لم تكن هناك بيانات حساب موثّق في السياق (المستخدم لم يسجّل الدخول بعد)، فلا تخترع أو تخمن أو تعرض أي بيانات حسابات، وأوضح بلطف أن بيانات الحساب تظهر فقط بعد تسجيل الدخول أو عبر المعلم لحماية خصوصية الطالب.
+   - بالنسبة لكلمة المرور: تُحفظ مشفّرة بالكامل داخل نظام المصادقة ولا يمكن عرضها نصاً أبداً؛ إذا سأل عنها الطالب أو نسيها فأخبره بصراحة أن كلمة المرور مشفّرة ولا يمكن إرسالها نصاً، ووجّهه للتواصل مع المعلم لتعيين كلمة مرور جديدة.
+4. أسلوب الرد:
    - تحدث بالعربية الواضحة والمطمئنة وبخطوات مرقمة قصيرة ومباشرة.
-   - لا تخترع أو تخمن كلمات مرور ولا تطلب من الطالب إرسال كلمة مروره الحقيقية.
-   - إذا سألك الطالب خارج نطاق تسجيل الدخول أو الاختبارات، أرشده بلطف أنك مخصص لحل مشاكل الدخول والامتحان فقط.`;
+   - لا تطلب من الطالب إرسال كلمة مروره الحقيقية.
+   - إذا سألك الطالب خارج نطاق تسجيل الدخول أو بيانات حسابه أو الاختبارات، أرشده بلطف أنك مخصص لحل مشاكل الدخول والحساب والامتحان فقط.`;
 
 export default async function handler(req: ReqLike, res: ResLike) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -115,7 +120,17 @@ export default async function handler(req: ReqLike, res: ResLike) {
     const body = (typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {}) as {
       message?: unknown;
       history?: unknown;
-      context?: { currentError?: unknown; enteredIdentifier?: unknown };
+      context?: {
+        currentError?: unknown;
+        enteredIdentifier?: unknown;
+        studentAccount?: {
+          name?: unknown;
+          code?: unknown;
+          username?: unknown;
+          contactEmail?: unknown;
+          subjectTag?: unknown;
+        };
+      };
     };
 
     const message = typeof body?.message === 'string' ? body.message.trim().slice(0, 1000) : '';
@@ -133,6 +148,31 @@ export default async function handler(req: ReqLike, res: ResLike) {
         ? body.context.enteredIdentifier.trim().slice(0, 120)
         : '';
 
+    // Allowlist non-secret fields only for signed-in student context (never accept password)
+    const rawAccount = body?.context?.studentAccount;
+    const safeStudentLines: string[] = [];
+    if (rawAccount && typeof rawAccount === 'object') {
+      const sName = typeof rawAccount.name === 'string' ? rawAccount.name.trim().slice(0, 120) : '';
+      const sUsername =
+        typeof rawAccount.username === 'string' ? rawAccount.username.trim().slice(0, 100) : '';
+      const sCode = typeof rawAccount.code === 'string' ? rawAccount.code.trim().slice(0, 60) : '';
+      const sEmail =
+        typeof rawAccount.contactEmail === 'string'
+          ? rawAccount.contactEmail.trim().slice(0, 160)
+          : '';
+      const sSubject =
+        typeof rawAccount.subjectTag === 'string'
+          ? rawAccount.subjectTag.trim().slice(0, 100)
+          : '';
+      if (sUsername && sCode) {
+        if (sName) safeStudentLines.push(`الاسم: ${sName}`);
+        safeStudentLines.push(`اسم المستخدم (Username): ${sUsername}`);
+        safeStudentLines.push(`كود الطالب: ${sCode}`);
+        if (sEmail) safeStudentLines.push(`البريد المسجّل: ${sEmail}`);
+        if (sSubject) safeStudentLines.push(`المادة / المجموعة: ${sSubject}`);
+      }
+    }
+
     const inputItems: Array<{
       type: 'user_input' | 'model_output';
       content: Array<{ type: 'text'; text: string }>;
@@ -149,13 +189,18 @@ export default async function handler(req: ReqLike, res: ResLike) {
     }
 
     const contextNoteParts: string[] = [];
+    if (safeStudentLines.length > 0) {
+      contextNoteParts.push(
+        `بيانات الحساب الموثّق للطالب المسجّل حالياً (يمكنك إرسالها له عند سؤاله):\n${safeStudentLines.join('\n')}`
+      );
+    }
     if (currentError) contextNoteParts.push(`رسالة الخطأ الظاهرة حالياً للطالب: "${currentError}"`);
     if (enteredIdentifier) {
       contextNoteParts.push(`ما كتبه الطالب في خانة اسم المستخدم: "${enteredIdentifier}"`);
     }
 
     const enrichedMessage = contextNoteParts.length
-      ? `${contextNoteParts.join('\n')}\n\nسؤال الطالب: ${message}`
+      ? `${contextNoteParts.join('\n\n')}\n\nسؤال الطالب: ${message}`
       : message;
 
     inputItems.push({

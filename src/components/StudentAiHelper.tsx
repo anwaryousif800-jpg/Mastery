@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { describeNetworkApiError, describeUnreachableApiError, resolveApiUrl } from '../lib/api';
+import { auth } from '../lib/firebase';
 import {
   Sparkles,
   Send,
@@ -8,39 +9,109 @@ import {
   AlertCircle,
   Loader2,
   RotateCcw,
+  Copy,
+  Check,
 } from 'lucide-react';
+
+export interface SignedInStudentContext {
+  name: string;
+  code: string;
+  username: string;
+  contactEmail?: string;
+  subjectTag?: string;
+}
 
 interface ChatMessage {
   role: 'user' | 'assistant';
   text: string;
+  copyText?: string;
 }
 
 interface StudentAiHelperProps {
   currentError?: string;
   enteredIdentifier?: string;
+  studentAccount?: SignedInStudentContext;
   initiallyOpen?: boolean;
 }
 
-const QUICK_PROMPTS = [
+const LOGIN_QUICK_PROMPTS = [
   'يظهر لي أن اسم المستخدم أو كلمة المرور غير صحيحة',
   'نسيت بيانات الدخول أو كود الطالب',
   'لا أجد الاختبار بعد تسجيل الدخول',
   'الاختبار خاص ولا يسمح لي بالدخول',
 ];
 
+const SIGNED_IN_QUICK_PROMPTS = [
+  'ما هي بيانات الدخول الخاصة بحسابي؟',
+  'ما هو اسم المستخدم وكود الطالب الخاص بي؟',
+  'لا أجد الاختبار بعد تسجيل الدخول',
+  'الاختبار خاص ولا يسمح لي بالدخول',
+];
+
+const OTHER_PERSON_RE =
+  /طالب\s*(?:تاني|ثاني|آخر|اخر|غيري)|زميلي|صاحبي|صديقي|حد\s*تاني|شخص\s*(?:تاني|آخر|اخر)|another\s*student|someone\s*else|my\s*friend/i;
+
+const OWN_ACCOUNT_INTENT_RE =
+  /بيانات\s*(?:الدخول|دخولي|الحساب|حسابي|التسجيل)|معلومات\s*(?:الحساب|حسابي|الدخول)|اسم\s*المستخدم|اليوزر|يوزر\s*نيم|كود\s*الطالب|الكود\s*بتاعي|كودي|ايميلي|إيميلي|بريدي|البريد\s*الالكتروني|البريد\s*الإلكتروني|كلمة\s*(?:المرور|السر)|الباسورد|باسورد|حسابي\s*ايه|username|login\s*(?:info|details|data)|credentials|my\s*(?:account|code|email|password)/i;
+
+function shouldReplyWithOwnAccount(text: string): boolean {
+  if (OTHER_PERSON_RE.test(text)) return false;
+  return OWN_ACCOUNT_INTENT_RE.test(text);
+}
+
+function formatOwnAccountReply(account: SignedInStudentContext): {
+  text: string;
+  copyText: string;
+} {
+  const lines = [
+    'تفضل، هذه بيانات حسابك المسجّلة حالياً على منصة إتقان:',
+    `• الاسم: ${account.name}`,
+    `• اسم المستخدم (Username): ${account.username}`,
+    `• كود الطالب: ${account.code}`,
+  ];
+  const copyLines = [
+    `الاسم: ${account.name}`,
+    `اسم المستخدم: ${account.username}`,
+    `كود الطالب: ${account.code}`,
+  ];
+
+  if (account.contactEmail?.trim()) {
+    lines.push(`• البريد المسجّل: ${account.contactEmail.trim()}`);
+    copyLines.push(`البريد: ${account.contactEmail.trim()}`);
+  }
+  if (account.subjectTag?.trim()) {
+    lines.push(`• المادة / المجموعة: ${account.subjectTag.trim()}`);
+    copyLines.push(`المادة / المجموعة: ${account.subjectTag.trim()}`);
+  }
+
+  lines.push(
+    '',
+    'ملاحظة عن كلمة المرور: تُحفظ مشفّرة بالكامل لحماية حسابك ولا يمكن عرضها نصاً. لو نسيتها أو تحتاج تغييرها، تواصل مع معلمك لتعيين كلمة مرور جديدة.'
+  );
+
+  return { text: lines.join('\n'), copyText: copyLines.join('\n') };
+}
+
 export function StudentAiHelper({
   currentError,
   enteredIdentifier,
+  studentAccount,
   initiallyOpen = false,
 }: StudentAiHelperProps) {
+  const isSignedIn = Boolean(studentAccount?.username && studentAccount?.code);
+  const welcomeMessage = isSignedIn
+    ? `مرحباً بك يا ${studentAccount!.name}! أنا المساعد الذكي لمنصة إتقان. يمكنك أن تسألني عن بيانات حسابك (اسم المستخدم وكود الطالب والبريد المسجّل) أو أي مشكلة في الاختبارات وسأرد عليك فوراً.`
+    : 'مرحباً بك! أنا المساعد الذكي لمنصة إتقان. إذا واجهتك أي مشكلة في تسجيل الدخول أو الوصول إلى اختبارك، اكتبها هنا وسأساعدك بخطوات واضحة فوراً.';
+
   const [open, setOpen] = useState(initiallyOpen);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       role: 'assistant',
-      text: 'مرحباً بك! أنا المساعد الذكي لمنصة إتقان. إذا واجهتك أي مشكلة في تسجيل الدخول أو الوصول إلى اختبارك، اكتبها هنا وسأساعدك بخطوات واضحة فوراً.',
+      text: welcomeMessage,
     },
   ]);
   const [showGuide, setShowGuide] = useState(false);
@@ -52,13 +123,39 @@ export function StudentAiHelper({
     }
   }, [messages, open, loading]);
 
+  async function handleCopyText(idx: number, copyText: string) {
+    try {
+      await navigator.clipboard.writeText(copyText);
+      setCopiedIdx(idx);
+      window.setTimeout(() => {
+        setCopiedIdx((prev) => (prev === idx ? null : prev));
+      }, 2000);
+    } catch {
+      // Ignore clipboard denial on restricted WebViews
+    }
+  }
+
   async function sendQuestion(text: string) {
     const trimmed = text.trim();
     if (!trimmed || loading) return;
 
+    // Instant local reply for a signed-in student asking about their own non-secret account info
+    if (studentAccount && isSignedIn && shouldReplyWithOwnAccount(trimmed)) {
+      const accountReply = formatOwnAccountReply(studentAccount);
+      setError('');
+      setInput('');
+      setMessages((prev) => [
+        ...prev,
+        { role: 'user', text: trimmed },
+        { role: 'assistant', text: accountReply.text, copyText: accountReply.copyText },
+      ]);
+      return;
+    }
+
     const historySnapshot = messages
       .filter((_m, idx) => idx > 0)
-      .slice(-8);
+      .slice(-8)
+      .map((m) => ({ role: m.role, text: m.text }));
     setMessages((prev) => [...prev, { role: 'user', text: trimmed }]);
     setInput('');
     setError('');
@@ -69,17 +166,39 @@ export function StudentAiHelper({
 
     try {
       const endpoint = await resolveApiUrl('/api/ai/student-help');
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (isSignedIn && auth.currentUser) {
+        try {
+          const token = await auth.currentUser.getIdToken();
+          if (token) headers.Authorization = `Bearer ${token}`;
+        } catch {
+          // Proceed without bearer if token refresh fails temporarily
+        }
+      }
+
+      const contextPayload: Record<string, unknown> = {
+        currentError: currentError || '',
+        enteredIdentifier: enteredIdentifier || '',
+      };
+
+      if (studentAccount && isSignedIn) {
+        contextPayload.studentAccount = {
+          name: studentAccount.name,
+          code: studentAccount.code,
+          username: studentAccount.username,
+          contactEmail: studentAccount.contactEmail || '',
+          subjectTag: studentAccount.subjectTag || '',
+        };
+      }
+
       const res = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         signal: controller.signal,
         body: JSON.stringify({
           message: trimmed,
           history: historySnapshot,
-          context: {
-            currentError: currentError || '',
-            enteredIdentifier: enteredIdentifier || '',
-          },
+          context: contextPayload,
         }),
       });
 
@@ -112,7 +231,8 @@ export function StudentAiHelper({
 
       if (!data.reply || !data.reply.trim()) {
         throw new Error(
-          data.error || 'خادم المساعد لم يُرجع نصاً في الرد. يرجى المحاولة مجدداً أو مراجعة إعدادات الخادم.'
+          data.error ||
+            'خادم المساعد لم يُرجع نصاً في الرد. يرجى المحاولة مجدداً أو مراجعة إعدادات الخادم.'
         );
       }
 
@@ -141,10 +261,14 @@ export function StudentAiHelper({
     setMessages([
       {
         role: 'assistant',
-        text: 'تم بدء محادثة جديدة. كيف يمكنني مساعدتك في تسجيل الدخول أو دخول الاختبار؟',
+        text: isSignedIn
+          ? `تم بدء محادثة جديدة يا ${studentAccount!.name}. يمكنك سؤالي عن بيانات حسابك أو أي مشكلة في الاختبارات.`
+          : 'تم بدء محادثة جديدة. كيف يمكنني مساعدتك في تسجيل الدخول أو دخول الاختبار؟',
       },
     ]);
   }
+
+  const quickPrompts = isSignedIn ? SIGNED_IN_QUICK_PROMPTS : LOGIN_QUICK_PROMPTS;
 
   return (
     <div className="space-y-3">
@@ -160,10 +284,14 @@ export function StudentAiHelper({
             </div>
             <div>
               <p className="text-sm font-bold text-slate-900 dark:text-white">
-                تواجه مشكلة في الدخول؟ اسأل المساعد الذكي
+                {isSignedIn
+                  ? 'تحتاج بيانات حسابك أو مساعدة في الاختبار؟ اسأل المساعد الذكي'
+                  : 'تواجه مشكلة في الدخول؟ اسأل المساعد الذكي'}
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                حلول فورية لمشاكل اسم المستخدم، كلمة المرور، ودخول الاختبار
+                {isSignedIn
+                  ? 'عرض بيانات الدخول المسجّلة لحسابك (بدون كلمة المرور) وحلول فورية للاختبارات'
+                  : 'حلول فورية لمشاكل اسم المستخدم، كلمة المرور، ودخول الاختبار'}
               </p>
             </div>
           </div>
@@ -178,10 +306,12 @@ export function StudentAiHelper({
               </span>
               <div>
                 <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                  المساعد الذكي للدخول
+                  {isSignedIn ? 'المساعد الذكي للطالب' : 'المساعد الذكي للدخول'}
                 </h3>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  لا تشارك كلمة مرورك الحقيقية في المحادثة
+                  {isSignedIn
+                    ? 'يعرض بيانات حسابك المسجّلة بأمان (كلمة المرور مشفّرة ولا تُعرض)'
+                    : 'لا تشارك كلمة مرورك الحقيقية في المحادثة'}
                 </p>
               </div>
             </div>
@@ -212,13 +342,32 @@ export function StudentAiHelper({
                 className={`flex ${msg.role === 'user' ? 'justify-start' : 'justify-end'}`}
               >
                 <div
-                  className={`max-w-[90%] rounded-2xl px-4 py-2.5 text-xs sm:text-sm leading-relaxed whitespace-pre-wrap ${
+                  className={`max-w-[90%] rounded-2xl px-4 py-2.5 text-xs sm:text-sm leading-relaxed whitespace-pre-wrap space-y-2 ${
                     msg.role === 'user'
                       ? 'bg-sky-600 text-white font-semibold'
                       : 'glass-surface text-slate-800 dark:text-slate-100'
                   }`}
                 >
-                  {msg.text}
+                  <p>{msg.text}</p>
+                  {msg.copyText && (
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyText(idx, msg.copyText!)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-700 dark:text-sky-300 text-[11px] font-bold transition-colors"
+                    >
+                      {copiedIdx === idx ? (
+                        <>
+                          <Check className="w-3.5 h-3.5" />
+                          <span>تم نسخ البيانات</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>نسخ بيانات الحساب</span>
+                        </>
+                      )}
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
@@ -235,7 +384,7 @@ export function StudentAiHelper({
 
           {messages.length <= 2 && (
             <div className="px-4 pb-3 flex flex-wrap gap-2">
-              {QUICK_PROMPTS.map((q) => (
+              {quickPrompts.map((q) => (
                 <button
                   key={q}
                   type="button"
@@ -281,7 +430,11 @@ export function StudentAiHelper({
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="اكتب مشكلتك في الدخول هنا..."
+              placeholder={
+                isSignedIn
+                  ? 'اسأل عن بيانات حسابك أو أي مشكلة في الاختبار...'
+                  : 'اكتب مشكلتك في الدخول هنا...'
+              }
               disabled={loading}
               className="glass-input flex-1 px-4 py-2.5 rounded-xl text-sm"
             />
