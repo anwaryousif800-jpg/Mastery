@@ -6,6 +6,7 @@ import {
   KeyRound,
   Loader2,
   RefreshCw,
+  Send,
   ShieldAlert,
   ShieldCheck,
   Trash2,
@@ -84,6 +85,16 @@ function findMatchingStudents(
   return matches.sort((a, b) => b.score - a.score).slice(0, 3);
 }
 
+function buildStudentReplyMessage(req: AccountRecoveryRequest, st: StudentAccount): string {
+  return [
+    `مرحباً ${st.name}،`,
+    `بخصوص طلب استرجاع حسابك رقم ${req.requestCode} على منصة إتقان:`,
+    `• اسم المستخدم (Username): ${st.username}`,
+    `• كود الطالب: ${st.code}`,
+    `ملاحظة: كلمة المرور مشفّرة بالكامل ولا يمكن عرضها نصاً؛ لو لم تتذكرها تواصل معي لتعيين كلمة مرور جديدة لك.`,
+  ].join('\n');
+}
+
 interface AccountRecoveryManagerProps {
   onPendingCountChange?: (count: number) => void;
 }
@@ -96,6 +107,9 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
   const [busyId, setBusyId] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [filter, setFilter] = useState<'all' | 'pending' | 'closed'>('pending');
+  const [draftReplies, setDraftReplies] = useState<Record<string, string>>({});
+  const [openComposerId, setOpenComposerId] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState('');
   const [error, setError] = useState('');
 
   const loadData = useCallback(async () => {
@@ -135,14 +149,7 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
   }, [filter, requests]);
 
   async function handleCopyCredentials(key: string, req: AccountRecoveryRequest, st: StudentAccount) {
-    const message = [
-      `مرحباً ${st.name}،`,
-      `بخصوص طلب استرجاع حسابك رقم ${req.requestCode} على منصة إتقان:`,
-      `• اسم المستخدم (Username): ${st.username}`,
-      `• كود الطالب: ${st.code}`,
-      `ملاحظة: كلمة المرور مشفّرة بالكامل ولا يمكن عرضها نصاً؛ لو لم تتذكرها أخبرني لتعيين كلمة مرور جديدة لك.`,
-    ].join('\n');
-
+    const message = buildStudentReplyMessage(req, st);
     try {
       await navigator.clipboard.writeText(message);
       setCopiedKey(key);
@@ -151,6 +158,58 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
       }, 2200);
     } catch {
       // Ignore clipboard denial on restricted WebViews
+    }
+  }
+
+  function handlePrefillComposer(req: AccountRecoveryRequest, st?: StudentAccount) {
+    const text = st
+      ? buildStudentReplyMessage(req, st)
+      : req.adminReply ||
+        `مرحباً ${req.fullName}،\nبخصوص طلب استرجاع حسابك رقم ${req.requestCode}، `;
+    setDraftReplies((prev) => ({ ...prev, [req.id]: text }));
+    setOpenComposerId(req.id);
+    setSuccessMsg('');
+    setError('');
+  }
+
+  async function handleSendInChatReply(
+    reqId: string,
+    status: 'resolved' | 'rejected',
+    replyText: string
+  ) {
+    if (!teacherProfile) return;
+    const cleanReply = replyText.trim().slice(0, 800);
+    if (!cleanReply) {
+      setError('يرجى كتابة نص الرد أولاً قبل الإرسال داخل شات الطالب.');
+      return;
+    }
+
+    setBusyId(reqId);
+    setError('');
+    setSuccessMsg('');
+    try {
+      await updateAccountRecoveryRequestStatus(reqId, status, teacherProfile.uid, cleanReply);
+      setRequests((prev) => {
+        const next = prev.map((r) =>
+          r.id === reqId
+            ? {
+                ...r,
+                status,
+                adminReply: cleanReply,
+                resolvedByUid: teacherProfile.uid,
+                resolvedAt: new Date().toISOString(),
+              }
+            : r
+        );
+        onPendingCountChange?.(next.filter((r) => r.status === 'pending').length);
+        return next;
+      });
+      setOpenComposerId(null);
+      setSuccessMsg('تم إرسال الرد داخل شات الطالب بنجاح، وسيظهر له مباشرة عند فتح المساعد أو الضغط على تحديث الرد.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر إرسال الرد داخل الشات.');
+    } finally {
+      setBusyId(null);
     }
   }
 
@@ -210,7 +269,7 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
               طلبات استرجاع بيانات الدخول ({pendingCount} معلّق)
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              يتم إرسالها من المساعد الذكي في شاشة الدخول بعد خطوات التحقق من هوية الطالب. طابق البيانات قبل إرسال اسم المستخدم.
+              طابق هوية الطالب ثم اضغط «إرسال داخل الشات» ليصل ردك مباشرة داخل شات المساعد عند الطالب نفسه، أو انسخه لإرساله خارجياً.
             </p>
           </div>
         </div>
@@ -247,6 +306,12 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
         ))}
       </div>
 
+      {successMsg && (
+        <div className="bg-emerald-500/10 border border-emerald-500/25 text-emerald-700 dark:text-emerald-300 px-4 py-3 rounded-2xl text-xs font-bold">
+          {successMsg}
+        </div>
+      )}
+
       {error && (
         <div className="bg-red-500/10 border border-red-500/25 text-red-600 dark:text-red-400 px-4 py-3 rounded-2xl text-xs font-bold">
           {error}
@@ -266,6 +331,8 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
           {visibleRequests.map((req) => {
             const matches = findMatchingStudents(req, students);
             const isBusy = busyId === req.id;
+            const composerOpen = openComposerId === req.id;
+            const currentDraft = draftReplies[req.id] ?? req.adminReply ?? '';
 
             return (
               <div key={req.id} className="glass-panel rounded-2xl p-5 space-y-4">
@@ -287,7 +354,7 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
                         {req.status === 'pending'
                           ? 'قيد المراجعة'
                           : req.status === 'resolved'
-                            ? 'تمت المعالجة'
+                            ? 'تم الرد'
                             : 'مرفوض'}
                       </span>
                       {req.createdAt && (
@@ -316,7 +383,16 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => handlePrefillComposer(req, matches[0]?.student)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold disabled:opacity-50"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>{req.adminReply ? 'تعديل الرد' : 'رد داخل الشات'}</span>
+                    </button>
                     {req.status === 'pending' && (
                       <>
                         <button
@@ -350,6 +426,76 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
                     </button>
                   </div>
                 </div>
+
+                {/* Previously sent in-chat reply */}
+                {req.adminReply && !composerOpen && (
+                  <div className="rounded-xl p-3 bg-teal-500/10 border border-teal-500/25 text-xs text-slate-700 dark:text-slate-200 space-y-1">
+                    <p className="font-extrabold text-teal-700 dark:text-teal-300">
+                      الرد المرسَل داخل شات الطالب:
+                    </p>
+                    <p className="whitespace-pre-wrap leading-relaxed">{req.adminReply}</p>
+                  </div>
+                )}
+
+                {/* In-Chat Reply Composer */}
+                {composerOpen && (
+                  <div className="rounded-2xl p-4 bg-sky-500/10 border border-sky-500/30 space-y-3">
+                    <div className="space-y-1">
+                      <label className="text-xs font-extrabold text-slate-900 dark:text-white block">
+                        الرسالة التي ستظهر للطالب داخل شات المساعد مباشرة:
+                      </label>
+                      <p className="text-[11px] text-amber-700 dark:text-amber-300 font-semibold">
+                        تنبيه أمني: أرسل اسم المستخدم والكود أو تعليمات إعادة التعيين فقط — لا تكتب كلمات مرور قديمة أو ثابتة.
+                      </p>
+                    </div>
+                    <textarea
+                      rows={4}
+                      maxLength={800}
+                      value={currentDraft}
+                      onChange={(e) =>
+                        setDraftReplies((prev) => ({ ...prev, [req.id]: e.target.value }))
+                      }
+                      placeholder="اكتب ردك للطالب هنا..."
+                      className="glass-input w-full rounded-xl px-3.5 py-2.5 text-xs sm:text-sm leading-relaxed"
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] text-slate-400 tabular-nums">
+                        {currentDraft.length}/800
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setOpenComposerId(null)}
+                          className="px-3.5 py-2 rounded-xl glass-surface text-xs font-bold text-slate-600 dark:text-slate-300"
+                        >
+                          إلغاء
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy || !currentDraft.trim()}
+                          onClick={() => void handleSendInChatReply(req.id, 'rejected', currentDraft)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-700 dark:text-rose-200 text-xs font-bold disabled:opacity-50"
+                        >
+                          <XCircle className="w-3.5 h-3.5" />
+                          <span>رفض مع إرسال الرد</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy || !currentDraft.trim()}
+                          onClick={() => void handleSendInChatReply(req.id, 'resolved', currentDraft)}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-extrabold disabled:opacity-50"
+                        >
+                          {isBusy ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Send className="w-3.5 h-3.5" />
+                          )}
+                          <span>إرسال داخل شات الطالب</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {/* Automatic Roster Match Results */}
                 {matches.length > 0 ? (
@@ -390,30 +536,40 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
                             </p>
                           </div>
 
-                          <button
-                            type="button"
-                            onClick={() => void handleCopyCredentials(copyId, req, m.student)}
-                            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-bold shrink-0"
-                          >
-                            {copiedKey === copyId ? (
-                              <>
-                                <Check className="w-3.5 h-3.5" />
-                                <span>تم النسخ</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="w-3.5 h-3.5" />
-                                <span>نسخ بيانات الدخول لإرسالها</span>
-                              </>
-                            )}
-                          </button>
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handlePrefillComposer(req, m.student)}
+                              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-bold"
+                            >
+                              <Send className="w-3.5 h-3.5" />
+                              <span>إرسال داخل الشات</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyCredentials(copyId, req, m.student)}
+                              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-bold"
+                            >
+                              {copiedKey === copyId ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5" />
+                                  <span>تم النسخ</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3.5 h-3.5" />
+                                  <span>نسخ</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
                         </div>
                       );
                     })}
                   </div>
                 ) : (
                   <p className="text-xs text-slate-500 dark:text-slate-400 pt-2 border-t border-slate-200/70 dark:border-white/[0.08]">
-                    لم يتم العثور على طالب مطابق تلقائياً في القائمة. تأكد من تهجئة الاسم أو الكود قبل الرد.
+                    لم يتم العثور على طالب مطابق تلقائياً في القائمة. يمكنك استخدام «رد داخل الشات» لإرسال رد مخصص للطالب.
                   </p>
                 )}
               </div>

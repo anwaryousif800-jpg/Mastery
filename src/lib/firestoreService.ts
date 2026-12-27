@@ -1661,9 +1661,8 @@ export async function deleteEducationalLesson(lessonId: string): Promise<void> {
 // ==========================================
 // Account Recovery Requests (Pre-login flow)
 // ==========================================
-function generateRecoveryCode(): string {
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const bytes = new Uint8Array(6);
+function randomFromAlphabet(alphabet: string, length: number): string {
+  const bytes = new Uint8Array(length);
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
     crypto.getRandomValues(bytes);
   } else {
@@ -1671,11 +1670,40 @@ function generateRecoveryCode(): string {
       bytes[i] = Math.floor(Math.random() * 256);
     }
   }
-  let code = 'RC-';
+  let out = '';
   for (let i = 0; i < bytes.length; i++) {
-    code += alphabet[bytes[i] % alphabet.length];
+    out += alphabet[bytes[i] % alphabet.length];
   }
-  return code;
+  return out;
+}
+
+function generateRecoveryCode(): string {
+  return `RC-${randomFromAlphabet('ABCDEFGHJKLMNPQRSTUVWXYZ23456789', 6)}`;
+}
+
+function generateRecoveryDocId(): string {
+  // 48-char CSPRNG ID (>= 32 chars required by firestore.rules for unauthenticated single-doc get)
+  return `rec_${randomFromAlphabet('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789', 44)}`;
+}
+
+function mapRecoveryDoc(id: string, data: Record<string, unknown>): AccountRecoveryRequest {
+  const createdAt =
+    data.createdAt instanceof Timestamp ? data.createdAt.toDate().toISOString() : undefined;
+  const resolvedAt =
+    data.resolvedAt instanceof Timestamp ? data.resolvedAt.toDate().toISOString() : undefined;
+  return {
+    id,
+    requestCode: String(data.requestCode || ''),
+    fullName: String(data.fullName || ''),
+    studentCode: typeof data.studentCode === 'string' ? data.studentCode : undefined,
+    contactInfo: typeof data.contactInfo === 'string' ? data.contactInfo : undefined,
+    channel: data.channel === 'beta' ? 'beta' : 'production',
+    status: data.status === 'resolved' || data.status === 'rejected' ? data.status : 'pending',
+    adminReply: typeof data.adminReply === 'string' ? data.adminReply : undefined,
+    resolvedByUid: typeof data.resolvedByUid === 'string' ? data.resolvedByUid : undefined,
+    createdAt,
+    resolvedAt,
+  };
 }
 
 export async function submitAccountRecoveryRequest(params: {
@@ -1690,8 +1718,9 @@ export async function submitAccountRecoveryRequest(params: {
   const cleanCode = (params.studentCode || '').trim().slice(0, 64);
   const cleanContact = (params.contactInfo || '').trim().slice(0, 160);
   const requestCode = generateRecoveryCode();
+  const docId = generateRecoveryDocId();
   const colPath = colName('recovery_requests');
-  const docRef = doc(collection(db, colPath));
+  const docRef = doc(db, colPath, docId);
 
   const payload: Record<string, unknown> = {
     requestCode,
@@ -1705,9 +1734,23 @@ export async function submitAccountRecoveryRequest(params: {
 
   try {
     await setDoc(docRef, payload);
-    return { id: docRef.id, requestCode };
+    return { id: docId, requestCode };
   } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, `${colPath}/${docRef.id}`);
+    handleFirestoreError(err, OperationType.CREATE, `${colPath}/${docId}`);
+  }
+}
+
+export async function fetchRecoveryRequestById(
+  requestId: string
+): Promise<AccountRecoveryRequest | null> {
+  if (!requestId || requestId.length < 32) return null;
+  const colPath = colName('recovery_requests');
+  try {
+    const snap = await getDoc(doc(db, colPath, requestId));
+    if (!snap.exists()) return null;
+    return mapRecoveryDoc(snap.id, snap.data() as Record<string, unknown>);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `${colPath}/${requestId}`);
   }
 }
 
@@ -1715,26 +1758,9 @@ export async function fetchAccountRecoveryRequests(): Promise<AccountRecoveryReq
   const colPath = colName('recovery_requests');
   try {
     const snap = await getDocs(query(collection(db, colPath), limit(100)));
-    const rows: AccountRecoveryRequest[] = snap.docs.map((d) => {
-      const data = d.data() as Record<string, unknown>;
-      const createdAt =
-        data.createdAt instanceof Timestamp ? data.createdAt.toDate().toISOString() : undefined;
-      const resolvedAt =
-        data.resolvedAt instanceof Timestamp ? data.resolvedAt.toDate().toISOString() : undefined;
-      return {
-        id: d.id,
-        requestCode: String(data.requestCode || ''),
-        fullName: String(data.fullName || ''),
-        studentCode: typeof data.studentCode === 'string' ? data.studentCode : undefined,
-        contactInfo: typeof data.contactInfo === 'string' ? data.contactInfo : undefined,
-        channel: data.channel === 'beta' ? 'beta' : 'production',
-        status:
-          data.status === 'resolved' || data.status === 'rejected' ? data.status : 'pending',
-        resolvedByUid: typeof data.resolvedByUid === 'string' ? data.resolvedByUid : undefined,
-        createdAt,
-        resolvedAt,
-      };
-    });
+    const rows = snap.docs.map((d) =>
+      mapRecoveryDoc(d.id, d.data() as Record<string, unknown>)
+    );
     return rows.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, colPath);
@@ -1744,15 +1770,20 @@ export async function fetchAccountRecoveryRequests(): Promise<AccountRecoveryReq
 export async function updateAccountRecoveryRequestStatus(
   requestId: string,
   status: 'resolved' | 'rejected',
-  adminUid: string
+  adminUid: string,
+  adminReply?: string
 ): Promise<void> {
   const path = `${colName('recovery_requests')}/${requestId}`;
+  const payload: Record<string, unknown> = {
+    status,
+    resolvedByUid: adminUid,
+    resolvedAt: serverTimestamp(),
+  };
+  if (adminReply !== undefined) {
+    payload.adminReply = adminReply.trim().slice(0, 800);
+  }
   try {
-    await updateDoc(doc(db, colName('recovery_requests'), requestId), {
-      status,
-      resolvedByUid: adminUid,
-      resolvedAt: serverTimestamp(),
-    });
+    await updateDoc(doc(db, colName('recovery_requests'), requestId), payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }

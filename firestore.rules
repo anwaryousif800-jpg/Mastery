@@ -384,7 +384,7 @@ service cloud.firestore {
 
     function isValidRecoveryRequest(data) {
       return data.keys().hasAll(['requestCode', 'fullName', 'channel', 'status', 'createdAt'])
-        && data.keys().hasOnly(['requestCode', 'fullName', 'studentCode', 'contactInfo', 'channel', 'status', 'resolvedByUid', 'createdAt', 'resolvedAt'])
+        && data.keys().hasOnly(['requestCode', 'fullName', 'studentCode', 'contactInfo', 'channel', 'status', 'adminReply', 'resolvedByUid', 'createdAt', 'resolvedAt'])
         && data.requestCode is string && data.requestCode.size() >= 9 && data.requestCode.size() <= 12
         && data.requestCode.matches('^RC-[A-Z0-9]{6}$')
         && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
@@ -392,6 +392,7 @@ service cloud.firestore {
         && (!('contactInfo' in data) || (data.contactInfo is string && data.contactInfo.size() <= 160))
         && data.channel in ['production', 'beta']
         && data.status in ['pending', 'resolved', 'rejected']
+        && (!('adminReply' in data) || (data.adminReply is string && data.adminReply.size() <= 800))
         && (!('resolvedByUid' in data) || (data.resolvedByUid is string && isValidId(data.resolvedByUid)))
         && data.createdAt is timestamp
         && (!('resolvedAt' in data) || data.resolvedAt is timestamp);
@@ -830,12 +831,15 @@ service cloud.firestore {
     }
 
     match /recovery_requests/{requestId} {
-      allow get: if isAdmin() && isValidId(requestId);
+      // Non-admin get is strictly scoped to a single unguessable 32+ char CSPRNG document ID; list stays admin-only
+      allow get: if isValidId(requestId) && (isAdmin() || requestId.size() >= 32);
       allow list: if isAdmin();
       allow create: if isValidId(requestId)
+        && requestId.size() >= 32
         && isValidRecoveryRequest(incoming())
         && incoming().channel == 'production'
         && incoming().status == 'pending'
+        && !('adminReply' in incoming())
         && !('resolvedByUid' in incoming())
         && !('resolvedAt' in incoming())
         && incoming().createdAt == request.time;
@@ -849,7 +853,7 @@ service cloud.firestore {
         && incoming().status in ['resolved', 'rejected']
         && incoming().resolvedByUid == request.auth.uid
         && incoming().resolvedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolvedByUid', 'resolvedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminReply', 'resolvedByUid', 'resolvedAt']);
       allow delete: if isAdmin() && isValidId(requestId);
     }
     // ======================================
@@ -1327,12 +1331,15 @@ service cloud.firestore {
     }
 
     match /beta_recovery_requests/{requestId} {
-      allow get: if isBetaAdmin() && isValidId(requestId);
+      // Non-admin get is strictly scoped to a single unguessable 32+ char CSPRNG document ID; list stays admin-only
+      allow get: if isValidId(requestId) && (isBetaAdmin() || requestId.size() >= 32);
       allow list: if isBetaAdmin();
       allow create: if isValidId(requestId)
+        && requestId.size() >= 32
         && isValidRecoveryRequest(incoming())
         && incoming().channel == 'beta'
         && incoming().status == 'pending'
+        && !('adminReply' in incoming())
         && !('resolvedByUid' in incoming())
         && !('resolvedAt' in incoming())
         && incoming().createdAt == request.time;
@@ -1346,7 +1353,7 @@ service cloud.firestore {
         && incoming().status in ['resolved', 'rejected']
         && incoming().resolvedByUid == request.auth.uid
         && incoming().resolvedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolvedByUid', 'resolvedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminReply', 'resolvedByUid', 'resolvedAt']);
       allow delete: if isBetaAdmin() && isValidId(requestId);
     }
   }

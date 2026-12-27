@@ -31,7 +31,16 @@ interface AiQuestionExtractorProps {
   onImported: () => Promise<void> | void;
 }
 
-const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024; // 20 MB
+const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024; // 20 MB (before client optimization)
+// Keep serialized JSON safely below Vercel's 4.5 MB serverless request limit
+const MAX_JSON_PAYLOAD_BYTES = Math.floor(3.9 * 1024 * 1024);
+const MAX_EXTRACTED_TEXT_CHARS = 120_000;
+const TARGET_IMAGE_BASE64_CHARS = Math.floor(2.2 * 1024 * 1024);
+
+function getFileExtension(name: string): string {
+  const dotIdx = name.lastIndexOf('.');
+  return dotIdx >= 0 ? name.slice(dotIdx).toLowerCase() : '';
+}
 
 function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -44,6 +53,184 @@ function fileToBase64(file: File): Promise<string> {
     reader.onerror = () => reject(new Error('تعذر قراءة الملف المرفق.'));
     reader.readAsDataURL(file);
   });
+}
+
+function loadImageElement(file: File): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('IMAGE_DECODE_FAILED'));
+    };
+    img.src = url;
+  });
+}
+
+async function compressImageForUpload(
+  file: File
+): Promise<{ base64Data: string; mimeType: string; fileName: string }> {
+  try {
+    const img = await loadImageElement(file);
+    const natW = img.naturalWidth || img.width;
+    const natH = img.naturalHeight || img.height;
+    if (!natW || !natH) {
+      throw new Error('IMAGE_DECODE_FAILED');
+    }
+
+    const attempts = [
+      { maxDim: 1600, quality: 0.82 },
+      { maxDim: 1280, quality: 0.72 },
+      { maxDim: 1024, quality: 0.6 },
+    ];
+
+    let bestBase64 = '';
+    for (const { maxDim, quality } of attempts) {
+      const scale = Math.min(1, maxDim / Math.max(natW, natH));
+      const w = Math.max(1, Math.round(natW * scale));
+      const h = Math.max(1, Math.round(natH * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        canvas.width = 0;
+        canvas.height = 0;
+        throw new Error('IMAGE_DECODE_FAILED');
+      }
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      const dataUrl = canvas.toDataURL('image/jpeg', quality);
+      // Release canvas backing buffer promptly on older mobile WebViews
+      canvas.width = 0;
+      canvas.height = 0;
+      const commaIdx = dataUrl.indexOf(',');
+      const b64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+      bestBase64 = b64;
+      if (b64.length <= TARGET_IMAGE_BASE64_CHARS) {
+        break;
+      }
+    }
+
+    const safeName = file.name.replace(/\.[^.]+$/, '') + '.jpg';
+    return { base64Data: bestBase64, mimeType: 'image/jpeg', fileName: safeName };
+  } catch {
+    // Graceful fallback for formats WebView cannot decode (e.g. HEIC on some Android builds)
+    const raw = await fileToBase64(file);
+    return { base64Data: raw, mimeType: file.type || 'image/jpeg', fileName: file.name };
+  }
+}
+
+async function prepareFilePayload(
+  file: File,
+  extraText: string
+): Promise<{
+  fileName: string;
+  mimeType: string;
+  base64Data: string;
+  textContent: string;
+}> {
+  const ext = getFileExtension(file.name);
+  const mime = (file.type || '').toLowerCase();
+  const baseText = extraText.trim();
+
+  const combineText = (extracted: string, label: string): string => {
+    const clean = extracted.trim().slice(0, MAX_EXTRACTED_TEXT_CHARS);
+    if (!clean) {
+      throw new Error(`تعذر استخراج نص من ${label}. تأكد من أن الملف غير فارغ أو محمي.`);
+    }
+    const merged = baseText ? `${baseText}\n\n${clean}` : clean;
+    return merged.slice(0, MAX_EXTRACTED_TEXT_CHARS);
+  };
+
+  if (ext === '.doc') {
+    throw new Error(
+      'ملفات .doc القديمة غير مدعومة مباشرة. يرجى حفظ الملف بصيغة .docx أو PDF ثم إعادة المحاولة.'
+    );
+  }
+
+  // Extract Word (.docx) text client-side so large embedded media never breaches Vercel payload caps
+  if (
+    ext === '.docx' ||
+    mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+  ) {
+    const mammothMod = await import('mammoth');
+    const mammoth =
+      'extractRawText' in mammothMod
+        ? mammothMod
+        : (mammothMod as unknown as { default: typeof mammothMod }).default;
+    const arrayBuffer = await file.arrayBuffer();
+    const result = await mammoth.extractRawText({ arrayBuffer });
+    return {
+      fileName: file.name,
+      mimeType: 'text/plain',
+      base64Data: '',
+      textContent: combineText(result.value || '', 'ملف Word'),
+    };
+  }
+
+  // Extract Excel/CSV text client-side
+  if (
+    ['.xlsx', '.xls', '.csv'].includes(ext) ||
+    mime.includes('spreadsheet') ||
+    mime.includes('excel') ||
+    mime === 'text/csv'
+  ) {
+    const XLSX = await import('xlsx');
+    const arrayBuffer = await file.arrayBuffer();
+    const wb = XLSX.read(arrayBuffer, { type: 'array' });
+    const sheetsText = wb.SheetNames.map(
+      (name) => `--- ورقة: ${name} ---\n${XLSX.utils.sheet_to_csv(wb.Sheets[name])}`
+    ).join('\n\n');
+    return {
+      fileName: file.name,
+      mimeType: 'text/plain',
+      base64Data: '',
+      textContent: combineText(sheetsText, 'ملف الجداول'),
+    };
+  }
+
+  // Read plain text files client-side
+  if (
+    mime.startsWith('text/') ||
+    ['.txt', '.md', '.json', '.html', '.htm', '.rtf'].includes(ext)
+  ) {
+    const decoded = await file.text();
+    return {
+      fileName: file.name,
+      mimeType: 'text/plain',
+      base64Data: '',
+      textContent: combineText(decoded, 'الملف النصي'),
+    };
+  }
+
+  // Compress camera/high-res images client-side before base64 encoding
+  if (
+    mime.startsWith('image/') ||
+    ['.png', '.jpg', '.jpeg', '.webp', '.heic', '.heif'].includes(ext)
+  ) {
+    const compressed = await compressImageForUpload(file);
+    return {
+      fileName: compressed.fileName,
+      mimeType: compressed.mimeType,
+      base64Data: compressed.base64Data,
+      textContent: baseText.slice(0, MAX_EXTRACTED_TEXT_CHARS),
+    };
+  }
+
+  // PDF or other supported binary document
+  const rawBase64 = await fileToBase64(file);
+  return {
+    fileName: file.name,
+    mimeType: file.type || 'application/pdf',
+    base64Data: rawBase64,
+    textContent: baseText.slice(0, MAX_EXTRACTED_TEXT_CHARS),
+  };
 }
 
 function typeLabel(t: QuestionType): string {
@@ -108,12 +295,39 @@ export function AiQuestionExtractor({
 
     setExtracting(true);
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 50_000);
+    const timeoutId = setTimeout(() => controller.abort(), 62_000);
     try {
       const idToken = await currentUser.getIdToken();
-      let base64Data = '';
-      if (file) {
-        base64Data = await fileToBase64(file);
+      const prepared = file
+        ? await prepareFilePayload(file, textContent)
+        : {
+            fileName: 'notes.txt',
+            mimeType: 'text/plain',
+            base64Data: '',
+            textContent: textContent.trim().slice(0, MAX_EXTRACTED_TEXT_CHARS),
+          };
+
+      const payloadJson = JSON.stringify({
+        fileName: prepared.fileName,
+        mimeType: prepared.mimeType,
+        base64Data: prepared.base64Data,
+        textContent: prepared.textContent,
+        subject: subject.trim() || 'عام',
+        defaultPoints,
+        maxQuestions,
+        extraInstructions: extraInstructions.trim(),
+      });
+
+      const payloadBytes = new Blob([payloadJson]).size;
+      if (payloadBytes > MAX_JSON_PAYLOAD_BYTES) {
+        const isPdf =
+          prepared.mimeType === 'application/pdf' ||
+          getFileExtension(prepared.fileName) === '.pdf';
+        throw new Error(
+          isPdf
+            ? 'حجم ملف PDF كبير على خادم التفريغ (يفضل أقل من 2.8 ميجابايت). يرجى ضغط الملف أو تقسيمه لصفحات أقل، أو تصوير الصفحات كصور وسيتم ضغطها تلقائياً.'
+            : 'حجم الملف بعد التجهيز كبير جداً على الخادم. يرجى ضغط الملف أو تقسيمه أو نسخ النص ولصقه مباشرة.'
+        );
       }
 
       const endpoint = await resolveApiUrl('/api/ai/extract-questions');
@@ -124,16 +338,7 @@ export function AiQuestionExtractor({
           Authorization: `Bearer ${idToken}`,
         },
         signal: controller.signal,
-        body: JSON.stringify({
-          fileName: file?.name || 'notes.txt',
-          mimeType: file?.type || '',
-          base64Data,
-          textContent: textContent.trim(),
-          subject: subject.trim() || 'عام',
-          defaultPoints,
-          maxQuestions,
-          extraInstructions: extraInstructions.trim(),
-        }),
+        body: payloadJson,
       });
 
       const contentType = res.headers.get('content-type') || '';
@@ -188,7 +393,11 @@ export function AiQuestionExtractor({
       if (err instanceof DOMException && err.name === 'AbortError') {
         setError('انتهت مهلة معالجة الملف. جرّب تقليل عدد الصفحات أو رفع صورة أوضح.');
       } else if (err instanceof TypeError) {
-        setError(describeNetworkApiError('خادم تفريغ الأسئلة'));
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          setError('يبدو أنك غير متصل بالإنترنت. تحقق من الشبكة ثم أعد المحاولة.');
+        } else {
+          setError(describeNetworkApiError('خادم تفريغ الأسئلة'));
+        }
       } else {
         setError(err instanceof Error ? err.message : 'حدث خطأ أثناء معالجة الملف.');
       }
@@ -292,7 +501,7 @@ export function AiQuestionExtractor({
                       اختر ملف المذكرة أو اسحبه هنا
                     </p>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      الصيغ المدعومة: PDF · PNG / JPG / WEBP / HEIC · Word (.docx) · Excel (.xlsx/.xls/.csv) · TXT / MD
+                      الصيغ المدعومة: PDF (يفضل أقل من 2.8 MB) · صور (تُضغط تلقائياً) · Word (.docx) · Excel (.xlsx/.xls/.csv) · TXT / MD
                     </p>
                   </div>
                 )}

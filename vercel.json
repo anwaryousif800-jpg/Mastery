@@ -19,6 +19,9 @@
     }
   ],
   "functions": {
+    "api/ai/extract-questions.ts": {
+      "maxDuration": 60
+    },
     "api/ai/lesson-generate.ts": {
       "maxDuration": 60
     },
