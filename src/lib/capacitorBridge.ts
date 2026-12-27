@@ -34,6 +34,16 @@ interface ItqanPrefsNativePlugin {
     openAfterSave?: boolean;
   }): Promise<{ saved: boolean; filename: string; location: string; uri: string }>;
   setOrientation(options: { mode: 'landscape' | 'portrait' | 'auto' }): Promise<void>;
+  setExamCallMonitor(options: { active: boolean; appUsesMic?: boolean }): Promise<void>;
+  getCallState(options?: { consumeLatch?: boolean }): Promise<{
+    inCall?: boolean;
+    inCommunication?: boolean;
+    inRingtone?: boolean;
+    ownMicSilenced?: boolean;
+    wasCallDetected?: boolean;
+    callKind?: 'voip' | 'cellular' | 'ringing' | '';
+    androidMode?: number;
+  }>;
 }
 
 const ItqanPrefs = registerPlugin<ItqanPrefsNativePlugin>('ItqanPrefs');
@@ -497,6 +507,49 @@ export async function setNativeScreenOrientation(
     return true;
   } catch {
     return false;
+  }
+}
+
+export interface NativeCallState {
+  inCall: boolean;
+  inCommunication: boolean;
+  inRingtone: boolean;
+  ownMicSilenced: boolean;
+  wasCallDetected: boolean;
+  callKind: 'voip' | 'cellular' | 'ringing' | '';
+  androidMode: number;
+}
+
+export async function setNativeExamCallMonitor(
+  active: boolean,
+  appUsesMic = false
+): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    await ItqanPrefs.setExamCallMonitor({ active, appUsesMic });
+  } catch {
+    // Ignore on older APKs without native call monitor support
+  }
+}
+
+export async function getNativeCallState(consumeLatch = false): Promise<NativeCallState | null> {
+  if (!Capacitor.isNativePlatform()) return null;
+  try {
+    const res = await ItqanPrefs.getCallState({ consumeLatch });
+    const rawKind = res?.callKind;
+    const callKind: NativeCallState['callKind'] =
+      rawKind === 'voip' || rawKind === 'cellular' || rawKind === 'ringing' ? rawKind : '';
+    return {
+      inCall: Boolean(res?.inCall),
+      inCommunication: Boolean(res?.inCommunication),
+      inRingtone: Boolean(res?.inRingtone),
+      ownMicSilenced: Boolean(res?.ownMicSilenced),
+      wasCallDetected: Boolean(res?.wasCallDetected),
+      callKind,
+      androidMode: typeof res?.androidMode === 'number' ? res.androidMode : 0,
+    };
+  } catch {
+    return null;
   }
 }
 

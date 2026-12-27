@@ -4,6 +4,7 @@ export type ProctorEventType =
   | 'app_background'
   | 'app_exit_return'
   | 'multi_tab'
+  | 'active_call'
   | 'resize'
   | 'screenshot_shortcut'
   | 'devtools_shortcut';
@@ -14,9 +15,12 @@ export type ProctorClassification =
   | 'excuse_network'
   | 'excuse_battery'
   | 'excuse_call'
+  | 'active_call'
   | 'intentional_exit'
   | 'multi_tab'
   | 'security_violation';
+
+export type ProctorCallKind = 'voip' | 'cellular' | 'ringing' | 'mic_hijack' | '';
 
 export interface ProctorDeviceSignals {
   isOnline?: boolean;
@@ -29,6 +33,8 @@ export interface ProctorDeviceSignals {
   batteryChargingBefore?: boolean | null;
   batteryChargingNow?: boolean | null;
   audioInterrupted?: boolean;
+  activeCallDetected?: boolean;
+  callKind?: ProctorCallKind;
   multiTabDetected?: boolean;
   previousGraceCount?: number;
   exitCount?: number;
@@ -131,6 +137,34 @@ export function evaluateProctorPolicy(input: ProctorDecisionInput): ProctorDecis
     };
   }
 
+  // 2.5) Active VoIP (WhatsApp/Messenger/Telegram) or ongoing phone call is NEVER excused
+  const isConfirmedActiveCall =
+    input.eventType === 'active_call' ||
+    (Boolean(signals?.activeCallDetected) && signals?.callKind !== 'ringing');
+  if (isConfirmedActiveCall) {
+    const nextWarnings = currentWarnings + 1;
+    const isFinal = nextWarnings >= maxWarnings;
+    const kind = signals?.callKind || '';
+    const callLabel =
+      kind === 'voip'
+        ? 'مكالمة تطبيق (مثل واتساب أو ماسنجر)'
+        : kind === 'cellular'
+          ? 'مكالمة هاتفية نشطة'
+          : kind === 'mic_hijack'
+            ? 'استخدام الميكروفون من مكالمة أو تطبيق آخر'
+            : 'مكالمة صوتية أو مرئية نشطة';
+    return {
+      action: isFinal ? 'disqualify' : 'warn',
+      severity: 'high',
+      classification: 'active_call',
+      nextWarningsCount: nextWarnings,
+      reason: `رصد ${callLabel} أثناء الاختبار`,
+      message: isFinal
+        ? `تم إغلاق الاختبار واستبعادك بسبب إجراء أو الاستمرار في ${callLabel} (${maxWarnings}/${maxWarnings}).`
+        : `تحذير (${nextWarnings}/${maxWarnings}): تم رصد ${callLabel} أثناء الاختبار. يُرجى إنهاء المكالمة فوراً لتجنب الاستبعاد النهائي.`,
+    };
+  }
+
   // 3) Genuine low-battery shutdown / phone power loss
   if (hasBatteryIssueSignal(signals, durationMs) && graceCount < MAX_AUTO_GRACES_PER_EXAM) {
     return {
@@ -189,6 +223,7 @@ export function evaluateProctorPolicy(input: ProctorDecisionInput): ProctorDecis
     app_background: 'الخروج من التطبيق إلى تطبيق آخر أثناء الاختبار',
     app_exit_return: 'إغلاق التطبيق أو الخروج منه ثم العودة للاختبار',
     multi_tab: 'فتح تبويب ثانٍ لنفس الاختبار',
+    active_call: 'رصد مكالمة نشطة (واتساب / ماسنجر / هاتف) أثناء الاختبار',
     resize: 'تغيير حجم الشاشة أو فتح نافذة عائمة',
     screenshot_shortcut: 'محاولة أخذ لقطة شاشة',
     devtools_shortcut: 'محاولة فتح أدوات المطور',
@@ -252,6 +287,7 @@ export function appendWarningHistory(
     excuse_network: 'عذر نت',
     excuse_battery: 'عذر بطارية',
     excuse_call: 'عذر مكالمة',
+    active_call: 'مكالمة نشطة',
     intentional_exit: 'خروج متعمد',
     multi_tab: 'تبويب ثانٍ',
     security_violation: 'مخالفة أمنية',

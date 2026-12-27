@@ -20,6 +20,7 @@ const DEFAULT_ORIGINS = [
   'http://localhost',
   'capacitor://localhost',
   'http://localhost:3000',
+  'https://mastery-steel.vercel.app',
 ];
 
 const PROJECT_ID =
@@ -81,7 +82,7 @@ async function verifyFirebaseIdToken(token: string): Promise<void> {
   if (typeof payload.auth_time === 'number' && payload.auth_time > nowSec + 300) throw new Error('BAD_AUTH_TIME');
 }
 
-function isAllowedOrigin(origin: string | undefined): boolean {
+function isAllowedOrigin(origin: string | undefined, req?: ReqLike): boolean {
   if (!origin) return false;
   const envOrigins = (process.env.ALLOWED_ORIGINS || '')
     .split(',')
@@ -89,12 +90,30 @@ function isAllowedOrigin(origin: string | undefined): boolean {
     .filter(Boolean);
   const allowed = new Set([...DEFAULT_ORIGINS, ...envOrigins]);
   if (allowed.has(origin)) return true;
+  if (process.env.APP_URL) {
+    try {
+      if (origin === new URL(process.env.APP_URL).origin) return true;
+    } catch {
+      // ignore invalid APP_URL
+    }
+  }
   if (process.env.VERCEL_URL && origin === `https://${process.env.VERCEL_URL}`) return true;
   if (
     process.env.VERCEL_PROJECT_PRODUCTION_URL &&
     origin === `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
   ) {
     return true;
+  }
+  if (req) {
+    const rawHost = req.headers['x-forwarded-host'] || req.headers.host;
+    const host = (Array.isArray(rawHost) ? rawHost[0] : rawHost || '').split(',')[0].trim();
+    if (host) {
+      try {
+        if (new URL(origin).host.toLowerCase() === host.toLowerCase()) return true;
+      } catch {
+        // ignore malformed Origin
+      }
+    }
   }
   return false;
 }
@@ -137,6 +156,7 @@ type ProctorClassification =
   | 'excuse_network'
   | 'excuse_battery'
   | 'excuse_call'
+  | 'active_call'
   | 'intentional_exit'
   | 'multi_tab'
   | 'security_violation';
@@ -152,6 +172,8 @@ interface DeviceSignals {
   batteryChargingBefore?: boolean | null;
   batteryChargingNow?: boolean | null;
   audioInterrupted?: boolean;
+  activeCallDetected?: boolean;
+  callKind?: string;
   multiTabDetected?: boolean;
   previousGraceCount?: number;
   exitCount?: number;
@@ -202,6 +224,31 @@ function fallbackDecision(input: {
       message: isFinal
         ? `تم إغلاق الاختبار واستبعادك بسبب فتح أكثر من تبويب للاختبار (${maxWarnings}/${maxWarnings}).`
         : `تحذير (${next}/${maxWarnings}): تم رصد فتح تبويب ثانٍ للاختبار. يُمنع فتح الاختبار في أكثر من نافذة.`,
+    };
+  }
+
+  if (
+    input.eventType === 'active_call' ||
+    (Boolean(input.signals.activeCallDetected) && input.signals.callKind !== 'ringing')
+  ) {
+    const next = current + 1;
+    const isFinal = next >= maxWarnings;
+    const callLabel =
+      input.signals.callKind === 'voip'
+        ? 'مكالمة تطبيق (مثل واتساب أو ماسنجر)'
+        : input.signals.callKind === 'cellular'
+          ? 'مكالمة هاتفية نشطة'
+          : input.signals.callKind === 'mic_hijack'
+            ? 'استخدام الميكروفون من مكالمة أو تطبيق آخر'
+            : 'مكالمة صوتية أو مرئية نشطة';
+    return {
+      action: isFinal ? ('disqualify' as const) : ('warn' as const),
+      severity: 'high' as const,
+      classification: 'active_call' as ProctorClassification,
+      reason: `رصد ${callLabel} أثناء الاختبار`,
+      message: isFinal
+        ? `تم إغلاق الاختبار واستبعادك بسبب إجراء أو الاستمرار في ${callLabel} (${maxWarnings}/${maxWarnings}).`
+        : `تحذير (${next}/${maxWarnings}): تم رصد ${callLabel} أثناء الاختبار. يُرجى إنهاء المكالمة فوراً لتجنب الاستبعاد النهائي.`,
     };
   }
 
@@ -291,7 +338,7 @@ export default async function handler(req: ReqLike, res: ResLike) {
 
   const originHeader = req.headers.origin;
   const origin = typeof originHeader === 'string' ? originHeader : undefined;
-  if (origin && isAllowedOrigin(origin)) {
+  if (origin && isAllowedOrigin(origin, req)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
@@ -331,6 +378,7 @@ export default async function handler(req: ReqLike, res: ResLike) {
     'app_background',
     'app_exit_return',
     'multi_tab',
+    'active_call',
     'resize',
     'screenshot_shortcut',
     'devtools_shortcut',
@@ -376,6 +424,14 @@ export default async function handler(req: ReqLike, res: ResLike) {
     batteryChargingNow:
       typeof rawSignals.batteryChargingNow === 'boolean' ? rawSignals.batteryChargingNow : null,
     audioInterrupted: Boolean(rawSignals.audioInterrupted),
+    activeCallDetected: Boolean(rawSignals.activeCallDetected),
+    callKind:
+      rawSignals.callKind === 'voip' ||
+      rawSignals.callKind === 'cellular' ||
+      rawSignals.callKind === 'ringing' ||
+      rawSignals.callKind === 'mic_hijack'
+        ? rawSignals.callKind
+        : '',
     multiTabDetected: Boolean(rawSignals.multiTabDetected),
     previousGraceCount: numOrNull(rawSignals.previousGraceCount, 0, 20) ?? 0,
     exitCount: numOrNull(rawSignals.exitCount, 0, 50) ?? 1,
@@ -394,6 +450,8 @@ export default async function handler(req: ReqLike, res: ResLike) {
     eventType === 'screenshot_shortcut' ||
     eventType === 'devtools_shortcut' ||
     eventType === 'multi_tab' ||
+    eventType === 'active_call' ||
+    (signals.activeCallDetected && signals.callKind !== 'ringing') ||
     signals.multiTabDetected ||
     !process.env.GEMINI_API_KEY
   ) {

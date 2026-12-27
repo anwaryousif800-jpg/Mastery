@@ -313,6 +313,8 @@ function fallbackProctorDecision(input: {
   maxWarnings: number;
   durationAwayMs: number;
   isNativeMobile: boolean;
+  activeCallDetected?: boolean;
+  callKind?: string;
 }) {
   const maxWarnings = Math.max(1, Math.min(10, Math.round(input.maxWarnings || 3)));
   const current = Math.max(0, Math.round(input.warningsUsed || 0));
@@ -323,6 +325,7 @@ function fallbackProctorDecision(input: {
     return {
       action: isFinal ? 'disqualify' : 'warn',
       severity: 'high' as const,
+      classification: 'security_violation' as const,
       reason:
         input.eventType === 'screenshot_shortcut'
           ? 'محاولة أخذ لقطة شاشة أثناء الاختبار'
@@ -330,6 +333,31 @@ function fallbackProctorDecision(input: {
       message: isFinal
         ? `تم استبعادك بعد استنفاد عدد التحذيرات المسموح (${maxWarnings}).`
         : `تحذير أمني (${next}/${maxWarnings}): يُمنع تصوير الشاشة أو استخدام أدوات المطور.`,
+    };
+  }
+
+  if (
+    input.eventType === 'active_call' ||
+    (Boolean(input.activeCallDetected) && input.callKind !== 'ringing')
+  ) {
+    const next = current + 1;
+    const isFinal = next >= maxWarnings;
+    const callLabel =
+      input.callKind === 'voip'
+        ? 'مكالمة تطبيق (مثل واتساب أو ماسنجر)'
+        : input.callKind === 'cellular'
+          ? 'مكالمة هاتفية نشطة'
+          : input.callKind === 'mic_hijack'
+            ? 'استخدام الميكروفون من مكالمة أو تطبيق آخر'
+            : 'مكالمة صوتية أو مرئية نشطة';
+    return {
+      action: isFinal ? ('disqualify' as const) : ('warn' as const),
+      severity: 'high' as const,
+      classification: 'active_call' as const,
+      reason: `رصد ${callLabel} أثناء الاختبار`,
+      message: isFinal
+        ? `تم إغلاق الاختبار واستبعادك بسبب إجراء أو الاستمرار في ${callLabel} (${maxWarnings}/${maxWarnings}).`
+        : `تحذير (${next}/${maxWarnings}): تم رصد ${callLabel} أثناء الاختبار. يُرجى إنهاء المكالمة فوراً لتجنب الاستبعاد النهائي.`,
     };
   }
 
@@ -757,12 +785,16 @@ async function startServer() {
         isNativeMobile?: unknown;
         studentNote?: unknown;
         previousHistory?: unknown;
+        signals?: Record<string, unknown>;
       };
 
       const allowedEvents = new Set([
         'visibility_hidden',
         'window_blur',
         'app_background',
+        'app_exit_return',
+        'multi_tab',
+        'active_call',
         'resize',
         'screenshot_shortcut',
         'devtools_shortcut',
@@ -784,6 +816,15 @@ async function startServer() {
           ? Math.max(0, Math.min(600_000, Math.round(body.durationAwayMs)))
           : 0;
       const isNativeMobile = Boolean(body?.isNativeMobile);
+      const rawSignals = body?.signals && typeof body.signals === 'object' ? body.signals : {};
+      const activeCallDetected = Boolean(rawSignals.activeCallDetected);
+      const callKind =
+        rawSignals.callKind === 'voip' ||
+        rawSignals.callKind === 'cellular' ||
+        rawSignals.callKind === 'ringing' ||
+        rawSignals.callKind === 'mic_hijack'
+          ? rawSignals.callKind
+          : '';
       const studentNote =
         typeof body?.studentNote === 'string' ? body.studentNote.trim().slice(0, 300) : '';
       const previousHistory =
@@ -797,12 +838,17 @@ async function startServer() {
         maxWarnings,
         durationAwayMs,
         isNativeMobile,
+        activeCallDetected,
+        callKind,
       });
 
-      // Deterministic guard: screenshot/devtools shortcuts or exhausted warnings always enforce policy
+      // Deterministic guard: screenshot/devtools/active_call/multi_tab or exhausted warnings always enforce policy
       if (
         eventType === 'screenshot_shortcut' ||
         eventType === 'devtools_shortcut' ||
+        eventType === 'multi_tab' ||
+        eventType === 'active_call' ||
+        (activeCallDetected && callKind !== 'ringing') ||
         warningsUsed + 1 > maxWarnings
       ) {
         res.json(fallback);
