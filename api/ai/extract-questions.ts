@@ -23,6 +23,7 @@ const DEFAULT_ORIGINS = [
   'http://localhost',
   'capacitor://localhost',
   'http://localhost:3000',
+  'https://mastery-steel.vercel.app',
 ];
 
 const PROJECT_ID =
@@ -90,7 +91,7 @@ async function verifyFirebaseIdToken(token: string): Promise<DecodedFirebaseToke
   return payload;
 }
 
-function isAllowedOrigin(origin: string | undefined): boolean {
+function isAllowedOrigin(origin: string | undefined, req?: ReqLike): boolean {
   if (!origin) return false;
   const envOrigins = (process.env.ALLOWED_ORIGINS || '')
     .split(',')
@@ -98,12 +99,31 @@ function isAllowedOrigin(origin: string | undefined): boolean {
     .filter(Boolean);
   const allowed = new Set([...DEFAULT_ORIGINS, ...envOrigins]);
   if (allowed.has(origin)) return true;
+  if (process.env.APP_URL) {
+    try {
+      if (origin === new URL(process.env.APP_URL).origin) return true;
+    } catch {
+      // ignore invalid APP_URL
+    }
+  }
   if (process.env.VERCEL_URL && origin === `https://${process.env.VERCEL_URL}`) return true;
   if (
     process.env.VERCEL_PROJECT_PRODUCTION_URL &&
     origin === `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
   ) {
     return true;
+  }
+  // Allow exact same-origin requests (e.g. preview domains, custom domains)
+  if (req) {
+    const rawHost = req.headers['x-forwarded-host'] || req.headers.host;
+    const host = (Array.isArray(rawHost) ? rawHost[0] : rawHost || '').split(',')[0].trim();
+    if (host) {
+      try {
+        if (new URL(origin).host.toLowerCase() === host.toLowerCase()) return true;
+      } catch {
+        // ignore malformed Origin
+      }
+    }
   }
   return false;
 }
@@ -148,7 +168,7 @@ export default async function handler(req: ReqLike, res: ResLike) {
 
   const originHeader = req.headers.origin;
   const origin = typeof originHeader === 'string' ? originHeader : undefined;
-  if (origin && isAllowedOrigin(origin)) {
+  if (origin && isAllowedOrigin(origin, req)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
@@ -238,8 +258,11 @@ export default async function handler(req: ReqLike, res: ResLike) {
 
     if (base64Data) {
       const buffer = Buffer.from(base64Data, 'base64');
-      if (buffer.byteLength > 20 * 1024 * 1024) {
-        return res.status(413).json({ error: 'حجم الملف كبير جداً. الحد الأقصى المسموح 20 ميجابايت.' });
+      if (buffer.byteLength > 4 * 1024 * 1024) {
+        return res.status(413).json({
+          error:
+            'حجم الملف كبير على خادم التفريغ. يرجى ضغط ملف PDF (يفضل أقل من 2.8 ميجابايت) أو تقسيمه أو رفع صور الصفحات.',
+        });
       }
       if (mimeType === 'application/pdf' || ext === '.pdf') {
         blocks.push({ type: 'document', mime_type: 'application/pdf', data: base64Data });
@@ -404,7 +427,18 @@ ${extraInstructions ? `تعليمات إضافية من المعلم: ${extraIns
       return res.status(502).json({ error: 'تعذر تحليل مخرجات الذكاء الاصطناعي. حاول بملف أوضح.' });
     }
 
-    const parsed = JSON.parse(rawJson) as { questions?: Array<Record<string, unknown>> };
+    const cleanedJson = rawJson
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+    let parsed: { questions?: Array<Record<string, unknown>> };
+    try {
+      parsed = JSON.parse(cleanedJson) as { questions?: Array<Record<string, unknown>> };
+    } catch {
+      return res
+        .status(502)
+        .json({ error: 'تعذر تحليل مخرجات الذكاء الاصطناعي. حاول بملف أوضح أو صفحات أقل.' });
+    }
     const normalized = (Array.isArray(parsed.questions) ? parsed.questions : [])
       .slice(0, maxQuestions)
       .map((q) => {
