@@ -6,12 +6,17 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
+import android.media.AudioAttributes;
+import android.media.AudioManager;
+import android.media.AudioPlaybackConfiguration;
+import android.media.AudioRecordingConfiguration;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.widget.Toast;
+import java.util.List;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.JSArray;
@@ -30,6 +35,106 @@ import java.util.Set;
 
 @CapacitorPlugin(name = "ItqanPrefs")
 public class ItqanPrefsPlugin extends Plugin {
+    private static volatile boolean callMonitorActive = false;
+    private static volatile boolean callMonitorAppUsesMic = false;
+    private static volatile boolean latchedCallDetected = false;
+    private static volatile String latchedCallKind = "";
+    private static volatile Object modeChangedListener = null;
+
+    private static final class CallModeWatcherApi31 {
+        static Object register(final Context ctx, final Runnable onCallDetected) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null;
+            AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return null;
+            final AudioManager.OnModeChangedListener listener = mode -> {
+                if (!callMonitorActive) return;
+                if (mode == AudioManager.MODE_IN_CALL) {
+                    latchedCallDetected = true;
+                    latchedCallKind = "cellular";
+                    if (onCallDetected != null) onCallDetected.run();
+                } else if (mode == AudioManager.MODE_IN_COMMUNICATION && !callMonitorAppUsesMic) {
+                    latchedCallDetected = true;
+                    latchedCallKind = "voip";
+                    if (onCallDetected != null) onCallDetected.run();
+                } else if (mode == AudioManager.MODE_IN_COMMUNICATION && isOwnMicSilenced(ctx)) {
+                    latchedCallDetected = true;
+                    latchedCallKind = "voip";
+                    if (onCallDetected != null) onCallDetected.run();
+                }
+            };
+            am.addOnModeChangedListener(ctx.getMainExecutor(), listener);
+            return listener;
+        }
+
+        static void unregister(final Context ctx, final Object listenerObj) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || listenerObj == null) return;
+            AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return;
+            am.removeOnModeChangedListener((AudioManager.OnModeChangedListener) listenerObj);
+        }
+    }
+
+    private static boolean isOwnMicSilenced(Context ctx) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false;
+        try {
+            AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return false;
+            List<AudioRecordingConfiguration> configs = am.getActiveRecordingConfigurations();
+            if (configs == null) return false;
+            for (AudioRecordingConfiguration cfg : configs) {
+                if (cfg != null && cfg.isClientSilenced()) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+            // Ignore on restricted ROMs
+        }
+        return false;
+    }
+
+    private static boolean hasVoiceCommPlayback(Context ctx) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false;
+        try {
+            AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return false;
+            List<AudioPlaybackConfiguration> configs = am.getActivePlaybackConfigurations();
+            if (configs == null) return false;
+            for (AudioPlaybackConfiguration cfg : configs) {
+                if (cfg == null) continue;
+                AudioAttributes attrs = cfg.getAudioAttributes();
+                if (attrs == null) continue;
+                int usage = attrs.getUsage();
+                if (usage == AudioAttributes.USAGE_VOICE_COMMUNICATION
+                    || usage == AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+            // Ignore on restricted ROMs
+        }
+        return false;
+    }
+
+    public static void snapshotCallState(Context ctx) {
+        if (!callMonitorActive || ctx == null) return;
+        try {
+            AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return;
+            int mode = am.getMode();
+            boolean micSilenced = isOwnMicSilenced(ctx);
+            boolean voipPlayback = !callMonitorAppUsesMic && hasVoiceCommPlayback(ctx);
+            if (mode == AudioManager.MODE_IN_CALL) {
+                latchedCallDetected = true;
+                latchedCallKind = "cellular";
+            } else if ((mode == AudioManager.MODE_IN_COMMUNICATION && (!callMonitorAppUsesMic || micSilenced)) || voipPlayback) {
+                latchedCallDetected = true;
+                latchedCallKind = "voip";
+            }
+        } catch (Throwable ignored) {
+            // Ignore audio inspection errors
+        }
+    }
+
     @PluginMethod
     public void ensureServiceRunning(PluginCall call) {
         startNotificationService(false);
@@ -462,6 +567,111 @@ public class ItqanPrefsPlugin extends Plugin {
             }
             call.resolve();
         });
+    }
+
+    @PluginMethod
+    public void setExamCallMonitor(PluginCall call) {
+        final boolean active = Boolean.TRUE.equals(call.getBoolean("active", false));
+        final boolean appUsesMic = Boolean.TRUE.equals(call.getBoolean("appUsesMic", false));
+        callMonitorActive = active;
+        callMonitorAppUsesMic = appUsesMic;
+        if (!active) {
+            latchedCallDetected = false;
+            latchedCallKind = "";
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && modeChangedListener != null) {
+                    CallModeWatcherApi31.unregister(getContext(), modeChangedListener);
+                    modeChangedListener = null;
+                }
+            } catch (Throwable ignored) {}
+            call.resolve();
+            return;
+        }
+        latchedCallDetected = false;
+        latchedCallKind = "";
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (modeChangedListener != null) {
+                    CallModeWatcherApi31.unregister(getContext(), modeChangedListener);
+                    modeChangedListener = null;
+                }
+                modeChangedListener = CallModeWatcherApi31.register(getContext(), () -> {
+                    if (getActivity() == null) return;
+                    getActivity().runOnUiThread(() -> {
+                        try {
+                            if (getBridge() != null && getBridge().getWebView() != null) {
+                                final String kind = latchedCallKind == null ? "voip" : latchedCallKind;
+                                getBridge().getWebView().evaluateJavascript(
+                                    "window.dispatchEvent(new CustomEvent('itqan-call-detected',{detail:{callKind:'" + kind + "'}}));",
+                                    null
+                                );
+                            }
+                        } catch (Throwable ignored) {}
+                    });
+                });
+            }
+        } catch (Throwable ignored) {}
+        snapshotCallState(getContext());
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void getCallState(PluginCall call) {
+        final boolean consumeLatch = Boolean.TRUE.equals(call.getBoolean("consumeLatch", false));
+        Context ctx = getContext();
+        int mode = AudioManager.MODE_NORMAL;
+        boolean inCall = false;
+        boolean inCommunication = false;
+        boolean inRingtone = false;
+        boolean ownMicSilenced = false;
+        boolean voipPlayback = false;
+        try {
+            AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+            if (am != null) {
+                mode = am.getMode();
+            }
+            ownMicSilenced = isOwnMicSilenced(ctx);
+            voipPlayback = !callMonitorAppUsesMic && hasVoiceCommPlayback(ctx);
+            inCall = (mode == AudioManager.MODE_IN_CALL);
+            inRingtone = (mode == AudioManager.MODE_RINGTONE);
+            inCommunication = (mode == AudioManager.MODE_IN_COMMUNICATION && (!callMonitorAppUsesMic || ownMicSilenced)) || voipPlayback;
+            if (callMonitorActive) {
+                if (inCall) {
+                    latchedCallDetected = true;
+                    latchedCallKind = "cellular";
+                } else if (inCommunication || ownMicSilenced) {
+                    latchedCallDetected = true;
+                    latchedCallKind = "voip";
+                }
+            }
+        } catch (Throwable ignored) {}
+
+        boolean wasDetected = latchedCallDetected;
+        String callKind = "";
+        if (inCall) {
+            callKind = "cellular";
+        } else if (inCommunication || ownMicSilenced) {
+            callKind = "voip";
+        } else if (wasDetected && latchedCallKind != null && !latchedCallKind.isEmpty()) {
+            callKind = latchedCallKind;
+        } else if (inRingtone) {
+            callKind = "ringing";
+        }
+
+        if (consumeLatch && wasDetected) {
+            latchedCallDetected = false;
+            latchedCallKind = "";
+        }
+
+        JSObject result = new JSObject();
+        result.put("inCall", inCall);
+        result.put("inCommunication", inCommunication);
+        result.put("inRingtone", inRingtone);
+        result.put("ownMicSilenced", ownMicSilenced);
+        result.put("wasCallDetected", wasDetected);
+        result.put("callKind", callKind);
+        result.put("androidMode", mode);
+        call.resolve(result);
     }
 
     private void startNotificationService(boolean checkNow) {

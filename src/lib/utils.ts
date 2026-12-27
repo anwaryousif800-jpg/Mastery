@@ -40,20 +40,38 @@ export const formatDurationArabic = (durationMinutes: number): string => {
 
 
 /**
- * Shuffles an array using a seed for consistency
+ * FNV-1a 32-bit hash to turn any string seed into a well-distributed 32-bit integer
+ */
+function hashSeed(seed: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return h >>> 0;
+}
+
+/**
+ * Mulberry32 PRNG for uniform, uncorrelated pseudo-random numbers from a 32-bit seed
+ */
+function createMulberry32(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Shuffles an array deterministically using a strong hash + PRNG seed.
+ * Equal-sum or sequential student codes (e.g. "ST-12" vs "ST-21", "101" vs "102")
+ * produce completely independent orders while staying stable for the same seed.
  */
 export function seededShuffle<T>(array: T[], seed: string): T[] {
   const shuffled = [...array];
-  let seedNum = 0;
-  for (let i = 0; i < seed.length; i++) {
-    seedNum += seed.charCodeAt(i);
-  }
-
-  const random = () => {
-    const x = Math.sin(seedNum++) * 10000;
-    return x - Math.floor(x);
-  };
-
+  const random = createMulberry32(hashSeed(String(seed || 'itqan_default_seed')));
   for (let i = shuffled.length - 1; i > 0; i--) {
     const j = Math.floor(random() * (i + 1));
     [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];

@@ -23,7 +23,9 @@ import {
   recordSubmissionWarning,
 } from '../lib/firestoreService';
 import {
+  getNativeCallState,
   isNativeMobileApp,
+  setNativeExamCallMonitor,
   subscribeNativeAppBackground,
   subscribeNativeAppForeground,
 } from '../lib/capacitorBridge';
@@ -31,6 +33,7 @@ import {
   appendWarningHistory,
   computeStaggeredEntryDelay,
   evaluateProctorPolicy,
+  ProctorCallKind,
   ProctorClassification,
   ProctorDeviceSignals,
   ProctorEventType,
@@ -187,6 +190,12 @@ export function ExamRoom() {
   const batteryLevelBeforeExitRef = useRef<number | null>(null);
   const batteryChargingBeforeExitRef = useRef<boolean | null>(null);
   const audioInterruptedRef = useRef(false);
+  const activeCallDetectedRef = useRef(false);
+  const activeCallKindRef = useRef<ProctorCallKind>('');
+  const lastCallWarnAtRef = useRef(0);
+  const callPollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const micHijackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const questionSeedRef = useRef('');
   const tabIdRef = useRef(`tab_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`);
   const pendingExitEvalRef = useRef<{
     eventType: ProctorEventType;
@@ -280,6 +289,8 @@ export function ExamRoom() {
       batteryChargingBefore: batteryChargingBeforeExitRef.current ?? batteryChargingRef.current,
       batteryChargingNow: batteryChargingRef.current,
       audioInterrupted: audioInterruptedRef.current,
+      activeCallDetected: activeCallDetectedRef.current,
+      callKind: activeCallKindRef.current,
       previousGraceCount: graceCountRef.current,
       exitCount: exitCountRef.current,
       ...extra,
@@ -517,23 +528,34 @@ export function ExamRoom() {
 
       let finalQuestions = normalized;
       if (quizData.isRandomized) {
-        finalQuestions = seededShuffle(normalized, studentProfile.code + quizId).map((q) => {
+        const studentKey = [studentProfile.uid || '', studentProfile.code || '']
+          .filter(Boolean)
+          .join(':');
+        const attemptSeed =
+          latestSub && latestSub.status === 'in_progress'
+            ? latestSub.id
+            : `attempt_${completedCount + 1}`;
+        const quizSeed = `${studentKey}:${quizId}:${attemptSeed}`;
+        questionSeedRef.current = quizSeed;
+        finalQuestions = seededShuffle(normalized, quizSeed).map((q) => {
           if ((q.questionType === 'multiple_choice' || q.questionType === 'ordering') && Array.isArray(q.options)) {
             return {
               ...q,
-              options: seededShuffle(q.options, studentProfile.code + q.id),
+              options: seededShuffle(q.options, `${quizSeed}:opt:${q.id}`),
             };
           }
           if (q.questionType === 'matching' && q.options && !Array.isArray(q.options) && Array.isArray(q.options.pairs)) {
             return {
               ...q,
               options: {
-                pairs: seededShuffle(q.options.pairs, studentProfile.code + q.id),
+                pairs: seededShuffle(q.options.pairs, `${quizSeed}:pair:${q.id}`),
               },
             };
           }
           return q;
         });
+      } else {
+        questionSeedRef.current = `${studentProfile.uid || studentProfile.code || 'seed'}:${quizId}`;
       }
 
       setQuiz(quizData);
@@ -617,6 +639,10 @@ export function ExamRoom() {
       clearInterval(snapshotIntervalRef.current);
       snapshotIntervalRef.current = null;
     }
+    if (micHijackTimerRef.current) {
+      clearTimeout(micHijackTimerRef.current);
+      micHijackTimerRef.current = null;
+    }
     if (audioCtxRef.current) {
       audioCtxRef.current.onstatechange = null;
       audioCtxRef.current.close().catch(() => {});
@@ -658,6 +684,7 @@ export function ExamRoom() {
         if ((ctx.state as string) === 'interrupted') {
           audioInterruptedRef.current = true;
           persistGuardState({ audioInterrupted: true });
+          scheduleMicHijackCheck();
         }
       };
       if (ctx.state === 'suspended') {
@@ -704,6 +731,63 @@ export function ExamRoom() {
     }
   }
 
+  function clearMicHijackCheck() {
+    if (micHijackTimerRef.current) {
+      clearTimeout(micHijackTimerRef.current);
+      micHijackTimerRef.current = null;
+    }
+  }
+
+  function scheduleMicHijackCheck() {
+    if (!isExamLockEnabled(quizRef.current)) return;
+    if (isSubmittedRef.current || isDisqualifiedRef.current) return;
+    if (micHijackTimerRef.current) return;
+    micHijackTimerRef.current = setTimeout(async () => {
+      micHijackTimerRef.current = null;
+      if (isSubmittedRef.current || isDisqualifiedRef.current) return;
+      if (!isExamLockEnabled(quizRef.current)) return;
+      const nativeState = await getNativeCallState(true);
+      if (
+        nativeState &&
+        (nativeState.inCall ||
+          nativeState.inCommunication ||
+          nativeState.ownMicSilenced ||
+          (nativeState.wasCallDetected && nativeState.callKind !== 'ringing'))
+      ) {
+        triggerActiveCallViolation(nativeState.callKind || 'voip');
+        return;
+      }
+      const stream = mediaStreamRef.current;
+      const tracks = stream ? stream.getAudioTracks() : [];
+      const stillInterrupted =
+        tracks.length === 0 ||
+        tracks.every((t) => t.muted || t.readyState === 'ended') ||
+        (audioCtxRef.current && (audioCtxRef.current.state as string) === 'interrupted');
+      if (stillInterrupted) {
+        triggerActiveCallViolation('mic_hijack');
+      }
+    }, 3_500);
+  }
+
+  function triggerActiveCallViolation(callKind: ProctorCallKind) {
+    if (!isExamLockEnabled(quizRef.current)) return;
+    if (isSubmittedRef.current || isDisqualifiedRef.current) return;
+    const now = Date.now();
+    // Throttle repeated warnings for the same ongoing call while still escalating every ~20s
+    if (now - lastCallWarnAtRef.current < 20_000) return;
+    lastCallWarnAtRef.current = now;
+    activeCallDetectedRef.current = true;
+    activeCallKindRef.current = callKind || 'voip';
+    const signals = collectDeviceSignals({
+      activeCallDetected: true,
+      callKind: callKind || 'voip',
+      audioInterrupted: true,
+    });
+    activeCallDetectedRef.current = false;
+    activeCallKindRef.current = '';
+    void processProctorEvent('active_call', 0, signals, true);
+  }
+
   function attachStreamLifecycleListeners(stream: MediaStream) {
     stream.getVideoTracks().forEach((track) => {
       track.onended = () => {
@@ -717,12 +801,17 @@ export function ExamRoom() {
         if (!isSubmittedRef.current && !isDisqualifiedRef.current) {
           audioInterruptedRef.current = true;
           persistGuardState({ audioInterrupted: true });
+          scheduleMicHijackCheck();
         }
+      };
+      track.onunmute = () => {
+        clearMicHijackCheck();
       };
       track.onended = () => {
         if (!isSubmittedRef.current && !isDisqualifiedRef.current) {
           audioInterruptedRef.current = true;
           persistGuardState({ audioInterrupted: true });
+          scheduleMicHijackCheck();
           void recoverMediaStream();
         }
       };
@@ -1141,6 +1230,40 @@ export function ExamRoom() {
         })
       : () => {};
 
+    // Native Android zero-permission VoIP / cellular call monitor (catches WhatsApp/Messenger even in background/floating bubble)
+    const handleNativeCallDetected = (ev: Event) => {
+      if (!lockActive || isSubmittedRef.current || isDisqualifiedRef.current) return;
+      const detail = (ev as CustomEvent<{ callKind?: string }>).detail;
+      const rawKind = detail?.callKind;
+      const callKind: ProctorCallKind =
+        rawKind === 'cellular' || rawKind === 'voip' || rawKind === 'ringing' ? rawKind : 'voip';
+      if (callKind === 'ringing') return;
+      triggerActiveCallViolation(callKind);
+    };
+    if (lockActive) {
+      void setNativeExamCallMonitor(true, Boolean(quiz.cameraMicProctoringEnabled));
+      window.addEventListener('itqan-call-detected', handleNativeCallDetected);
+      if (callPollIntervalRef.current) clearInterval(callPollIntervalRef.current);
+      callPollIntervalRef.current = setInterval(async () => {
+        if (isSubmittedRef.current || isDisqualifiedRef.current) return;
+        const callState = await getNativeCallState(true);
+        if (!callState) return;
+        if (
+          callState.inCall ||
+          callState.inCommunication ||
+          callState.ownMicSilenced ||
+          (callState.wasCallDetected && callState.callKind !== 'ringing')
+        ) {
+          const kind: ProctorCallKind = callState.inCall
+            ? 'cellular'
+            : callState.callKind === 'cellular'
+              ? 'cellular'
+              : 'voip';
+          triggerActiveCallViolation(kind);
+        }
+      }, 2_500);
+    }
+
     // Evaluate any persisted exit/reload detected during initExam()
     if (pendingExitEvalRef.current && lockActive) {
       const pending = pendingExitEvalRef.current;
@@ -1152,6 +1275,13 @@ export function ExamRoom() {
       cleanupAntiCheating();
       unsubscribeNativeBg();
       unsubscribeNativeFg();
+      window.removeEventListener('itqan-call-detected', handleNativeCallDetected);
+      clearMicHijackCheck();
+      if (callPollIntervalRef.current) {
+        clearInterval(callPollIntervalRef.current);
+        callPollIntervalRef.current = null;
+      }
+      void setNativeExamCallMonitor(false, false);
       if (heartbeatIntervalRef.current) {
         clearInterval(heartbeatIntervalRef.current);
         heartbeatIntervalRef.current = null;
@@ -1227,33 +1357,61 @@ export function ExamRoom() {
 
     const now = Date.now();
     const awayMs = Math.max(0, now - started);
-    if (awayMs < minDurationMs) {
-      persistGuardState({ awayStartedAt: null });
-      return;
-    }
-    // Deduplicate overlapping visibilitychange / focus / appStateChange events
-    if (now - lastEvaluatedAtRef.current < 1_500) {
-      persistGuardState({ awayStartedAt: null });
-      return;
-    }
-    exitCountRef.current += 1;
-    const finalEventType =
-      awayReasonRef.current === 'app_exit_return' || awayReasonRef.current === 'app_background'
-        ? awayReasonRef.current
-        : eventType;
-    const signals = collectDeviceSignals({ exitCount: exitCountRef.current });
-    persistGuardState({
-      awayStartedAt: null,
-      exitCount: exitCountRef.current,
-    });
-    // Reset transient per-exit flags after snapshotting
-    offlineBeforeExitRef.current = false;
-    wasOfflineDuringAwayRef.current = false;
-    audioInterruptedRef.current = false;
-    batteryLevelBeforeExitRef.current = null;
-    batteryChargingBeforeExitRef.current = null;
+    const savedReason = awayReasonRef.current;
+    void (async () => {
+      const callState = await getNativeCallState(true);
+      const hasActiveCall = Boolean(
+        callState &&
+          (callState.inCall ||
+            callState.inCommunication ||
+            callState.ownMicSilenced ||
+            (callState.wasCallDetected && callState.callKind !== 'ringing'))
+      );
 
-    void processProctorEvent(finalEventType, awayMs, signals, true);
+      // Never ignore a short exit (< 900ms) if the student switched to answer a WhatsApp/Messenger/cellular call
+      if (!hasActiveCall && awayMs < minDurationMs) {
+        persistGuardState({ awayStartedAt: null });
+        return;
+      }
+      // Deduplicate overlapping visibilitychange / focus / appStateChange events (except new active calls)
+      if (!hasActiveCall && Date.now() - lastEvaluatedAtRef.current < 1_500) {
+        persistGuardState({ awayStartedAt: null });
+        return;
+      }
+      exitCountRef.current += 1;
+      const detectedCallKind: ProctorCallKind = hasActiveCall
+        ? callState?.inCall || callState?.callKind === 'cellular'
+          ? 'cellular'
+          : 'voip'
+        : '';
+      const finalEventType: ProctorEventType = hasActiveCall
+        ? 'active_call'
+        : savedReason === 'app_exit_return' || savedReason === 'app_background'
+          ? savedReason
+          : eventType;
+      const signals = collectDeviceSignals({
+        exitCount: exitCountRef.current,
+        activeCallDetected: hasActiveCall,
+        callKind: detectedCallKind,
+      });
+      persistGuardState({
+        awayStartedAt: null,
+        exitCount: exitCountRef.current,
+      });
+      // Reset transient per-exit flags after snapshotting
+      offlineBeforeExitRef.current = false;
+      wasOfflineDuringAwayRef.current = false;
+      audioInterruptedRef.current = false;
+      activeCallDetectedRef.current = false;
+      activeCallKindRef.current = '';
+      batteryLevelBeforeExitRef.current = null;
+      batteryChargingBeforeExitRef.current = null;
+      if (hasActiveCall) {
+        lastCallWarnAtRef.current = Date.now();
+      }
+
+      void processProctorEvent(finalEventType, awayMs, signals, true);
+    })();
   }
 
   const preventDefaultHandler = (e: Event) => e.preventDefault();
@@ -1521,6 +1679,12 @@ export function ExamRoom() {
     const subId = submissionIdRef.current;
     clearPersistedGuard();
     stopMediaProctoring();
+    clearMicHijackCheck();
+    if (callPollIntervalRef.current) {
+      clearInterval(callPollIntervalRef.current);
+      callPollIntervalRef.current = null;
+    }
+    void setNativeExamCallMonitor(false, false);
     if (subId && quizId) {
       removeChannelSessionItem(`active_sub_${quizId}`);
       await disqualifySubmission(subId, reason, count, history);
@@ -2025,7 +2189,7 @@ export function ExamRoom() {
                         (!Array.isArray(currentQuestion.options) && currentQuestion.options?.pairs) || [];
                       const rightOptions = seededShuffle(
                         allPairs.map((p) => p.right),
-                        (studentProfile?.code || 'seed') + currentQuestion.id
+                        `${questionSeedRef.current || studentProfile?.uid || studentProfile?.code || 'seed'}:right:${currentQuestion.id}`
                       );
                       return (
                         <div
@@ -2144,7 +2308,8 @@ export function ExamRoom() {
                 warningModal.action === 'allow_call_grace'
                   ? 'bg-sky-500/15 border-sky-500/30 text-sky-500'
                   : warningModal.classification === 'multi_tab' ||
-                      warningModal.classification === 'security_violation'
+                      warningModal.classification === 'security_violation' ||
+                      warningModal.classification === 'active_call'
                     ? 'bg-red-500/15 border-red-500/30 text-red-500'
                     : 'bg-amber-500/15 border-amber-500/30 text-amber-500'
               }`}
@@ -2153,7 +2318,7 @@ export function ExamRoom() {
                 <WifiOff className="w-8 h-8" />
               ) : warningModal.classification === 'excuse_battery' ? (
                 <BatteryWarning className="w-8 h-8" />
-              ) : warningModal.action === 'allow_call_grace' ? (
+              ) : warningModal.action === 'allow_call_grace' || warningModal.classification === 'active_call' ? (
                 <PhoneIncoming className="w-8 h-8" />
               ) : (
                 <AlertTriangle className="w-8 h-8" />
@@ -2167,11 +2332,13 @@ export function ExamRoom() {
                     ? 'عذر تقني: انخفاض/نفاد البطارية'
                     : warningModal.action === 'allow_call_grace'
                       ? 'ملاحظة: مكالمة واردة عارضة'
-                      : warningModal.classification === 'multi_tab'
-                        ? `تحذير: فتح تبويب ثانٍ (${warningModal.warningsUsed}/${warningModal.maxWarnings})`
-                        : warningModal.classification === 'security_violation'
-                          ? `تحذير أمني (${warningModal.warningsUsed}/${warningModal.maxWarnings})`
-                          : `تحذير مراقبة (${warningModal.warningsUsed}/${warningModal.maxWarnings})`}
+                      : warningModal.classification === 'active_call'
+                        ? `تحذير: مكالمة نشطة (${warningModal.warningsUsed}/${warningModal.maxWarnings})`
+                        : warningModal.classification === 'multi_tab'
+                          ? `تحذير: فتح تبويب ثانٍ (${warningModal.warningsUsed}/${warningModal.maxWarnings})`
+                          : warningModal.classification === 'security_violation'
+                            ? `تحذير أمني (${warningModal.warningsUsed}/${warningModal.maxWarnings})`
+                            : `تحذير مراقبة (${warningModal.warningsUsed}/${warningModal.maxWarnings})`}
               </h3>
               <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
                 {warningModal.message}

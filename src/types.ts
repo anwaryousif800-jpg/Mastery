@@ -188,6 +188,7 @@ export interface ProctorEvaluationResult {
     | 'excuse_network'
     | 'excuse_battery'
     | 'excuse_call'
+    | 'active_call'
     | 'intentional_exit'
     | 'multi_tab'
     | 'security_violation';

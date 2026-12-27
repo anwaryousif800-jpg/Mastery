@@ -7,6 +7,7 @@ import {
   isUpdateAvailable,
 } from '../src/lib/proctoring.ts';
 import { buildStudentLoginEmail } from '../src/lib/firebase-email.ts';
+import { seededShuffle } from '../src/lib/utils.ts';
 import {
   BACKUP_FORMAT_ID,
   BACKUP_FORMAT_VERSION,
@@ -284,4 +285,80 @@ test('appendWarningHistory includes clear Arabic classification labels for teach
   assert.ok(h.includes('عذر مكالمة'));
   assert.ok(h.includes('تبويب ثانٍ'));
   assert.ok(h.includes('استبعاد (خروج متعمد)'));
+});
+
+test('seededShuffle is deterministic and gives distinct orders for anagram and sequential student codes', () => {
+  const items = ['Q1', 'Q2', 'Q3', 'Q4', 'Q5', 'Q6', 'Q7', 'Q8', 'Q9', 'Q10'];
+
+  const a1 = seededShuffle(items, 'ST-12:quiz_1:attempt_1');
+  const a2 = seededShuffle(items, 'ST-12:quiz_1:attempt_1');
+  assert.deepEqual(a1, a2);
+
+  // Equal charCodeAt sums that used to collide identically under the old shuffle
+  const anagramA = seededShuffle(items, 'ST-12:quiz_1:attempt_1');
+  const anagramB = seededShuffle(items, 'ST-21:quiz_1:attempt_1');
+  assert.notDeepEqual(anagramA, anagramB);
+
+  const sumA = seededShuffle(items, '102');
+  const sumB = seededShuffle(items, '111');
+  const sumC = seededShuffle(items, '201');
+  assert.notDeepEqual(sumA, sumB);
+  assert.notDeepEqual(sumB, sumC);
+
+  // Different attempts for the same student must also produce different orders
+  const attempt1 = seededShuffle(items, 'uid_abc:ST-101:quiz_1:attempt_1');
+  const attempt2 = seededShuffle(items, 'uid_abc:ST-101:quiz_1:attempt_2');
+  assert.notDeepEqual(attempt1, attempt2);
+
+  // 20 sequential students should get high diversity (at least 18 unique orders)
+  const uniqueOrders = new Set<string>();
+  for (let i = 100; i < 120; i++) {
+    uniqueOrders.add(seededShuffle(items, `uid_${i}:ST-${i}:quiz_1:attempt_1`).join(','));
+  }
+  assert.ok(uniqueOrders.size >= 18, `expected >= 18 unique orders, got ${uniqueOrders.size}`);
+});
+
+test('active VoIP call (WhatsApp/Messenger) is never excused even on first try with audio/network signals', () => {
+  const firstWarn = evaluateProctorPolicy({
+    eventType: 'active_call',
+    warningsUsed: 0,
+    maxWarnings: 2,
+    durationAwayMs: 0,
+    isNativeMobile: true,
+    signals: {
+      activeCallDetected: true,
+      callKind: 'voip',
+      audioInterrupted: true,
+      wasOfflineDuringAway: true,
+      previousGraceCount: 0,
+    },
+  });
+  assert.equal(firstWarn.action, 'warn');
+  assert.equal(firstWarn.classification, 'active_call');
+  assert.equal(firstWarn.nextWarningsCount, 1);
+
+  const secondDisqualify = evaluateProctorPolicy({
+    eventType: 'app_background',
+    warningsUsed: 1,
+    maxWarnings: 2,
+    durationAwayMs: 5000,
+    isNativeMobile: true,
+    signals: {
+      activeCallDetected: true,
+      callKind: 'voip',
+      audioInterrupted: true,
+      previousGraceCount: 0,
+    },
+  });
+  assert.equal(secondDisqualify.action, 'disqualify');
+  assert.equal(secondDisqualify.classification, 'active_call');
+  assert.equal(secondDisqualify.nextWarningsCount, 2);
+
+  const history = appendWarningHistory('', {
+    reason: 'مكالمة واتساب',
+    action: 'warn',
+    classification: 'active_call',
+    atIso: '2026-12-27T10:00:00.000Z',
+  });
+  assert.ok(history.includes('مكالمة نشطة'));
 });

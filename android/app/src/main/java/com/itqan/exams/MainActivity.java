@@ -258,8 +258,15 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
   }
 
   @Override
+  public void onPause() {
+    ItqanPrefsPlugin.snapshotCallState(this);
+    super.onPause();
+  }
+
+  @Override
   public void onResume() {
     super.onResume();
+    ItqanPrefsPlugin.snapshotCallState(this);
     enforceScreenshotBlock();
     startBackgroundNotificationServiceSafely();
   }
