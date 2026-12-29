@@ -235,14 +235,14 @@ export function TopAnnouncementBanner() {
   const toneStyle = isUrgent
     ? 'bg-red-500/12 border-red-500/40 text-red-900 dark:text-red-100'
     : isUpdate
-      ? 'bg-teal-500/12 border-teal-500/40 text-teal-950 dark:text-teal-50'
-      : 'bg-sky-500/12 border-sky-500/40 text-slate-900 dark:text-white';
+      ? 'bg-[#E85D3F]/12 dark:bg-[#B8F25A]/12 border-[#E85D3F]/40 text-[#0B0C0E] dark:text-[#F5F5F7]'
+      : 'bg-[#E85D3F]/12 border-[#E85D3F]/40 text-slate-900 dark:text-white';
 
   const iconWrap = isUrgent
     ? 'bg-red-600 text-white'
     : isUpdate
-      ? 'bg-teal-600 text-white'
-      : 'bg-sky-600 text-white';
+      ? 'bg-[#141416] text-white dark:bg-[#B8F25A] dark:text-[#0B0C0E]'
+      : 'bg-[#E85D3F] text-white';
 
   const Icon = isUrgent ? AlertTriangle : isUpdate ? Sparkles : Info;
 
@@ -278,7 +278,7 @@ export function TopAnnouncementBanner() {
                 openExternalDownload(activeBanner.actionUrl!).catch(() => {});
                 markAsRead(activeBanner.id);
               }}
-              className="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap"
+              className="px-3.5 py-2 rounded-xl bg-[#141416] text-white dark:bg-[#B8F25A] dark:text-[#0B0C0E] hover:bg-[#26262B] dark:hover:bg-[#a6e047] text-xs font-bold flex items-center gap-1.5 whitespace-nowrap"
             >
               {isUpdate ? <Download className="w-3.5 h-3.5" /> : <ExternalLink className="w-3.5 h-3.5" />}
               <span>{activeBanner.actionLabel || (isUpdate ? 'تحميل التحديث' : 'فتح الرابط')}</span>
@@ -340,14 +340,14 @@ export function AnnouncementsInboxButton() {
             className="glass-panel rounded-3xl w-full max-w-2xl max-h-[86vh] flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="p-4 sm:p-5 border-b border-slate-200/70 dark:border-white/[0.10] flex items-center justify-between gap-3">
+            <div className="p-4 sm:p-5 border-b border-black/[0.06] dark:border-white/[0.10] flex items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setTab('inbox')}
                   className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors ${
                     tab === 'inbox'
-                      ? 'bg-sky-600 text-white'
+                      ? 'bg-[#E85D3F] text-white'
                       : 'glass-surface text-slate-600 dark:text-slate-300'
                   }`}
                 >
@@ -359,7 +359,7 @@ export function AnnouncementsInboxButton() {
                   onClick={() => setTab('studio')}
                   className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors ${
                     tab === 'studio'
-                      ? 'bg-sky-600 text-white'
+                      ? 'bg-[#E85D3F] text-white'
                       : 'glass-surface text-slate-600 dark:text-slate-300'
                   }`}
                 >
@@ -391,7 +391,7 @@ export function AnnouncementsInboxButton() {
                       <button
                         type="button"
                         onClick={markAllAsRead}
-                        className="text-xs font-bold text-sky-600 dark:text-sky-400 hover:underline flex items-center gap-1.5"
+                        className="text-xs font-bold text-[#D44C2F] dark:text-[#FF7A5C] hover:underline flex items-center gap-1.5"
                       >
                         <CheckCheck className="w-3.5 h-3.5" />
                         تحديد الكل كمقروء
@@ -407,12 +407,12 @@ export function AnnouncementsInboxButton() {
                         key={item.id}
                         className={`rounded-2xl p-4 border space-y-2 transition-colors ${
                           isRead
-                            ? 'glass-surface border-slate-200/50 dark:border-white/[0.06] opacity-80'
+                            ? 'glass-surface border-black/[0.05] dark:border-white/[0.06] opacity-80'
                             : isUrgent
                               ? 'bg-red-500/8 border-red-500/35'
                               : isUpdate
-                                ? 'bg-teal-500/8 border-teal-500/35'
-                                : 'bg-sky-500/8 border-sky-500/35'
+                                ? 'bg-[#E85D3F]/8 dark:bg-[#B8F25A]/8 border-[#E85D3F]/35'
+                                : 'bg-[#E85D3F]/8 border-[#E85D3F]/35'
                         }`}
                       >
                         <div className="flex items-start justify-between gap-3">
@@ -422,7 +422,7 @@ export function AnnouncementsInboxButton() {
                                 {item.title}
                               </h3>
                               {!isRead && (
-                                <span className="text-[10px] font-bold text-sky-600 dark:text-sky-400">
+                                <span className="text-[10px] font-bold text-[#D44C2F] dark:text-[#FF7A5C]">
                                   · جديد
                                 </span>
                               )}
@@ -444,7 +444,7 @@ export function AnnouncementsInboxButton() {
                             <button
                               type="button"
                               onClick={() => markAsRead(item.id)}
-                              className="text-[11px] font-bold text-sky-600 dark:text-sky-400 hover:underline whitespace-nowrap shrink-0"
+                              className="text-[11px] font-bold text-[#D44C2F] dark:text-[#FF7A5C] hover:underline whitespace-nowrap shrink-0"
                             >
                               تمت القراءة
                             </button>
@@ -457,7 +457,7 @@ export function AnnouncementsInboxButton() {
                               openExternalDownload(item.actionUrl!).catch(() => {});
                               markAsRead(item.id);
                             }}
-                            className="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                            className="px-3.5 py-2 rounded-xl bg-[#141416] text-white dark:bg-[#B8F25A] dark:text-[#0B0C0E] hover:bg-[#26262B] dark:hover:bg-[#a6e047] text-xs font-bold inline-flex items-center gap-1.5"
                           >
                             {isUpdate ? (
                               <Download className="w-3.5 h-3.5" />

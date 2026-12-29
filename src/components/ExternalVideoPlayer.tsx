@@ -386,7 +386,7 @@ export function ExternalVideoPlayer({
             {platformLabel}
           </span>
           {!showExpanded && (
-            <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-sky-500/15 text-sky-300 text-[11px] font-bold shrink-0">
+            <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#E85D3F]/15 text-[#FF8A6E] text-[11px] font-bold shrink-0">
               <BookOpen className="w-3 h-3" />
               {subject}
             </span>
@@ -411,7 +411,7 @@ export function ExternalVideoPlayer({
             aria-label={activeLandscapeLabel ? 'العودة للوضع الرأسي' : 'عرض أفقي'}
             className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] sm:text-xs font-extrabold transition-colors ${
               activeLandscapeLabel
-                ? 'bg-sky-500 hover:bg-sky-400 text-slate-950'
+                ? 'bg-[#E85D3F] hover:bg-[#F07154] text-slate-950'
                 : 'bg-white/10 hover:bg-white/20 text-white'
             }`}
           >

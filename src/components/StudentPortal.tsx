@@ -474,7 +474,7 @@ export function StudentPortal() {
           </div>
 
           {role === 'teacher' && teacherProfile && (
-            <div className="rounded-2xl bg-[#F3F2EF] dark:bg-[#22262E] p-4 space-y-3 text-center">
+            <div className="rounded-2xl bg-[#F5F4F0] dark:bg-[#22262E] p-4 space-y-3 text-center">
               <p className="text-xs text-[#52525B] dark:text-[#D4D4D8]">
                 أنت مسجل حالياً بحساب المعلم (<span className="font-bold">{teacherProfile.name}</span>). سجل الخروج للدخول بحساب طالب.
               </p>
@@ -509,7 +509,7 @@ export function StudentPortal() {
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
                 placeholder="مثال: ahmed_101 أو student@itqan.app"
-                className="w-full px-4 py-3.5 rounded-2xl bg-[#F3F2EF] dark:bg-[#22262E] border border-transparent focus:border-[#E85D3F] text-[#18181B] dark:text-white placeholder:text-[#8E8D88] text-sm font-semibold outline-none transition-colors"
+                className="w-full px-4 py-3.5 rounded-2xl bg-[#F5F4F0] dark:bg-[#22262E] border border-transparent focus:border-[#E85D3F] text-[#18181B] dark:text-white placeholder:text-[#8E8D88] text-sm font-semibold outline-none transition-colors"
               />
             </div>
 
@@ -525,7 +525,7 @@ export function StudentPortal() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="أدخل كلمة المرور"
-                className="w-full px-4 py-3.5 rounded-2xl bg-[#F3F2EF] dark:bg-[#22262E] border border-transparent focus:border-[#E85D3F] text-[#18181B] dark:text-white placeholder:text-[#8E8D88] text-sm font-semibold outline-none transition-colors"
+                className="w-full px-4 py-3.5 rounded-2xl bg-[#F5F4F0] dark:bg-[#22262E] border border-transparent focus:border-[#E85D3F] text-[#18181B] dark:text-white placeholder:text-[#8E8D88] text-sm font-semibold outline-none transition-colors"
               />
             </div>
 
@@ -651,7 +651,7 @@ export function StudentPortal() {
               <button
                 type="button"
                 onClick={() => setShowNotifications(false)}
-                className="w-7 h-7 rounded-full bg-[#F3F2EF] dark:bg-[#22262E] flex items-center justify-center text-[#6B6A66]"
+                className="w-7 h-7 rounded-full bg-[#F5F4F0] dark:bg-[#22262E] flex items-center justify-center text-[#6B6A66]"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -666,7 +666,7 @@ export function StudentPortal() {
               {notifications.map((n) => (
                 <div
                   key={n.id}
-                  className={`rounded-2xl p-4 space-y-1.5 bg-[#F3F2EF] dark:bg-[#22262E] border ${
+                  className={`rounded-2xl p-4 space-y-1.5 bg-[#F5F4F0] dark:bg-[#22262E] border ${
                     n.priority === 'urgent'
                       ? 'border-red-500/35'
                       : n.priority === 'important'
@@ -789,7 +789,7 @@ export function StudentPortal() {
           {/* Coral Spotlight Banner (matching reference orange banner) */}
           {!bannerDismissed && (stats.spotlightQuiz || lessons[0]) && (
             <div className="relative pt-5">
-              <div className="absolute top-0 left-1/2 -translate-x-1/2 z-10 w-12 h-12 rounded-full bg-[#18181B] text-white flex items-center justify-center border-4 border-[#F3F2EF] dark:border-[#0E1013] shadow-lg">
+              <div className="absolute top-0 left-1/2 -translate-x-1/2 z-10 w-12 h-12 rounded-full bg-[#18181B] text-white flex items-center justify-center border-4 border-[#F5F4F0] dark:border-[#0B0C0E] shadow-lg">
                 {stats.spotlightQuiz ? <Zap className="w-5 h-5 text-[#E85D3F]" /> : <Play className="w-5 h-5 text-[#E85D3F]" />}
               </div>
               <div className="relative overflow-hidden rounded-[28px] bg-[#E85D3F] text-white px-6 pt-9 pb-6 text-center space-y-5 shadow-[0_18px_42px_rgba(232,93,63,0.28)]">
@@ -973,7 +973,7 @@ export function StudentPortal() {
               <div className="w-8 h-8 border-4 border-[#E85D3F] border-t-transparent rounded-full animate-spin" />
             </div>
           ) : quizzes.length === 0 ? (
-            <div className="rounded-2xl bg-[#F3F2EF] dark:bg-[#22262E] p-8 text-center text-sm text-[#6B6A66] dark:text-zinc-400">
+            <div className="rounded-2xl bg-[#F5F4F0] dark:bg-[#22262E] p-8 text-center text-sm text-[#6B6A66] dark:text-zinc-400">
               لا توجد اختبارات مضافة من معلمك حالياً.
             </div>
           ) : (
@@ -996,8 +996,8 @@ export function StudentPortal() {
                       selected
                         ? 'bg-[#E85D3F]/10 border-[#E85D3F] shadow-sm'
                         : isActive
-                          ? 'bg-[#F3F2EF] dark:bg-[#22262E] border-transparent hover:border-[#E85D3F]/40'
-                          : 'bg-[#F3F2EF]/60 dark:bg-[#22262E]/60 border-transparent opacity-55 cursor-not-allowed'
+                          ? 'bg-[#F5F4F0] dark:bg-[#22262E] border-transparent hover:border-[#E85D3F]/40'
+                          : 'bg-[#F5F4F0]/60 dark:bg-[#22262E]/60 border-transparent opacity-55 cursor-not-allowed'
                     }`}
                   >
                     <div className="space-y-1">
@@ -1091,7 +1091,7 @@ export function StudentPortal() {
               <div className="w-7 h-7 border-4 border-[#E85D3F] border-t-transparent rounded-full animate-spin" />
             </div>
           ) : lessons.length === 0 ? (
-            <div className="rounded-2xl bg-[#F3F2EF] dark:bg-[#22262E] p-8 text-center text-sm text-[#6B6A66] dark:text-zinc-400">
+            <div className="rounded-2xl bg-[#F5F4F0] dark:bg-[#22262E] p-8 text-center text-sm text-[#6B6A66] dark:text-zinc-400">
               لا توجد فيديوهات شرح منشورة من معلمك حالياً.
             </div>
           ) : (
@@ -1099,7 +1099,7 @@ export function StudentPortal() {
               {lessons.map((lesson) => (
                 <div
                   key={lesson.id}
-                  className="rounded-2xl p-4 sm:p-5 bg-[#F3F2EF] dark:bg-[#22262E] flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                  className="rounded-2xl p-4 sm:p-5 bg-[#F5F4F0] dark:bg-[#22262E] flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                 >
                   <div className="space-y-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
@@ -1161,7 +1161,7 @@ export function StudentPortal() {
               <div className="w-7 h-7 border-4 border-[#E85D3F] border-t-transparent rounded-full animate-spin" />
             </div>
           ) : mySubmissions.length === 0 ? (
-            <div className="rounded-2xl bg-[#F3F2EF] dark:bg-[#22262E] p-8 text-center text-sm text-[#6B6A66] dark:text-zinc-400">
+            <div className="rounded-2xl bg-[#F5F4F0] dark:bg-[#22262E] p-8 text-center text-sm text-[#6B6A66] dark:text-zinc-400">
               لم تقم بحل أي اختبار بعد.
             </div>
           ) : (
@@ -1172,7 +1172,7 @@ export function StudentPortal() {
                 return (
                   <div
                     key={sub.id}
-                    className="rounded-2xl p-4 bg-[#F3F2EF] dark:bg-[#22262E] flex items-center justify-between gap-4"
+                    className="rounded-2xl p-4 bg-[#F5F4F0] dark:bg-[#22262E] flex items-center justify-between gap-4"
                   >
                     <div className="min-w-0 space-y-1">
                       <h3 className="font-extrabold text-sm text-[#18181B] dark:text-white truncate">

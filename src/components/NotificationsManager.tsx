@@ -290,8 +290,8 @@ export function NotificationsManager() {
           onClick={() => setActiveTab('students')}
           className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors ${
             activeTab === 'students'
-              ? 'bg-sky-600 text-white'
-              : 'glass-surface text-slate-600 dark:text-slate-300 hover:border-sky-500/40'
+              ? 'bg-[#E85D3F] text-white'
+              : 'glass-surface text-slate-600 dark:text-slate-300 hover:border-[#E85D3F]/40'
           }`}
         >
           <Bell className="w-4 h-4" />
@@ -302,8 +302,8 @@ export function NotificationsManager() {
           onClick={() => setActiveTab('studio')}
           className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors ${
             activeTab === 'studio'
-              ? 'bg-teal-600 text-white'
-              : 'glass-surface text-slate-600 dark:text-slate-300 hover:border-teal-500/40'
+              ? 'bg-[#141416] text-white dark:bg-[#B8F25A] dark:text-[#0B0C0E]'
+              : 'glass-surface text-slate-600 dark:text-slate-300 hover:border-[#E85D3F]/40'
           }`}
         >
           <Sliders className="w-4 h-4" />
@@ -316,8 +316,8 @@ export function NotificationsManager() {
       {activeTab === 'students' && (
         <>
       <form onSubmit={handleSend} className="glass-panel rounded-3xl p-6 sm:p-8 space-y-5">
-        <div className="flex items-center gap-3 border-b border-slate-200/70 dark:border-white/[0.10] pb-4">
-          <div className="w-11 h-11 rounded-2xl bg-sky-500/15 border border-sky-500/25 flex items-center justify-center text-sky-500 shrink-0">
+        <div className="flex items-center gap-3 border-b border-black/[0.06] dark:border-white/[0.10] pb-4">
+          <div className="w-11 h-11 rounded-2xl bg-[#E85D3F]/15 border border-[#E85D3F]/25 flex items-center justify-center text-[#E85D3F] shrink-0">
             <Bell className="w-5 h-5" />
           </div>
           <div>
@@ -351,7 +351,7 @@ export function NotificationsManager() {
         )}
 
         {success && (
-          <div className="bg-teal-500/10 border border-teal-500/25 text-teal-700 dark:text-teal-300 p-3.5 rounded-xl flex items-start gap-2.5 text-xs font-semibold">
+          <div className="bg-[#E85D3F]/10 dark:bg-[#B8F25A]/10 border border-[#E85D3F]/25 dark:border-[#B8F25A]/25 text-[#141416] dark:text-[#B8F25A] p-3.5 rounded-xl flex items-start gap-2.5 text-xs font-semibold">
             <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
             <span>{success}</span>
           </div>
@@ -430,7 +430,7 @@ export function NotificationsManager() {
               onClick={() => setTargetType('all')}
               className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors ${
                 targetType === 'all'
-                  ? 'bg-sky-600 text-white'
+                  ? 'bg-[#E85D3F] text-white'
                   : 'glass-surface text-slate-600 dark:text-slate-300'
               }`}
             >
@@ -442,7 +442,7 @@ export function NotificationsManager() {
               onClick={() => setTargetType('selected')}
               className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
                 targetType === 'selected'
-                  ? 'bg-sky-600 text-white'
+                  ? 'bg-[#E85D3F] text-white'
                   : 'glass-surface text-slate-600 dark:text-slate-300'
               }`}
             >
@@ -468,8 +468,8 @@ export function NotificationsManager() {
                   onClick={() => setTargetType('global_teachers')}
                   className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors ${
                     targetType === 'global_teachers'
-                      ? 'bg-teal-600 text-white'
-                      : 'glass-surface text-teal-600 dark:text-teal-300 border border-teal-500/25'
+                      ? 'bg-[#141416] text-white dark:bg-[#B8F25A] dark:text-[#0B0C0E]'
+                      : 'glass-surface text-[#5B5B63] dark:text-[#B8F25A] border border-[#E85D3F]/25'
                   }`}
                 >
                   <GraduationCap className="w-3.5 h-3.5" />
@@ -505,7 +505,7 @@ export function NotificationsManager() {
                       if (e.target.checked) setSelectedIds([...selectedIds, st.id]);
                       else setSelectedIds(selectedIds.filter((id) => id !== st.id));
                     }}
-                    className="w-4 h-4 accent-sky-600 rounded"
+                    className="w-4 h-4 accent-[#E85D3F] rounded"
                   />
                   <span className="text-xs font-bold truncate text-slate-800 dark:text-slate-200">
                     {st.name}
@@ -524,7 +524,7 @@ export function NotificationsManager() {
         <button
           type="submit"
           disabled={sending}
-          className="w-full sm:w-auto px-8 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+          className="w-full sm:w-auto px-8 py-3 rounded-xl bg-[#E85D3F] hover:bg-[#E85D3F] text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
         >
           <Send className="w-4 h-4" />
           {sending ? 'جاري الإرسال...' : 'إرسال الإشعار الآن'}
@@ -533,7 +533,7 @@ export function NotificationsManager() {
 
       {inbox.length > 0 && (
         <div className="glass-panel rounded-3xl p-6 space-y-4">
-          <h2 className="text-base font-extrabold text-slate-900 dark:text-white border-b border-slate-200/70 dark:border-white/[0.10] pb-3 flex items-center gap-2">
+          <h2 className="text-base font-extrabold text-slate-900 dark:text-white border-b border-black/[0.06] dark:border-white/[0.10] pb-3 flex items-center gap-2">
             <Inbox className="w-4 h-4 text-indigo-500" />
             إشعارات الإدارة الرئيسية ({inbox.length})
           </h2>
@@ -570,13 +570,13 @@ export function NotificationsManager() {
       )}
 
       <div className="glass-panel rounded-3xl p-6 space-y-4">
-        <h2 className="text-base font-extrabold text-slate-900 dark:text-white border-b border-slate-200/70 dark:border-white/[0.10] pb-3">
+        <h2 className="text-base font-extrabold text-slate-900 dark:text-white border-b border-black/[0.06] dark:border-white/[0.10] pb-3">
           سجل الإشعارات المرسلة ({notifications.length})
         </h2>
 
         {loading ? (
           <div className="flex items-center justify-center py-10">
-            <div className="w-8 h-8 border-4 border-sky-500 border-t-transparent rounded-full animate-spin" />
+            <div className="w-8 h-8 border-4 border-[#E85D3F] border-t-transparent rounded-full animate-spin" />
           </div>
         ) : notifications.length === 0 ? (
           <p className="text-xs text-slate-500 dark:text-slate-400 text-center py-8">
@@ -604,7 +604,7 @@ export function NotificationsManager() {
                       · {n.priority === 'urgent' ? 'عاجل' : n.priority === 'important' ? 'مهم' : 'عادي'}
                     </span>
                     {n.subject && (
-                      <span className="text-[11px] text-sky-500 font-semibold">· {n.subject}</span>
+                      <span className="text-[11px] text-[#E85D3F] font-semibold">· {n.subject}</span>
                     )}
                   </div>
                   <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-wrap">

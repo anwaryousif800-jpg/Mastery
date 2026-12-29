@@ -29,13 +29,13 @@ export function CopyrightModal({ open, onClose }: CopyrightModalProps) {
       onClick={onClose}
     >
       <div
-        className="glass-panel w-full max-w-lg rounded-3xl p-6 sm:p-7 space-y-5 shadow-2xl border border-slate-200/80 dark:border-white/[0.12] bg-white/95 dark:bg-[#0B1120]/95"
+        className="glass-panel w-full max-w-lg rounded-3xl p-6 sm:p-7 space-y-5 shadow-2xl border border-black/[0.07] dark:border-white/[0.12] bg-white/95 dark:bg-[#0B1120]/95"
         onClick={(e) => e.stopPropagation()}
         dir="rtl"
       >
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-sky-500/15 border border-sky-500/25 flex items-center justify-center text-sky-600 dark:text-sky-400 shrink-0">
+            <div className="w-11 h-11 rounded-2xl bg-[#E85D3F]/15 border border-[#E85D3F]/25 flex items-center justify-center text-[#D44C2F] dark:text-[#FF7A5C] shrink-0">
               <ShieldCheck className="w-5 h-5" />
             </div>
             <div>
@@ -61,7 +61,7 @@ export function CopyrightModal({ open, onClose }: CopyrightModalProps) {
         </div>
 
         <div className="space-y-3 text-sm leading-relaxed text-slate-700 dark:text-slate-300">
-          <div className="rounded-2xl bg-slate-100/80 dark:bg-white/[0.04] border border-slate-200/70 dark:border-white/[0.08] px-4 py-3 text-center">
+          <div className="rounded-2xl bg-[#ECEAE3]/80 dark:bg-white/[0.04] border border-black/[0.06] dark:border-white/[0.08] px-4 py-3 text-center">
             <p className="font-extrabold text-slate-900 dark:text-white" dir="ltr">
               © {year} JoTech · Eng. Youssef Anwar Fathy
             </p>
@@ -80,7 +80,7 @@ export function CopyrightModal({ open, onClose }: CopyrightModalProps) {
             <strong dir="ltr">JoTech</strong>.
           </p>
 
-          <p className="text-xs text-slate-500 dark:text-slate-400 border-t border-slate-200/70 dark:border-white/[0.08] pt-3">
+          <p className="text-xs text-slate-500 dark:text-slate-400 border-t border-black/[0.06] dark:border-white/[0.08] pt-3">
             تخضع حماية حقوق المؤلف لاتفاقية برن الدولية وقانون حماية الملكية الفكرية المصري رقم 82 لسنة 2002، وتحتفظ مكتبات الطرف الثالث مفتوحة المصدر بتراخيصها الأصلية.
           </p>
         </div>
@@ -89,7 +89,7 @@ export function CopyrightModal({ open, onClose }: CopyrightModalProps) {
           <button
             type="button"
             onClick={onClose}
-            className="px-6 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-bold transition-colors"
+            className="px-6 py-2.5 rounded-xl bg-[#E85D3F] hover:bg-[#E85D3F] text-white text-sm font-bold transition-colors"
           >
             إغلاق
           </button>

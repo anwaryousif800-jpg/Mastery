@@ -194,7 +194,7 @@ export function TeacherPortal() {
   if (!authReady) {
     return (
       <div className="flex items-center justify-center py-24">
-        <div className="w-10 h-10 border-4 border-sky-500 border-t-transparent rounded-full animate-spin" />
+        <div className="w-10 h-10 border-4 border-[#E85D3F] border-t-transparent rounded-full animate-spin" />
       </div>
     );
   }
@@ -249,7 +249,7 @@ export function TeacherPortal() {
               className={`min-h-[44px] flex items-center gap-2.5 px-3.5 py-2.5 lg:px-4 lg:py-3 rounded-2xl text-xs sm:text-sm font-bold transition-colors ${
                 active
                   ? 'bg-[#0B0C0E] text-[#B8F25A] dark:bg-[#B8F25A] dark:text-[#0B0C0E] shadow-sm border border-transparent'
-                  : 'glass-surface text-slate-700 dark:text-slate-200 hover:border-[#B8F25A]/50'
+                  : 'glass-surface text-[#3E3E44] dark:text-[#D6D9E0] hover:bg-white dark:hover:bg-[#1D212A] hover:border-black/[0.12] dark:hover:border-[#B8F25A]/45'
               }`}
             >
               <Icon className="w-4 h-4 shrink-0" />
@@ -475,7 +475,7 @@ function Dashboard() {
   if (loading) {
     return (
       <div className="flex items-center justify-center py-20">
-        <div className="w-10 h-10 border-4 border-sky-500 border-t-transparent rounded-full animate-spin" />
+        <div className="w-10 h-10 border-4 border-[#E85D3F] border-t-transparent rounded-full animate-spin" />
       </div>
     );
   }
@@ -510,7 +510,7 @@ function Dashboard() {
               type="button"
               disabled={exportingType !== null}
               onClick={() => void downloadPDF()}
-              className="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold flex items-center gap-2 transition-colors whitespace-nowrap disabled:opacity-50"
+              className="px-4 py-2.5 rounded-xl bg-[#141416] text-white dark:bg-[#B8F25A] dark:text-[#0B0C0E] hover:bg-[#26262B] dark:hover:bg-[#a6e047] text-xs font-bold flex items-center gap-2 transition-colors whitespace-nowrap disabled:opacity-50"
             >
               <FileDown className="w-4 h-4" />
               {exportingType === 'pdf' ? 'جاري تجهيز PDF...' : 'تصدير PDF'}
@@ -519,7 +519,7 @@ function Dashboard() {
               type="button"
               disabled={exportingType !== null}
               onClick={() => void downloadExcel()}
-              className="px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold flex items-center gap-2 transition-colors whitespace-nowrap disabled:opacity-50"
+              className="px-4 py-2.5 rounded-xl bg-[#E85D3F] hover:bg-[#E85D3F] text-white text-xs font-bold flex items-center gap-2 transition-colors whitespace-nowrap disabled:opacity-50"
             >
               <FileDown className="w-4 h-4" />
               {exportingType === 'excel' ? 'جاري تجهيز Excel...' : 'تصدير Excel'}
@@ -527,7 +527,7 @@ function Dashboard() {
             <button
               type="button"
               onClick={loadData}
-              className="px-4 py-2.5 rounded-xl glass-surface text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-sky-500/40 whitespace-nowrap"
+              className="px-4 py-2.5 rounded-xl glass-surface text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-[#E85D3F]/40 whitespace-nowrap"
             >
               تحديث
             </button>
@@ -538,7 +538,7 @@ function Dashboard() {
           <div
             className={`px-4 py-3 rounded-2xl text-xs font-bold border ${
               exportNotice.type === 'success'
-                ? 'bg-teal-500/10 border-teal-500/25 text-teal-700 dark:text-teal-300'
+                ? 'bg-[#E85D3F]/10 dark:bg-[#B8F25A]/10 border-[#E85D3F]/25 text-[#141416] dark:text-[#B8F25A]'
                 : 'bg-red-500/10 border-red-500/25 text-red-600 dark:text-red-400'
             }`}
           >
@@ -546,7 +546,7 @@ function Dashboard() {
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-3 pt-4 border-t border-slate-200/70 dark:border-white/[0.08]">
+        <div className="flex flex-wrap items-center gap-3 pt-4 border-t border-black/[0.06] dark:border-white/[0.08]">
           <div className="relative flex-1 min-w-[200px]">
             <input
               type="text"
@@ -652,7 +652,7 @@ function Dashboard() {
       {/* Desktop Table */}
       <div className="hidden md:block glass-panel rounded-3xl overflow-hidden">
         <table className="w-full text-right text-sm">
-          <thead className="border-b border-slate-200/70 dark:border-white/[0.10] bg-slate-100/60 dark:bg-white/[0.03]">
+          <thead className="border-b border-black/[0.06] dark:border-white/[0.10] bg-[#ECEAE3]/60 dark:bg-white/[0.03]">
             <tr>
               <th className="p-4 font-bold text-slate-600 dark:text-slate-300">الترتيب</th>
               <th className="p-4 font-bold text-slate-600 dark:text-slate-300">الطالب</th>
@@ -667,9 +667,9 @@ function Dashboard() {
             {filteredSubmissions.map((sub, index) => (
               <tr
                 key={sub.id}
-                className="border-b border-slate-200/50 dark:border-white/[0.06] hover:bg-slate-100/40 dark:hover:bg-white/[0.03] transition-colors"
+                className="border-b border-black/[0.05] dark:border-white/[0.06] hover:bg-[#ECEAE3]/40 dark:hover:bg-white/[0.03] transition-colors"
               >
-                <td className="p-4 font-mono tabular-nums font-bold text-sky-600 dark:text-sky-400">
+                <td className="p-4 font-mono tabular-nums font-bold text-[#D44C2F] dark:text-[#FF7A5C]">
                   #{index + 1}
                 </td>
                 <td className="p-4">
@@ -697,7 +697,7 @@ function Dashboard() {
                 </td>
                 <td className="p-4 text-xs font-bold">
                   {sub.status === 'completed' ? (
-                    <span className="text-teal-600 dark:text-teal-400">مكتمل</span>
+                    <span className="text-[#5B5B63] dark:text-[#B8F25A]">مكتمل</span>
                   ) : sub.status === 'disqualified' ? (
                     <span className="text-red-500">مستبعد</span>
                   ) : (
@@ -740,25 +740,25 @@ function Dashboard() {
           <div key={sub.id} className="glass-panel rounded-2xl p-5 space-y-3">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <span className="text-xs font-mono tabular-nums font-bold text-sky-500">#{index + 1}</span>
+                <span className="text-xs font-mono tabular-nums font-bold text-[#E85D3F]">#{index + 1}</span>
                 <h3 className="font-bold text-slate-900 dark:text-white">{sub.studentName}</h3>
                 <p className="text-xs text-slate-400 font-mono">
                   {sub.studentCode} · {sub.quizTitle}
                 </p>
               </div>
               <div className="text-left font-mono tabular-nums">
-                <span className="text-xl font-extrabold text-sky-500">{sub.score}</span>
+                <span className="text-xl font-extrabold text-[#E85D3F]">{sub.score}</span>
                 <span className="text-xs text-slate-400"> / {sub.totalPoints}</span>
               </div>
             </div>
             {sub.status === 'disqualified' && (
               <p className="text-xs text-red-500 font-semibold">{sub.disqualificationReason}</p>
             )}
-            <div className="flex items-center justify-between pt-3 border-t border-slate-200/60 dark:border-white/[0.08] text-xs">
+            <div className="flex items-center justify-between pt-3 border-t border-black/[0.06] dark:border-white/[0.08] text-xs">
               <span
                 className={`font-bold ${
                   sub.status === 'completed'
-                    ? 'text-teal-500'
+                    ? 'text-[#E85D3F]'
                     : sub.status === 'disqualified'
                       ? 'text-red-500'
                       : 'text-amber-500'
@@ -836,7 +836,7 @@ function QuizList() {
   if (loading) {
     return (
       <div className="flex items-center justify-center py-20">
-        <div className="w-10 h-10 border-4 border-sky-500 border-t-transparent rounded-full animate-spin" />
+        <div className="w-10 h-10 border-4 border-[#E85D3F] border-t-transparent rounded-full animate-spin" />
       </div>
     );
   }
@@ -860,7 +860,7 @@ function QuizList() {
           )}
           <Link
             to="/teacher/quizzes/new"
-            className="flex-1 sm:flex-initial px-6 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+            className="flex-1 sm:flex-initial px-6 py-3 rounded-xl bg-[#E85D3F] hover:bg-[#E85D3F] text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
             إنشاء اختبار جديد
@@ -878,7 +878,7 @@ function QuizList() {
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-lg font-bold text-slate-900 dark:text-white">{quiz.title}</h3>
                 {quiz.subject && (
-                  <span className="text-xs font-semibold text-sky-600 dark:text-sky-400">
+                  <span className="text-xs font-semibold text-[#D44C2F] dark:text-[#FF7A5C]">
                     · {quiz.subject}
                   </span>
                 )}
@@ -907,7 +907,7 @@ function QuizList() {
                 <button
                   type="button"
                   onClick={() => navigate(`/teacher/quizzes/edit/${quiz.id}`)}
-                  className="p-2.5 rounded-xl glass-surface text-slate-500 hover:text-sky-500 transition-colors"
+                  className="p-2.5 rounded-xl glass-surface text-slate-500 hover:text-[#E85D3F] transition-colors"
                   title="تعديل"
                 >
                   <Edit className="w-4 h-4" />
@@ -1205,7 +1205,7 @@ function QuizForm() {
   if (loading) {
     return (
       <div className="flex items-center justify-center py-20">
-        <div className="w-10 h-10 border-4 border-sky-500 border-t-transparent rounded-full animate-spin" />
+        <div className="w-10 h-10 border-4 border-[#E85D3F] border-t-transparent rounded-full animate-spin" />
       </div>
     );
   }
@@ -1222,7 +1222,7 @@ function QuizForm() {
         <button
           type="button"
           onClick={() => navigate('/teacher/quizzes')}
-          className="px-6 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-sm"
+          className="px-6 py-3 rounded-xl bg-[#E85D3F] hover:bg-[#E85D3F] text-white font-bold text-sm"
         >
           العودة لقائمة الاختبارات
         </button>
@@ -1234,7 +1234,7 @@ function QuizForm() {
     <>
       <form onSubmit={handleSubmit} className="space-y-6 pb-24">
         <div className="glass-panel rounded-3xl p-6 sm:p-8 space-y-6">
-          <h2 className="text-xl font-extrabold border-b border-slate-200/70 dark:border-white/[0.10] pb-4 text-slate-900 dark:text-white">
+          <h2 className="text-xl font-extrabold border-b border-black/[0.06] dark:border-white/[0.10] pb-4 text-slate-900 dark:text-white">
             {id ? 'تعديل الاختبار' : 'إعدادات الاختبار الجديد'}
           </h2>
 
@@ -1247,7 +1247,7 @@ function QuizForm() {
           <div className="grid md:grid-cols-2 gap-5">
             <div className="space-y-1.5">
               <label className="flex items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
-                <BookOpen className="w-4 h-4 text-sky-500" />
+                <BookOpen className="w-4 h-4 text-[#E85D3F]" />
                 عنوان الاختبار
               </label>
               <input
@@ -1261,7 +1261,7 @@ function QuizForm() {
 
             <div className="space-y-1.5">
               <label className="flex items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
-                <BookOpen className="w-4 h-4 text-teal-500" />
+                <BookOpen className="w-4 h-4 text-[#E85D3F]" />
                 المادة الدراسية
               </label>
               <input
@@ -1281,7 +1281,7 @@ function QuizForm() {
 
             <div className="space-y-1.5">
               <label className="flex items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
-                <Clock className="w-4 h-4 text-sky-500" />
+                <Clock className="w-4 h-4 text-[#E85D3F]" />
                 مدة الاختبار ({durationUnit === 'seconds' ? 'بالثواني — أقل حد 15 ثانية' : 'بالدقائق'})
               </label>
               <div className="grid grid-cols-[minmax(0,1fr)_116px] gap-2">
@@ -1330,7 +1330,7 @@ function QuizForm() {
 
             <div className="space-y-1.5">
               <label className="flex items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
-                <Calendar className="w-4 h-4 text-sky-500" />
+                <Calendar className="w-4 h-4 text-[#E85D3F]" />
                 تاريخ ووقت البداية
               </label>
               <input
@@ -1357,7 +1357,7 @@ function QuizForm() {
             </div>
           </div>
 
-          <div className="pt-5 border-t border-slate-200/70 dark:border-white/[0.10] space-y-4">
+          <div className="pt-5 border-t border-black/[0.06] dark:border-white/[0.10] space-y-4">
             <h3 className="text-sm font-bold flex items-center gap-2 text-slate-900 dark:text-white">
               <Shield className="w-4 h-4 text-amber-500" />
               إعدادات الحماية والخصوصية
@@ -1373,7 +1373,7 @@ function QuizForm() {
                   type="checkbox"
                   checked={preventScreenshot}
                   onChange={(e) => setPreventScreenshot(e.target.checked)}
-                  className="w-5 h-5 accent-sky-600 rounded"
+                  className="w-5 h-5 accent-[#E85D3F] rounded"
                 />
               </label>
 
@@ -1386,7 +1386,7 @@ function QuizForm() {
                   type="checkbox"
                   checked={preventCopyPaste}
                   onChange={(e) => setPreventCopyPaste(e.target.checked)}
-                  className="w-5 h-5 accent-sky-600 rounded"
+                  className="w-5 h-5 accent-[#E85D3F] rounded"
                 />
               </label>
 
@@ -1399,7 +1399,7 @@ function QuizForm() {
                   type="checkbox"
                   checked={showResultsImmediately}
                   onChange={(e) => setShowResultsImmediately(e.target.checked)}
-                  className="w-5 h-5 accent-sky-600 rounded"
+                  className="w-5 h-5 accent-[#E85D3F] rounded"
                 />
               </label>
 
@@ -1412,7 +1412,7 @@ function QuizForm() {
                   type="checkbox"
                   checked={isRandomized}
                   onChange={(e) => setIsRandomized(e.target.checked)}
-                  className="w-5 h-5 accent-sky-600 rounded"
+                  className="w-5 h-5 accent-[#E85D3F] rounded"
                 />
               </label>
 
@@ -1440,7 +1440,7 @@ function QuizForm() {
                   type="checkbox"
                   checked={isPrivate}
                   onChange={(e) => setIsPrivate(e.target.checked)}
-                  className="w-5 h-5 accent-sky-600 rounded"
+                  className="w-5 h-5 accent-[#E85D3F] rounded"
                 />
               </label>
 
@@ -1470,7 +1470,7 @@ function QuizForm() {
                   type="checkbox"
                   checked={aiProctoringEnabled}
                   onChange={(e) => setAiProctoringEnabled(e.target.checked)}
-                  className="w-5 h-5 accent-sky-600 rounded"
+                  className="w-5 h-5 accent-[#E85D3F] rounded"
                 />
               </label>
 
@@ -1483,7 +1483,7 @@ function QuizForm() {
                   type="checkbox"
                   checked={cameraMicProctoringEnabled}
                   onChange={(e) => setCameraMicProctoringEnabled(e.target.checked)}
-                  className="w-5 h-5 accent-sky-600 rounded"
+                  className="w-5 h-5 accent-[#E85D3F] rounded"
                 />
               </label>
 
@@ -1505,7 +1505,7 @@ function QuizForm() {
             </div>
 
             {isPrivate && (
-              <div className="pt-4 border-t border-slate-200/70 dark:border-white/[0.10] space-y-3">
+              <div className="pt-4 border-t border-black/[0.06] dark:border-white/[0.10] space-y-3">
                 <div className="flex justify-between items-center">
                   <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
                     الطلاب المصرح لهم ({assignedStudentIds.length} طالب)
@@ -1513,7 +1513,7 @@ function QuizForm() {
                   <button
                     type="button"
                     onClick={() => setAssignedStudentIds(allStudents.map((s) => s.id))}
-                    className="text-xs font-bold text-sky-600 dark:text-sky-400 hover:underline"
+                    className="text-xs font-bold text-[#D44C2F] dark:text-[#FF7A5C] hover:underline"
                   >
                     اختيار جميع الطلاب
                   </button>
@@ -1534,7 +1534,7 @@ function QuizForm() {
                             setAssignedStudentIds(assignedStudentIds.filter((sid) => sid !== student.id));
                           }
                         }}
-                        className="w-4 h-4 accent-sky-600 rounded"
+                        className="w-4 h-4 accent-[#E85D3F] rounded"
                       />
                       <span className="text-xs font-bold truncate text-slate-800 dark:text-slate-200">
                         {student.name}
@@ -1565,7 +1565,7 @@ function QuizForm() {
                   setIsAddingNewBankSubject(false);
                   setShowCreateModal(true);
                 }}
-                className="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold flex items-center gap-1.5 transition-colors"
+                className="px-4 py-2.5 rounded-xl bg-[#141416] text-white dark:bg-[#B8F25A] dark:text-[#0B0C0E] hover:bg-[#26262B] dark:hover:bg-[#a6e047] text-xs font-bold flex items-center gap-1.5 transition-colors"
               >
                 <Plus className="w-4 h-4" />
                 إنشاء سؤال جديد
@@ -1573,7 +1573,7 @@ function QuizForm() {
               <button
                 type="button"
                 onClick={() => setShowBankModal(true)}
-                className="px-4 py-2.5 rounded-xl glass-surface text-sky-600 dark:text-sky-400 text-xs font-bold flex items-center gap-1.5 hover:border-sky-500/40 transition-colors"
+                className="px-4 py-2.5 rounded-xl glass-surface text-[#D44C2F] dark:text-[#FF7A5C] text-xs font-bold flex items-center gap-1.5 hover:border-[#E85D3F]/40 transition-colors"
               >
                 <BookOpen className="w-4 h-4" />
                 اختيار من البنك
@@ -1628,7 +1628,7 @@ function QuizForm() {
           <button
             type="submit"
             disabled={saving}
-            className="px-8 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-sm transition-colors disabled:opacity-50"
+            className="px-8 py-3 rounded-xl bg-[#E85D3F] hover:bg-[#E85D3F] text-white font-bold text-sm transition-colors disabled:opacity-50"
           >
             {saving ? 'جاري الحفظ...' : 'حفظ الاختبار'}
           </button>
@@ -1637,8 +1637,8 @@ function QuizForm() {
 
       {showBankModal && (
         <div className="fixed inset-0 bg-black/65 backdrop-blur-sm z-[100] flex items-center justify-center p-4">
-          <div className="glass-panel bg-white/95 dark:bg-slate-900/95 w-full max-w-4xl rounded-3xl overflow-hidden flex flex-col h-[85vh]">
-            <div className="p-5 border-b border-slate-200/70 dark:border-white/[0.10] flex justify-between items-center">
+          <div className="glass-panel bg-white/95 dark:bg-[#15181F]/95 w-full max-w-4xl rounded-3xl overflow-hidden flex flex-col h-[85vh]">
+            <div className="p-5 border-b border-black/[0.06] dark:border-white/[0.10] flex justify-between items-center">
               <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">اختر من بنك الأسئلة</h3>
               <button
                 type="button"
@@ -1649,14 +1649,14 @@ function QuizForm() {
               </button>
             </div>
             <div className="flex flex-1 overflow-hidden">
-              <aside className="w-44 border-l border-slate-200/70 dark:border-white/[0.10] p-3 space-y-1.5 overflow-y-auto">
+              <aside className="w-44 border-l border-black/[0.06] dark:border-white/[0.10] p-3 space-y-1.5 overflow-y-auto">
                 <button
                   type="button"
                   onClick={() => setSelectedBankSubject('all')}
                   className={`w-full text-right px-3 py-2 rounded-xl text-xs font-bold ${
                     selectedBankSubject === 'all'
-                      ? 'bg-sky-600 text-white'
-                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06]'
+                      ? 'bg-[#E85D3F] text-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-[#ECEAE3] dark:hover:bg-white/[0.06]'
                   }`}
                 >
                   الكل ({bankQuestions.length})
@@ -1668,8 +1668,8 @@ function QuizForm() {
                     onClick={() => setSelectedBankSubject(subject)}
                     className={`w-full text-right px-3 py-2 rounded-xl text-xs font-bold ${
                       selectedBankSubject === subject
-                        ? 'bg-sky-600 text-white'
-                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06]'
+                        ? 'bg-[#E85D3F] text-white'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-[#ECEAE3] dark:hover:bg-white/[0.06]'
                     }`}
                   >
                     {subject} ({bankQuestions.filter((q) => (q.subject || 'عام') === subject).length})
@@ -1685,8 +1685,8 @@ function QuizForm() {
                       onClick={() => toggleQuestionSelection(q)}
                       className={`p-4 rounded-2xl border cursor-pointer transition-colors ${
                         selected
-                          ? 'border-sky-500 bg-sky-500/10'
-                          : 'glass-surface hover:border-sky-500/30'
+                          ? 'border-[#E85D3F] bg-[#E85D3F]/10'
+                          : 'glass-surface hover:border-[#E85D3F]/30'
                       }`}
                     >
                       <div className="flex justify-between items-center gap-3">
@@ -1707,7 +1707,7 @@ function QuizForm() {
                             <span>· {q.subject}</span>
                           </div>
                         </div>
-                        {selected && <CheckCircle2 className="w-5 h-5 text-sky-500 shrink-0" />}
+                        {selected && <CheckCircle2 className="w-5 h-5 text-[#E85D3F] shrink-0" />}
                       </div>
                     </div>
                   );
@@ -1717,11 +1717,11 @@ function QuizForm() {
                 )}
               </div>
             </div>
-            <div className="p-4 border-t border-slate-200/70 dark:border-white/[0.10] flex justify-end">
+            <div className="p-4 border-t border-black/[0.06] dark:border-white/[0.10] flex justify-end">
               <button
                 type="button"
                 onClick={() => setShowBankModal(false)}
-                className="bg-sky-600 text-white px-8 py-2.5 rounded-xl font-bold text-sm"
+                className="bg-[#E85D3F] text-white px-8 py-2.5 rounded-xl font-bold text-sm"
               >
                 تم الاختيار
               </button>
@@ -1734,9 +1734,9 @@ function QuizForm() {
         <div className="fixed inset-0 bg-black/65 backdrop-blur-sm z-[100] flex items-center justify-center p-4">
           <form
             onSubmit={handleQuickCreate}
-            className="glass-panel bg-white/95 dark:bg-slate-900/95 w-full max-w-xl rounded-3xl overflow-hidden flex flex-col max-h-[90vh]"
+            className="glass-panel bg-white/95 dark:bg-[#15181F]/95 w-full max-w-xl rounded-3xl overflow-hidden flex flex-col max-h-[90vh]"
           >
-            <div className="p-5 border-b border-slate-200/70 dark:border-white/[0.10] flex justify-between items-center">
+            <div className="p-5 border-b border-black/[0.06] dark:border-white/[0.10] flex justify-between items-center">
               <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">إنشاء سؤال جديد</h3>
               <button type="button" onClick={() => setShowCreateModal(false)} className="text-slate-400">
                 <X className="w-5 h-5" />
@@ -1870,11 +1870,11 @@ function QuizForm() {
                 </select>
               </div>
             </div>
-            <div className="p-4 border-t border-slate-200/70 dark:border-white/[0.10] flex justify-end gap-3">
+            <div className="p-4 border-t border-black/[0.06] dark:border-white/[0.10] flex justify-end gap-3">
               <button type="button" onClick={() => setShowCreateModal(false)} className="px-5 py-2 rounded-xl text-xs font-bold text-slate-500">
                 إلغاء
               </button>
-              <button type="submit" className="bg-teal-600 text-white px-6 py-2 rounded-xl text-xs font-bold">
+              <button type="submit" className="bg-[#141416] text-white dark:bg-[#B8F25A] dark:text-[#0B0C0E] px-6 py-2 rounded-xl text-xs font-bold">
                 حفظ وإضافة
               </button>
             </div>
@@ -2027,7 +2027,7 @@ function QuestionBank() {
   if (loading) {
     return (
       <div className="flex items-center justify-center py-20">
-        <div className="w-10 h-10 border-4 border-sky-500 border-t-transparent rounded-full animate-spin" />
+        <div className="w-10 h-10 border-4 border-[#E85D3F] border-t-transparent rounded-full animate-spin" />
       </div>
     );
   }
@@ -2048,7 +2048,7 @@ function QuestionBank() {
             <Sparkles className="w-4 h-4" />
             تفريغ ملف بالذكاء الاصطناعي
           </button>
-          <label className="px-4 py-3 rounded-xl glass-surface text-teal-600 dark:text-teal-400 text-xs font-bold flex items-center gap-2 cursor-pointer hover:border-teal-500/40 whitespace-nowrap">
+          <label className="px-4 py-3 rounded-xl glass-surface text-[#5B5B63] dark:text-[#B8F25A] text-xs font-bold flex items-center gap-2 cursor-pointer hover:border-[#E85D3F]/40 whitespace-nowrap">
             <FileSpreadsheet className="w-4 h-4" />
             استيراد Excel
             <input type="file" accept=".xlsx, .xls" className="hidden" onChange={handleExcelImport} />
@@ -2056,7 +2056,7 @@ function QuestionBank() {
           <button
             type="button"
             onClick={openAddModal}
-            className="flex-1 sm:flex-initial px-5 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+            className="flex-1 sm:flex-initial px-5 py-3 rounded-xl bg-[#E85D3F] hover:bg-[#E85D3F] text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
             إضافة سؤال جديد
@@ -2071,7 +2071,7 @@ function QuestionBank() {
             onClick={() => setSelectedSubject('all')}
             className={`w-full flex items-center justify-between px-4 py-3 rounded-xl text-xs font-bold transition-colors ${
               selectedSubject === 'all'
-                ? 'bg-sky-600 text-white'
+                ? 'bg-[#E85D3F] text-white'
                 : 'glass-surface text-slate-600 dark:text-slate-300'
             }`}
           >
@@ -2088,7 +2088,7 @@ function QuestionBank() {
               onClick={() => setSelectedSubject(subject)}
               className={`w-full flex items-center justify-between px-4 py-3 rounded-xl text-xs font-bold transition-colors ${
                 selectedSubject === subject
-                  ? 'bg-sky-600 text-white'
+                  ? 'bg-[#E85D3F] text-white'
                   : 'glass-surface text-slate-600 dark:text-slate-300'
               }`}
             >
@@ -2135,7 +2135,7 @@ function QuestionBank() {
                     setEditingQuestion({ ...q });
                     setIsModalOpen(true);
                   }}
-                  className="p-2.5 rounded-xl glass-surface text-slate-500 hover:text-sky-500"
+                  className="p-2.5 rounded-xl glass-surface text-slate-500 hover:text-[#E85D3F]"
                 >
                   <Edit className="w-4 h-4" />
                 </button>
@@ -2162,9 +2162,9 @@ function QuestionBank() {
         <div className="fixed inset-0 bg-black/65 backdrop-blur-sm z-[100] flex items-center justify-center p-4">
           <form
             onSubmit={handleSave}
-            className="glass-panel bg-white/95 dark:bg-slate-900/95 w-full max-w-2xl rounded-3xl overflow-hidden flex flex-col max-h-[90vh]"
+            className="glass-panel bg-white/95 dark:bg-[#15181F]/95 w-full max-w-2xl rounded-3xl overflow-hidden flex flex-col max-h-[90vh]"
           >
-            <div className="p-5 border-b border-slate-200/70 dark:border-white/[0.10] flex justify-between items-center">
+            <div className="p-5 border-b border-black/[0.06] dark:border-white/[0.10] flex justify-between items-center">
               <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
                 {editingQuestion.id ? 'تعديل سؤال' : 'إضافة سؤال جديد'}
               </h3>
@@ -2381,7 +2381,7 @@ function QuestionBank() {
                       ];
                       setEditingQuestion({ ...editingQuestion, options: { pairs } });
                     }}
-                    className="text-xs font-bold text-sky-500 hover:underline"
+                    className="text-xs font-bold text-[#E85D3F] hover:underline"
                   >
                     + إضافة زوج جديد
                   </button>
@@ -2395,7 +2395,7 @@ function QuestionBank() {
                   </label>
                   {(Array.isArray(editingQuestion.options) ? editingQuestion.options : ['']).map((item, idx) => (
                     <div key={idx} className="flex gap-2 items-center">
-                      <span className="w-6 h-6 rounded-lg bg-sky-600 text-white text-xs font-mono font-bold flex items-center justify-center shrink-0">
+                      <span className="w-6 h-6 rounded-lg bg-[#E85D3F] text-white text-xs font-mono font-bold flex items-center justify-center shrink-0">
                         {idx + 1}
                       </span>
                       <input
@@ -2420,18 +2420,18 @@ function QuestionBank() {
                         : [''];
                       setEditingQuestion({ ...editingQuestion, options: opts });
                     }}
-                    className="text-xs font-bold text-sky-500 hover:underline"
+                    className="text-xs font-bold text-[#E85D3F] hover:underline"
                   >
                     + إضافة عنصر
                   </button>
                 </div>
               )}
             </div>
-            <div className="p-4 border-t border-slate-200/70 dark:border-white/[0.10] flex justify-end gap-3">
+            <div className="p-4 border-t border-black/[0.06] dark:border-white/[0.10] flex justify-end gap-3">
               <button type="button" onClick={() => setIsModalOpen(false)} className="px-5 py-2 rounded-xl text-xs font-bold text-slate-500">
                 إلغاء
               </button>
-              <button type="submit" className="bg-sky-600 text-white px-6 py-2 rounded-xl text-xs font-bold">
+              <button type="submit" className="bg-[#E85D3F] text-white px-6 py-2 rounded-xl text-xs font-bold">
                 حفظ السؤال
               </button>
             </div>

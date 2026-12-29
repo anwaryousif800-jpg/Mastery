@@ -733,6 +733,65 @@ public class ItqanPrefsPlugin extends Plugin {
         call.resolve(result);
     }
 
+    @PluginMethod
+    public void setCopyPasteBlocked(PluginCall call) {
+        final boolean blocked = Boolean.TRUE.equals(call.getBoolean("blocked", true));
+        final boolean persist = Boolean.TRUE.equals(call.getBoolean("persist", true));
+        if (persist) {
+            try {
+                SharedPreferences prefs = getContext().getSharedPreferences(
+                    ItqanNotificationService.PREFS_NAME,
+                    Context.MODE_PRIVATE
+                );
+                prefs.edit().putBoolean("copyPasteBlocked", blocked).apply();
+            } catch (Throwable ignored) {}
+        }
+        if (getActivity() instanceof MainActivity) {
+            MainActivity main = (MainActivity) getActivity();
+            if (persist) {
+                main.setTempCopyPasteOverride(null);
+            } else {
+                main.setTempCopyPasteOverride(blocked);
+            }
+        }
+        JSObject result = new JSObject();
+        result.put("blocked", blocked);
+        result.put("persisted", persist);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void restoreCopyPastePolicy(PluginCall call) {
+        boolean effective = true;
+        if (getActivity() instanceof MainActivity) {
+            MainActivity main = (MainActivity) getActivity();
+            main.setTempCopyPasteOverride(null);
+            effective = main.isCopyPasteBlockedEffective();
+        }
+        JSObject result = new JSObject();
+        result.put("blocked", effective);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void getCopyPasteBlocked(PluginCall call) {
+        boolean blocked = true;
+        try {
+            if (getActivity() instanceof MainActivity) {
+                blocked = ((MainActivity) getActivity()).isCopyPasteBlockedEffective();
+            } else {
+                SharedPreferences prefs = getContext().getSharedPreferences(
+                    ItqanNotificationService.PREFS_NAME,
+                    Context.MODE_PRIVATE
+                );
+                blocked = prefs.getBoolean("copyPasteBlocked", true);
+            }
+        } catch (Throwable ignored) {}
+        JSObject result = new JSObject();
+        result.put("blocked", blocked);
+        call.resolve(result);
+    }
+
     private void startNotificationService(boolean checkNow) {
         try {
             Intent intent = new Intent(getContext(), ItqanNotificationService.class);

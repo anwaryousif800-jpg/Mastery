@@ -51,21 +51,21 @@ const ACCENT_THEMES: Record<
   }
 > = {
   sky: {
-    bgGradient: 'from-slate-950 via-sky-950 to-slate-900',
-    border: 'border-sky-400/30',
-    badge: 'bg-sky-500/20 text-sky-200 border-sky-400/30',
-    dot: 'bg-sky-400',
-    keyBg: 'bg-sky-500/15 border-sky-400/30 text-sky-100',
+    bgGradient: 'from-slate-950 via-[#15181F] to-slate-900',
+    border: 'border-[#E85D3F]/30',
+    badge: 'bg-[#E85D3F]/20 text-[#FFD0C4] border-[#E85D3F]/30',
+    dot: 'bg-[#F07154]',
+    keyBg: 'bg-[#E85D3F]/15 border-[#E85D3F]/30 text-[#FFE6DF]',
     canvasFrom: '#0c192c',
     canvasTo: '#082f49',
     canvasAccent: '#38bdf8',
   },
   teal: {
-    bgGradient: 'from-slate-950 via-teal-950 to-slate-900',
-    border: 'border-teal-400/30',
-    badge: 'bg-teal-500/20 text-teal-200 border-teal-400/30',
-    dot: 'bg-teal-400',
-    keyBg: 'bg-teal-500/15 border-teal-400/30 text-teal-100',
+    bgGradient: 'from-slate-950 via-[#15181F] to-slate-900',
+    border: 'border-[#E85D3F]/30',
+    badge: 'bg-[#E85D3F]/15 dark:bg-[#B8F25A]/18 text-[#C9462B] dark:text-[#B8F25A] border-[#E85D3F]/30',
+    dot: 'bg-[#FF8A2B]',
+    keyBg: 'bg-[#E85D3F]/12 dark:bg-[#B8F25A]/15 border-[#E85D3F]/25 text-[#141416] dark:text-[#EEFCD0]',
     canvasFrom: '#0b1c1f',
     canvasTo: '#115e59',
     canvasAccent: '#2dd4bf',
@@ -955,7 +955,7 @@ export function LessonVideoPlayer({
               <span className={`w-2 h-2 rounded-full ${theme.dot} ${playing ? 'animate-pulse' : ''}`} />
               <span>الشريحة {slideIdx + 1}</span>
               {loadingAudio && (
-                <span className="inline-flex items-center gap-1 text-sky-300 ms-2">
+                <span className="inline-flex items-center gap-1 text-[#FF8A6E] ms-2">
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   جاري تجهيز الصوت العربي...
                 </span>
@@ -1075,7 +1075,7 @@ export function LessonVideoPlayer({
                     }}
                   />
                   <div className="absolute top-2.5 right-2.5 px-2.5 py-1 rounded-full bg-slate-950/75 border border-white/15 text-[10.5px] font-extrabold text-white inline-flex items-center gap-1.5 backdrop-blur-sm">
-                    <ImageIcon className="w-3 h-3 text-sky-300" />
+                    <ImageIcon className="w-3 h-3 text-[#FF8A6E]" />
                     {currentSlide.realWorldScenario?.context || 'مشهد واقعي مولّد'}
                   </div>
                 </div>
@@ -1139,7 +1139,7 @@ export function LessonVideoPlayer({
           <button
             type="button"
             onClick={handleTogglePlay}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white text-slate-900 hover:bg-slate-100 text-xs font-extrabold transition-colors"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white text-slate-900 hover:bg-[#ECEAE3] text-xs font-extrabold transition-colors"
           >
             {playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
             <span>{playing ? 'إيقاف مؤقت' : 'تشغيل الشرح'}</span>

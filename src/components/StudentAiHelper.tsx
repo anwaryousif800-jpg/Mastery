@@ -630,10 +630,10 @@ export function StudentAiHelper({
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="w-full glass-surface hover:border-sky-500/40 rounded-2xl p-4 flex items-center justify-between gap-3 transition-colors group"
+          className="w-full glass-surface hover:border-[#E85D3F]/40 rounded-2xl p-4 flex items-center justify-between gap-3 transition-colors group"
         >
           <div className="flex items-center gap-3 text-right">
-            <div className="w-10 h-10 rounded-xl bg-sky-500/15 border border-sky-500/25 flex items-center justify-center text-sky-500 shrink-0">
+            <div className="w-10 h-10 rounded-xl bg-[#E85D3F]/15 border border-[#E85D3F]/25 flex items-center justify-center text-[#E85D3F] shrink-0">
               <Sparkles className="w-5 h-5" />
             </div>
             <div>
@@ -658,13 +658,13 @@ export function StudentAiHelper({
               </p>
             </div>
           </div>
-          <MessageCircleQuestion className="w-5 h-5 text-sky-500 shrink-0 group-hover:scale-105 transition-transform" />
+          <MessageCircleQuestion className="w-5 h-5 text-[#E85D3F] shrink-0 group-hover:scale-105 transition-transform" />
         </button>
       ) : (
-        <div className="glass-panel rounded-3xl overflow-hidden border border-sky-500/30">
-          <div className="px-5 py-4 border-b border-slate-200/70 dark:border-white/[0.10] flex items-center justify-between gap-3">
+        <div className="glass-panel rounded-3xl overflow-hidden border border-[#E85D3F]/30">
+          <div className="px-5 py-4 border-b border-black/[0.06] dark:border-white/[0.10] flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
-              <span className="w-9 h-9 rounded-xl bg-sky-500/15 border border-sky-500/25 flex items-center justify-center text-sky-500">
+              <span className="w-9 h-9 rounded-xl bg-[#E85D3F]/15 border border-[#E85D3F]/25 flex items-center justify-center text-[#E85D3F]">
                 <Sparkles className="w-4 h-4" />
               </span>
               <div>
@@ -683,7 +683,7 @@ export function StudentAiHelper({
                 type="button"
                 onClick={handleReset}
                 title="بدء محادثة جديدة"
-                className="p-2 rounded-xl text-slate-400 hover:text-sky-500 hover:bg-sky-500/10 transition-colors"
+                className="p-2 rounded-xl text-slate-400 hover:text-[#E85D3F] hover:bg-[#E85D3F]/10 transition-colors"
               >
                 <RotateCcw className="w-4 h-4" />
               </button>
@@ -691,7 +691,7 @@ export function StudentAiHelper({
                 type="button"
                 onClick={() => setOpen(false)}
                 title="إغلاق المساعد"
-                className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-200/50 dark:hover:bg-white/[0.06] transition-colors"
+                className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-[#ECEAE3] dark:hover:bg-white/[0.06] transition-colors"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -699,7 +699,7 @@ export function StudentAiHelper({
           </div>
 
           {!isSignedIn && recoveryStep !== 'idle' && (
-            <div className="px-4 py-2 bg-teal-500/10 border-b border-teal-500/25 flex items-center justify-between gap-2 text-[11px] font-bold text-teal-700 dark:text-teal-300">
+            <div className="px-4 py-2 bg-[#E85D3F]/10 dark:bg-[#B8F25A]/10 border-b border-[#E85D3F]/25 flex items-center justify-between gap-2 text-[11px] font-bold text-[#141416] dark:text-[#B8F25A]">
               <span className="inline-flex items-center gap-1.5">
                 <ShieldCheck className="w-3.5 h-3.5" />
                 {recoveryStep === 'await_name'
@@ -711,7 +711,7 @@ export function StudentAiHelper({
               <button
                 type="button"
                 onClick={cancelVerificationFlow}
-                className="underline hover:text-teal-500 shrink-0"
+                className="underline hover:text-[#E85D3F] shrink-0"
               >
                 إلغاء
               </button>
@@ -719,7 +719,7 @@ export function StudentAiHelper({
           )}
 
           {!isSignedIn && activeRecovery && recoveryStep === 'idle' && (
-            <div className="px-4 py-2.5 bg-sky-500/10 border-b border-sky-500/25 flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-sky-700 dark:text-sky-300">
+            <div className="px-4 py-2.5 bg-[#E85D3F]/10 border-b border-[#E85D3F]/25 flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-[#C9462B] dark:text-[#FF8A6E]">
               <span className="inline-flex items-center gap-1.5">
                 <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
                 <span>
@@ -736,7 +736,7 @@ export function StudentAiHelper({
                   type="button"
                   disabled={checkingReply}
                   onClick={() => void checkActiveRecoveryReply(true)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white disabled:opacity-50"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#E85D3F] hover:bg-[#E85D3F] text-white disabled:opacity-50"
                 >
                   <RefreshCw className={`w-3 h-3 ${checkingReply ? 'animate-spin' : ''}`} />
                   <span>فحص رد الإدارة</span>
@@ -761,7 +761,7 @@ export function StudentAiHelper({
                 <div
                   className={`max-w-[90%] rounded-2xl px-4 py-2.5 text-xs sm:text-sm leading-relaxed whitespace-pre-wrap space-y-2 ${
                     msg.role === 'user'
-                      ? 'bg-sky-600 text-white font-semibold'
+                      ? 'bg-[#E85D3F] text-white font-semibold'
                       : msg.badge
                         ? 'bg-emerald-500/15 border border-emerald-500/35 text-slate-900 dark:text-white'
                         : 'glass-surface text-slate-800 dark:text-slate-100'
@@ -778,7 +778,7 @@ export function StudentAiHelper({
                     <button
                       type="button"
                       onClick={() => void handleCopyText(idx, msg.copyText!)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-700 dark:text-sky-300 text-[11px] font-bold transition-colors"
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#E85D3F]/15 hover:bg-[#E85D3F]/25 text-[#C9462B] dark:text-[#FF8A6E] text-[11px] font-bold transition-colors"
                     >
                       {copiedIdx === idx ? (
                         <>
@@ -799,7 +799,7 @@ export function StudentAiHelper({
             {loading && (
               <div className="flex justify-end">
                 <div className="glass-surface rounded-2xl px-4 py-2.5 text-xs text-slate-500 dark:text-slate-300 flex items-center gap-2">
-                  <Loader2 className="w-4 h-4 animate-spin text-sky-500" />
+                  <Loader2 className="w-4 h-4 animate-spin text-[#E85D3F]" />
                   <span>{recoveryStep !== 'idle' ? 'جاري إرسال طلب التحقق...' : 'جاري التفكير...'}</span>
                 </div>
               </div>
@@ -815,7 +815,7 @@ export function StudentAiHelper({
                   type="button"
                   disabled={loading}
                   onClick={() => void sendQuestion(q)}
-                  className="text-[11px] font-semibold px-3 py-1.5 rounded-xl glass-surface text-slate-700 dark:text-slate-200 hover:border-sky-500/40 transition-colors disabled:opacity-50"
+                  className="text-[11px] font-semibold px-3 py-1.5 rounded-xl glass-surface text-slate-700 dark:text-slate-200 hover:border-[#E85D3F]/40 transition-colors disabled:opacity-50"
                 >
                   {q}
                 </button>
@@ -832,7 +832,7 @@ export function StudentAiHelper({
               <button
                 type="button"
                 onClick={() => setShowGuide((prev) => !prev)}
-                className="underline text-sky-600 dark:text-sky-400 font-bold"
+                className="underline text-[#D44C2F] dark:text-[#FF7A5C] font-bold"
               >
                 {showGuide ? 'إخفاء دليل حلول الدخول السريع' : 'عرض دليل حلول الدخول السريع (ثابت)'}
               </button>
@@ -849,7 +849,7 @@ export function StudentAiHelper({
 
           <form
             onSubmit={handleSubmit}
-            className="p-3 border-t border-slate-200/70 dark:border-white/[0.10] flex items-center gap-2"
+            className="p-3 border-t border-black/[0.06] dark:border-white/[0.10] flex items-center gap-2"
           >
             <input
               type="text"
@@ -863,7 +863,7 @@ export function StudentAiHelper({
               type="submit"
               disabled={loading || !input.trim()}
               aria-label="إرسال"
-              className="min-h-[42px] min-w-[42px] rounded-xl bg-sky-600 hover:bg-sky-500 text-white flex items-center justify-center transition-colors disabled:opacity-45 shrink-0"
+              className="min-h-[42px] min-w-[42px] rounded-xl bg-[#E85D3F] hover:bg-[#E85D3F] text-white flex items-center justify-center transition-colors disabled:opacity-45 shrink-0"
             >
               <Send className="w-4 h-4" />
             </button>

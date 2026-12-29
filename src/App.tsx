@@ -30,6 +30,7 @@ import {
   openExternalDownload,
   requestNotificationPermission,
   scheduleLocalNotification,
+  setNativeCopyPasteBlocked,
   setNativeScreenshotBlocked,
   subscribeNativeAppForeground,
   subscribeNativeBackButton,
@@ -37,6 +38,7 @@ import {
   subscribePushNotificationAction,
   syncBackgroundNotificationConfig,
 } from './lib/capacitorBridge';
+import { setGlobalCopyPastePolicy } from './lib/copyPasteGuard';
 import { fetchTeacherSettings } from './lib/firestoreService';
 import { checkLatestAndroidUpdate } from './lib/appUpdates';
 import { getApiBaseUrl, initNativeApiBaseUrl } from './lib/api';
@@ -93,7 +95,11 @@ function AppShell() {
   useEffect(() => {
     if (role === 'teacher' && teacherProfile?.uid && !isExamView) {
       fetchTeacherSettings(teacherProfile.uid)
-        .then((s) => setNativeScreenshotBlocked(Boolean(s.defaultPreventScreenshot), true))
+        .then((s) => {
+          void setNativeScreenshotBlocked(Boolean(s.defaultPreventScreenshot), true);
+          void setNativeCopyPasteBlocked(Boolean(s.defaultPreventCopyPaste), true);
+          setGlobalCopyPastePolicy(Boolean(s.defaultPreventCopyPaste));
+        })
         .catch(() => {});
     }
   }, [role, teacherProfile?.uid, isExamView]);
@@ -246,23 +252,13 @@ function AppShell() {
 
   return (
     <div
-      className={`min-h-screen w-full max-w-full overflow-x-clip rtl flex flex-col ${
-        isStudentPortalView
-          ? 'bg-[#F5F4F0] dark:bg-[#0B0C0E] pb-24 md:pb-0'
-          : isHomeView
-            ? 'bg-[#F5F4F0] dark:bg-[#0B0C0E] pb-20 md:pb-0'
-            : 'ambient-canvas pb-20 md:pb-0'
+      className={`min-h-screen w-full max-w-full overflow-x-clip rtl flex flex-col bg-[#F5F4F0] dark:bg-[#0B0C0E] ${
+        isStudentPortalView ? 'pb-24 md:pb-0' : 'pb-20 md:pb-0'
       }`}
       dir="rtl"
     >
       {!isExamView && (
-        <header
-          className={`sticky top-0 z-50 w-full backdrop-blur-xl border-b ${
-            isStudentPortalView || isHomeView
-              ? 'border-black/[0.06] dark:border-white/[0.08] bg-[#F5F4F0]/85 dark:bg-[#0B0C0E]/85'
-              : 'border-slate-200/70 dark:border-white/[0.10] bg-white/70 dark:bg-[#070B14]/75'
-          }`}
-        >
+        <header className="sticky top-0 z-50 w-full backdrop-blur-xl border-b border-black/[0.06] dark:border-white/[0.08] bg-[#F5F4F0]/88 dark:bg-[#0B0C0E]/88">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 h-[68px] flex items-center justify-between gap-3 sm:gap-6 min-w-0">
             <div
               onClick={handleSecretLogoTap}
@@ -360,7 +356,7 @@ function AppShell() {
         <Suspense
           fallback={
             <div className="flex items-center justify-center py-24">
-              <div className="w-10 h-10 border-4 border-sky-500 border-t-transparent rounded-full animate-spin" />
+              <div className="w-10 h-10 border-4 border-[#E85D3F] border-t-transparent rounded-full animate-spin" />
             </div>
           }
         >

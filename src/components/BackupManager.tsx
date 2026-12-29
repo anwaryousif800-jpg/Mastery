@@ -184,9 +184,9 @@ export function BackupManager() {
     <div className="space-y-6">
       {/* Header & Export Card */}
       <div className="glass-panel rounded-3xl p-6 sm:p-8 space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/70 dark:border-white/[0.10] pb-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-black/[0.06] dark:border-white/[0.10] pb-4">
           <div className="flex items-center gap-3.5">
-            <div className="w-11 h-11 rounded-2xl bg-teal-500/15 border border-teal-500/25 flex items-center justify-center text-teal-600 dark:text-teal-400 shrink-0">
+            <div className="w-11 h-11 rounded-2xl bg-[#E85D3F]/15 dark:bg-[#B8F25A]/15 border border-[#E85D3F]/25 flex items-center justify-center text-[#5B5B63] dark:text-[#B8F25A] shrink-0">
               <Database className="w-5 h-5" />
             </div>
             <div>
@@ -202,7 +202,7 @@ export function BackupManager() {
             type="button"
             onClick={loadCounts}
             disabled={loadingCounts || isBusy}
-            className="glass-surface px-3.5 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:border-sky-500/40 flex items-center gap-1.5 self-start sm:self-auto disabled:opacity-50"
+            className="glass-surface px-3.5 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:border-[#E85D3F]/40 flex items-center gap-1.5 self-start sm:self-auto disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loadingCounts ? 'animate-spin' : ''}`} />
             تحديث الأرقام
@@ -217,7 +217,7 @@ export function BackupManager() {
         )}
 
         {success && (
-          <div className="bg-teal-500/10 border border-teal-500/25 text-teal-700 dark:text-teal-300 p-3.5 rounded-xl flex items-start gap-2.5 text-xs font-semibold">
+          <div className="bg-[#E85D3F]/10 dark:bg-[#B8F25A]/10 border border-[#E85D3F]/25 dark:border-[#B8F25A]/25 text-[#141416] dark:text-[#B8F25A] p-3.5 rounded-xl flex items-start gap-2.5 text-xs font-semibold">
             <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
             <span>{success}</span>
           </div>
@@ -240,7 +240,7 @@ export function BackupManager() {
         {/* Last Backup Info */}
         <div className="glass-surface rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2 text-slate-600 dark:text-slate-300">
-            <ShieldCheck className="w-4 h-4 text-teal-500 shrink-0" />
+            <ShieldCheck className="w-4 h-4 text-[#E85D3F] shrink-0" />
             {lastBackup ? (
               <span>
                 آخر نسخة تم تنزيلها:{' '}
@@ -261,9 +261,9 @@ export function BackupManager() {
               <span>{progressLabel || 'جاري التنفيذ...'}</span>
               <span className="tabular-nums">{progressPercent}%</span>
             </div>
-            <div className="h-2 rounded-full bg-slate-200/80 dark:bg-white/[0.08] overflow-hidden">
+            <div className="h-2 rounded-full bg-[#ECEAE3] dark:bg-white/[0.08] overflow-hidden">
               <div
-                className="h-full bg-teal-500 transition-all duration-300"
+                className="h-full bg-[#141416] dark:bg-[#B8F25A] transition-all duration-300"
                 style={{ width: `${progressPercent}%` }}
               />
             </div>
@@ -274,7 +274,7 @@ export function BackupManager() {
           type="button"
           onClick={handleExportBackup}
           disabled={isBusy}
-          className="w-full py-3.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+          className="w-full py-3.5 rounded-xl bg-[#141416] text-white dark:bg-[#B8F25A] dark:text-[#0B0C0E] hover:bg-[#26262B] dark:hover:bg-[#a6e047] font-bold text-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
         >
           <Download className="w-4 h-4" />
           {exporting ? 'جاري تجهيز النسخة...' : 'إنشاء وتحميل نسخة احتياطية كاملة (JSON)'}
@@ -283,8 +283,8 @@ export function BackupManager() {
 
       {/* Restore & Dry-Run Card */}
       <div className="glass-panel rounded-3xl p-6 sm:p-8 space-y-5">
-        <div className="flex items-center gap-3.5 border-b border-slate-200/70 dark:border-white/[0.10] pb-4">
-          <div className="w-11 h-11 rounded-2xl bg-sky-500/15 border border-sky-500/25 flex items-center justify-center text-sky-500 shrink-0">
+        <div className="flex items-center gap-3.5 border-b border-black/[0.06] dark:border-white/[0.10] pb-4">
+          <div className="w-11 h-11 rounded-2xl bg-[#E85D3F]/15 border border-[#E85D3F]/25 flex items-center justify-center text-[#E85D3F] shrink-0">
             <Upload className="w-5 h-5" />
           </div>
           <div>
@@ -309,9 +309,9 @@ export function BackupManager() {
           type="button"
           onClick={() => fileInputRef.current?.click()}
           disabled={isBusy}
-          className="w-full glass-surface hover:border-sky-500/50 rounded-2xl p-6 border-2 border-dashed border-slate-300 dark:border-white/[0.15] flex flex-col items-center gap-2 text-center transition-colors disabled:opacity-50"
+          className="w-full glass-surface hover:border-[#E85D3F]/50 rounded-2xl p-6 border-2 border-dashed border-black/[0.12] dark:border-white/[0.15] flex flex-col items-center gap-2 text-center transition-colors disabled:opacity-50"
         >
-          <FileJson className="w-8 h-8 text-sky-500" />
+          <FileJson className="w-8 h-8 text-[#E85D3F]" />
           <span className="text-sm font-bold text-slate-900 dark:text-white">
             {selectedFileName || 'اضغط لاختيار ملف النسخة الاحتياطية (.json)'}
           </span>
@@ -356,11 +356,11 @@ export function BackupManager() {
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-200/70 dark:border-white/[0.08]">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-2 border-t border-black/[0.06] dark:border-white/[0.08]">
                 {COLLECTION_KEYS.filter((k) => parsedPayload.counts[k] > 0).map((key) => (
                   <div
                     key={key}
-                    className="flex items-center justify-between gap-2 text-xs px-3 py-1.5 rounded-xl bg-slate-100/70 dark:bg-white/[0.04]"
+                    className="flex items-center justify-between gap-2 text-xs px-3 py-1.5 rounded-xl bg-[#ECEAE3]/70 dark:bg-white/[0.04]"
                   >
                     <span className="text-slate-600 dark:text-slate-300 truncate">
                       {COLLECTION_LABELS[key]}
@@ -380,7 +380,7 @@ export function BackupManager() {
                   name="restoreMode"
                   checked={restoreMode === 'missing_only'}
                   onChange={() => setRestoreMode('missing_only')}
-                  className="mt-1 accent-teal-600"
+                  className="mt-1 accent-[#E85D3F]"
                 />
                 <div className="space-y-0.5">
                   <p className="text-sm font-bold text-slate-900 dark:text-white">
@@ -397,7 +397,7 @@ export function BackupManager() {
                   name="restoreMode"
                   checked={restoreMode === 'merge_update'}
                   onChange={() => setRestoreMode('merge_update')}
-                  className="mt-1 accent-sky-600"
+                  className="mt-1 accent-[#E85D3F]"
                 />
                 <div className="space-y-0.5">
                   <p className="text-sm font-bold text-slate-900 dark:text-white">
@@ -416,7 +416,7 @@ export function BackupManager() {
                   type="button"
                   onClick={() => runRestore(true)}
                   disabled={isBusy}
-                  className="flex-1 py-3 rounded-xl glass-surface border border-sky-500/40 text-sky-700 dark:text-sky-300 hover:bg-sky-500/10 font-bold text-sm transition-colors disabled:opacity-50"
+                  className="flex-1 py-3 rounded-xl glass-surface border border-[#E85D3F]/40 text-[#C9462B] dark:text-[#FF8A6E] hover:bg-[#E85D3F]/10 font-bold text-sm transition-colors disabled:opacity-50"
                 >
                   تجربة استعادة (فحص آمن بدون تعديل)
                 </button>
@@ -424,7 +424,7 @@ export function BackupManager() {
                   type="button"
                   onClick={() => setConfirmingRestore(true)}
                   disabled={isBusy}
-                  className="flex-1 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-sm transition-colors disabled:opacity-50"
+                  className="flex-1 py-3 rounded-xl bg-[#E85D3F] hover:bg-[#E85D3F] text-white font-bold text-sm transition-colors disabled:opacity-50"
                 >
                   تنفيذ الاستعادة الفعلية
                 </button>
@@ -462,7 +462,7 @@ export function BackupManager() {
 
         {restoreReport && (
           <div className="glass-surface rounded-2xl p-4 sm:p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 dark:border-white/[0.08] pb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/[0.06] dark:border-white/[0.08] pb-3">
               <h4 className="font-extrabold text-sm text-slate-900 dark:text-white">
                 {restoreReport.dryRun ? 'تقرير الفحص التجريبي (لم يُعدَّل أي سجل)' : 'تقرير تنفيذ الاستعادة'}
               </h4>
@@ -472,19 +472,19 @@ export function BackupManager() {
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
-              <div className="rounded-xl bg-teal-500/10 p-2.5">
-                <p className="text-lg font-extrabold text-teal-600 dark:text-teal-400 tabular-nums">
+              <div className="rounded-xl bg-[#E85D3F]/10 dark:bg-[#B8F25A]/10 p-2.5">
+                <p className="text-lg font-extrabold text-[#5B5B63] dark:text-[#B8F25A] tabular-nums">
                   {restoreReport.totalCreated}
                 </p>
                 <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">إضافة</p>
               </div>
-              <div className="rounded-xl bg-sky-500/10 p-2.5">
-                <p className="text-lg font-extrabold text-sky-600 dark:text-sky-400 tabular-nums">
+              <div className="rounded-xl bg-[#E85D3F]/10 p-2.5">
+                <p className="text-lg font-extrabold text-[#D44C2F] dark:text-[#FF7A5C] tabular-nums">
                   {restoreReport.totalUpdated}
                 </p>
                 <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">تحديث</p>
               </div>
-              <div className="rounded-xl bg-slate-200/60 dark:bg-white/[0.06] p-2.5">
+              <div className="rounded-xl bg-[#ECEAE3] dark:bg-white/[0.06] p-2.5">
                 <p className="text-lg font-extrabold text-slate-700 dark:text-slate-200 tabular-nums">
                   {restoreReport.totalSkipped}
                 </p>
@@ -504,7 +504,7 @@ export function BackupManager() {
                 .map((s) => (
                   <div
                     key={s.key}
-                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-100/60 dark:bg-white/[0.03]"
+                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#ECEAE3]/60 dark:bg-white/[0.03]"
                   >
                     <span className="font-bold text-slate-800 dark:text-slate-100">{s.label}</span>
                     <div className="flex items-center gap-3 text-[11px] font-semibold tabular-nums text-slate-600 dark:text-slate-300">
@@ -517,7 +517,7 @@ export function BackupManager() {
                 ))}
             </div>
 
-            <div className="space-y-1 text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed pt-2 border-t border-slate-200/70 dark:border-white/[0.08]">
+            <div className="space-y-1 text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed pt-2 border-t border-black/[0.06] dark:border-white/[0.08]">
               {restoreReport.notes.map((n, i) => (
                 <p key={i}>• {n}</p>
               ))}

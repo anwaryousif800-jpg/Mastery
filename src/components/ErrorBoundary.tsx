@@ -46,7 +46,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
             <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">{friendlyText}</p>
             <button
               onClick={() => window.location.reload()}
-              className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-semibold transition-colors"
+              className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#E85D3F] hover:bg-[#E85D3F] text-white font-semibold transition-colors"
             >
               <RefreshCw className="w-4 h-4" />
               إعادة تحميل الصفحة

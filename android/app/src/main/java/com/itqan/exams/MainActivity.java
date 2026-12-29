@@ -10,6 +10,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Message;
 import android.util.Log;
+import android.view.ActionMode;
 import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
@@ -47,7 +48,9 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
   }
 
   private static final String PREF_SCREENSHOT_BLOCKED = "screenshotBlocked";
+  private static final String PREF_COPY_PASTE_BLOCKED = "copyPasteBlocked";
   private volatile Boolean tempScreenshotOverride = null;
+  private volatile Boolean tempCopyPasteOverride = null;
 
   public boolean isScreenshotBlockedEffective() {
     Boolean overrideVal = tempScreenshotOverride;
@@ -66,6 +69,55 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
   public void setTempScreenshotOverride(Boolean overrideBlocked) {
     tempScreenshotOverride = overrideBlocked;
     runOnUiThread(this::applyScreenshotPolicy);
+  }
+
+  public boolean isCopyPasteBlockedEffective() {
+    Boolean overrideVal = tempCopyPasteOverride;
+    if (overrideVal != null) return overrideVal;
+    try {
+      android.content.SharedPreferences prefs = getSharedPreferences(
+        ItqanNotificationService.PREFS_NAME,
+        MODE_PRIVATE
+      );
+      return prefs.getBoolean(PREF_COPY_PASTE_BLOCKED, true);
+    } catch (Throwable ignored) {
+      return true;
+    }
+  }
+
+  public void setTempCopyPasteOverride(Boolean overrideBlocked) {
+    tempCopyPasteOverride = overrideBlocked;
+    runOnUiThread(this::applyCopyPastePolicy);
+  }
+
+  public void applyCopyPastePolicy() {
+    final boolean blocked = isCopyPasteBlockedEffective();
+    try {
+      if (getBridge() != null && getBridge().getWebView() != null) {
+        WebView webView = getBridge().getWebView();
+        webView.setLongClickable(!blocked);
+        webView.setHapticFeedbackEnabled(!blocked);
+        if (blocked) {
+          webView.setOnLongClickListener(v -> true);
+        } else {
+          webView.setOnLongClickListener(null);
+        }
+      }
+    } catch (Throwable ignored) {
+      // Ignore on restricted WebViews
+    }
+  }
+
+  @Override
+  public void onActionModeStarted(ActionMode mode) {
+    super.onActionModeStarted(mode);
+    if (isCopyPasteBlockedEffective() && mode != null) {
+      try {
+        mode.finish();
+      } catch (Throwable ignored) {
+        // Ignore finish errors on custom OEM ROMs
+      }
+    }
   }
 
   public void applyScreenshotPolicy() {
@@ -186,6 +238,7 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
     super.onCreate(savedInstanceState);
     hideSystemActionBar();
     applyScreenshotPolicy();
+    applyCopyPastePolicy();
     setupWebViewMediaPermissions();
     createUpdatesNotificationChannel();
     subscribeToUpdatesTopicSafely();
@@ -196,6 +249,7 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
   public void onStart() {
     super.onStart();
     applyScreenshotPolicy();
+    applyCopyPastePolicy();
   }
 
   @Override
@@ -209,6 +263,7 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
     super.onWindowFocusChanged(hasFocus);
     if (hasFocus) {
       applyScreenshotPolicy();
+      applyCopyPastePolicy();
     }
   }
 
@@ -299,6 +354,7 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
     super.onResume();
     ItqanPrefsPlugin.snapshotCallState(this);
     applyScreenshotPolicy();
+    applyCopyPastePolicy();
     startBackgroundNotificationServiceSafely();
   }
 
