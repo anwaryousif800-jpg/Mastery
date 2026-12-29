@@ -58,6 +58,11 @@ import { TeacherAdministration } from './TeacherAdministration';
 import { AiQuestionExtractor } from './AiQuestionExtractor';
 import { AiLessonStudio } from './AiLessonStudio';
 import { NotificationsManager, TEACHER_SEEN_NOTIFS_KEY } from './NotificationsManager';
+import {
+  DashboardStatusFilter,
+  DashboardTimeframe,
+  TeacherDashboardBento,
+} from './TeacherDashboardBento';
 
 export function TeacherPortal() {
   const navigate = useNavigate();
@@ -213,22 +218,22 @@ export function TeacherPortal() {
   return (
     <div className="grid grid-cols-12 gap-6 lg:gap-8">
       <aside className="col-span-12 lg:col-span-3 grid grid-cols-2 sm:grid-cols-3 lg:flex lg:flex-col gap-2">
-        <div className="hidden lg:flex items-center gap-3 p-4 mb-2 glass-panel rounded-2xl">
+        <div className="hidden lg:flex items-center gap-3 p-4 mb-2 rounded-[22px] bg-[#0B0C0E] border border-white/[0.08] text-white shadow-lg">
           {teacherProfile.photoUrl ? (
             <img
               src={teacherProfile.photoUrl}
               alt={teacherProfile.name}
               referrerPolicy="no-referrer"
-              className="w-11 h-11 rounded-xl object-cover shrink-0"
+              className="w-11 h-11 rounded-2xl object-cover shrink-0 ring-2 ring-[#B8F25A]/40"
             />
           ) : (
-            <div className="w-11 h-11 rounded-xl bg-sky-500/20 text-sky-500 flex items-center justify-center font-bold shrink-0">
+            <div className="w-11 h-11 rounded-2xl bg-[#B8F25A] text-[#0B0C0E] flex items-center justify-center font-extrabold shrink-0">
               {teacherProfile.name.charAt(0)}
             </div>
           )}
           <div className="min-w-0">
-            <p className="font-bold text-sm text-slate-900 dark:text-white truncate">{teacherProfile.name}</p>
-            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{teacherProfile.email}</p>
+            <p className="font-extrabold text-sm text-white truncate">{teacherProfile.name}</p>
+            <p className="text-xs text-[#9BA3B2] truncate">{teacherProfile.email}</p>
           </div>
         </div>
 
@@ -241,16 +246,16 @@ export function TeacherPortal() {
             <Link
               key={item.path}
               to={item.path}
-              className={`min-h-[44px] flex items-center gap-2.5 px-3.5 py-2.5 lg:px-4 lg:py-3 rounded-xl text-xs sm:text-sm font-bold transition-colors ${
+              className={`min-h-[44px] flex items-center gap-2.5 px-3.5 py-2.5 lg:px-4 lg:py-3 rounded-2xl text-xs sm:text-sm font-bold transition-colors ${
                 active
-                  ? 'bg-sky-600 text-white shadow-sm'
-                  : 'glass-surface text-slate-700 dark:text-slate-200 hover:border-sky-500/40'
+                  ? 'bg-[#0B0C0E] text-[#B8F25A] dark:bg-[#B8F25A] dark:text-[#0B0C0E] shadow-sm border border-transparent'
+                  : 'glass-surface text-slate-700 dark:text-slate-200 hover:border-[#B8F25A]/50'
               }`}
             >
               <Icon className="w-4 h-4 shrink-0" />
               <span className="truncate">{item.label}</span>
               {item.path === '/teacher/notifications' && unreadInboxCount > 0 && (
-                <span className="font-mono tabular-nums bg-red-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full ms-auto shrink-0">
+                <span className="font-mono tabular-nums bg-[#FF8A2B] text-[#0B0C0E] text-[10px] font-extrabold px-1.5 py-0.5 rounded-full ms-auto shrink-0">
                   {unreadInboxCount}
                 </span>
               )}
@@ -285,13 +290,15 @@ export function TeacherPortal() {
 }
 
 function Dashboard() {
-  const { teacherProfile } = useAuth();
+  const { teacherProfile, isAdmin } = useAuth();
   const [submissions, setSubmissions] = useState<Submission[]>([]);
+  const [quizzes, setQuizzes] = useState<Quiz[]>([]);
+  const [studentsCount, setStudentsCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'completed' | 'disqualified' | 'in_progress'>('all');
+  const [statusFilter, setStatusFilter] = useState<DashboardStatusFilter>('all');
   const [subjectFilter, setSubjectFilter] = useState<string>('all');
-  const [showOnlyRecent, setShowOnlyRecent] = useState(false);
+  const [timeframe, setTimeframe] = useState<DashboardTimeframe>('all');
   const [exportingType, setExportingType] = useState<'pdf' | 'excel' | null>(null);
   const [exportNotice, setExportNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
@@ -299,15 +306,21 @@ function Dashboard() {
     if (teacherProfile) {
       loadData();
     }
-  }, [teacherProfile]);
+  }, [teacherProfile, isAdmin]);
 
   async function loadData() {
     if (!teacherProfile) return;
     setLoading(true);
     try {
       // Strict teacher-student isolation: teachers only see results of their own students/quizzes
-      const data = await fetchSubmissionsForTeacher(teacherProfile.uid, false);
-      setSubmissions(data.filter((s) => s.status !== 'reset' && s.status !== 'archived'));
+      const [subData, quizData, studentData] = await Promise.all([
+        fetchSubmissionsForTeacher(teacherProfile.uid, false),
+        fetchQuizzesForTeacher(teacherProfile.uid, isAdmin).catch(() => [] as Quiz[]),
+        fetchStudentsForTeacher(teacherProfile.uid, false).catch(() => [] as StudentAccount[]),
+      ]);
+      setSubmissions(subData.filter((s) => s.status !== 'reset' && s.status !== 'archived'));
+      setQuizzes(quizData);
+      setStudentsCount(studentData.length);
     } finally {
       setLoading(false);
     }
@@ -326,7 +339,10 @@ function Dashboard() {
   }
 
   const dashboardSubjects = Array.from(
-    new Set(submissions.map((s) => s.quizSubject || 'عام'))
+    new Set([
+      ...submissions.map((s) => s.quizSubject || 'عام'),
+      ...quizzes.map((q) => q.subject || 'عام'),
+    ])
   ).sort();
 
   const filteredSubmissions = submissions.filter((s) => {
@@ -336,13 +352,16 @@ function Dashboard() {
     const matchesStatus = statusFilter === 'all' || s.status === statusFilter;
     const matchesSubject = subjectFilter === 'all' || (s.quizSubject || 'عام') === subjectFilter;
 
-    let matchesRecent = true;
-    if (showOnlyRecent && s.startedAt) {
-      const diffHours = (Date.now() - new Date(s.startedAt).getTime()) / (1000 * 60 * 60);
-      matchesRecent = diffHours <= 24;
+    let matchesTime = true;
+    if (timeframe !== 'all' && (s.completedAt || s.startedAt)) {
+      const refTime = new Date(s.completedAt || s.startedAt).getTime();
+      const diffHours = (Date.now() - refTime) / (1000 * 60 * 60);
+      if (timeframe === '24h') matchesTime = diffHours <= 24;
+      else if (timeframe === '7d') matchesTime = diffHours <= 24 * 7;
+      else if (timeframe === '30d') matchesTime = diffHours <= 24 * 30;
     }
 
-    return matchesSearch && matchesStatus && matchesSubject && matchesRecent;
+    return matchesSearch && matchesStatus && matchesSubject && matchesTime;
   });
 
   async function handleResetAllVisible() {
@@ -463,10 +482,25 @@ function Dashboard() {
 
   return (
     <div className="space-y-6">
+      <TeacherDashboardBento
+        teacherName={teacherProfile?.name || ''}
+        quizzes={quizzes}
+        submissions={submissions}
+        filteredSubmissions={filteredSubmissions}
+        studentsCount={studentsCount}
+        timeframe={timeframe}
+        onTimeframeChange={setTimeframe}
+        subjectFilter={subjectFilter}
+        onSubjectFilterChange={setSubjectFilter}
+        statusFilter={statusFilter}
+        onStatusFilterChange={setStatusFilter}
+        subjects={dashboardSubjects}
+      />
+
       <div className="glass-panel rounded-3xl p-6 space-y-5">
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
           <div>
-            <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white">نتائج الطلاب وترتيبهم</h1>
+            <h2 className="text-xl font-extrabold text-slate-900 dark:text-white">نتائج الطلاب وترتيبهم</h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-1">
               إجمالي السجلات المعروضة: {filteredSubmissions.length}
             </p>
@@ -550,15 +584,15 @@ function Dashboard() {
 
           <button
             type="button"
-            onClick={() => setShowOnlyRecent(!showOnlyRecent)}
+            onClick={() => setTimeframe(timeframe === '24h' ? 'all' : '24h')}
             className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors whitespace-nowrap ${
-              showOnlyRecent
+              timeframe === '24h'
                 ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30'
                 : 'glass-surface text-slate-600 dark:text-slate-300'
             }`}
           >
             <Clock className="w-3.5 h-3.5" />
-            {showOnlyRecent ? 'آخر 24 ساعة' : 'كل الأوقات'}
+            {timeframe === '24h' ? 'آخر 24 ساعة' : 'كل الأوقات'}
           </button>
 
           <button

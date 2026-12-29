@@ -46,45 +46,78 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
     return isBetaBuild() ? BETA_UPDATES_CHANNEL_ID : PROD_UPDATES_CHANNEL_ID;
   }
 
-  private void enforceScreenshotBlock() {
+  private static final String PREF_SCREENSHOT_BLOCKED = "screenshotBlocked";
+  private volatile Boolean tempScreenshotOverride = null;
+
+  public boolean isScreenshotBlockedEffective() {
+    Boolean overrideVal = tempScreenshotOverride;
+    if (overrideVal != null) return overrideVal;
+    try {
+      android.content.SharedPreferences prefs = getSharedPreferences(
+        ItqanNotificationService.PREFS_NAME,
+        MODE_PRIVATE
+      );
+      return prefs.getBoolean(PREF_SCREENSHOT_BLOCKED, true);
+    } catch (Throwable ignored) {
+      return true;
+    }
+  }
+
+  public void setTempScreenshotOverride(Boolean overrideBlocked) {
+    tempScreenshotOverride = overrideBlocked;
+    runOnUiThread(this::applyScreenshotPolicy);
+  }
+
+  public void applyScreenshotPolicy() {
+    final boolean blocked = isScreenshotBlockedEffective();
     try {
       if (getWindow() != null) {
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        getWindow().setFlags(
-          WindowManager.LayoutParams.FLAG_SECURE,
-          WindowManager.LayoutParams.FLAG_SECURE
-        );
+        if (blocked) {
+          getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+          getWindow().setFlags(
+            WindowManager.LayoutParams.FLAG_SECURE,
+            WindowManager.LayoutParams.FLAG_SECURE
+          );
+        } else {
+          getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        }
       }
     } catch (Throwable ignored) {
       // Ignore on restricted ROMs
     }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
       try {
-        setRecentsScreenshotEnabled(false);
+        setRecentsScreenshotEnabled(!blocked);
       } catch (Throwable ignored) {
         // Ignore if OEM disables this API
       }
     }
     try {
       if (getWindow() != null && getWindow().getDecorView() != null) {
-        secureSurfaceViews(getWindow().getDecorView());
+        setSurfaceViewsSecure(getWindow().getDecorView(), blocked);
+        getWindow().getDecorView().invalidate();
       }
     } catch (Throwable ignored) {
       // Ignore traversal failures
     }
+    if (blocked) {
+      registerCaptureWatcher();
+    } else {
+      unregisterCaptureWatcher();
+    }
   }
 
-  private void secureSurfaceViews(View view) {
+  private void setSurfaceViewsSecure(View view, boolean secure) {
     if (view instanceof SurfaceView) {
       try {
-        ((SurfaceView) view).setSecure(true);
+        ((SurfaceView) view).setSecure(secure);
       } catch (Throwable ignored) {
         // Ignore on older GPUs
       }
     } else if (view instanceof ViewGroup) {
       ViewGroup group = (ViewGroup) view;
       for (int i = 0; i < group.getChildCount(); i++) {
-        secureSurfaceViews(group.getChildAt(i));
+        setSurfaceViewsSecure(group.getChildAt(i), secure);
       }
     }
   }
@@ -93,7 +126,8 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
     static Object register(final MainActivity activity) {
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return null;
       final Activity.ScreenCaptureCallback callback = () -> activity.runOnUiThread(() -> {
-        activity.enforceScreenshotBlock();
+        if (!activity.isScreenshotBlockedEffective()) return;
+        activity.applyScreenshotPolicy();
         try {
           if (activity.getBridge() != null && activity.getBridge().getWebView() != null) {
             activity.getBridge().getWebView().evaluateJavascript(
@@ -116,9 +150,7 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
   private void registerCaptureWatcher() {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
       try {
-        if (screenCaptureCallback != null) {
-          CaptureWatcherApi34.unregister(this, screenCaptureCallback);
-        }
+        if (screenCaptureCallback != null) return;
         screenCaptureCallback = CaptureWatcherApi34.register(this);
       } catch (Throwable ignored) {
         // Ignore if callback registration is restricted
@@ -153,7 +185,7 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
     registerPlugin(ItqanPrefsPlugin.class);
     super.onCreate(savedInstanceState);
     hideSystemActionBar();
-    enforceScreenshotBlock();
+    applyScreenshotPolicy();
     setupWebViewMediaPermissions();
     createUpdatesNotificationChannel();
     subscribeToUpdatesTopicSafely();
@@ -163,8 +195,7 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
   @Override
   public void onStart() {
     super.onStart();
-    enforceScreenshotBlock();
-    registerCaptureWatcher();
+    applyScreenshotPolicy();
   }
 
   @Override
@@ -177,7 +208,7 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
   public void onWindowFocusChanged(boolean hasFocus) {
     super.onWindowFocusChanged(hasFocus);
     if (hasFocus) {
-      enforceScreenshotBlock();
+      applyScreenshotPolicy();
     }
   }
 
@@ -267,7 +298,7 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
   public void onResume() {
     super.onResume();
     ItqanPrefsPlugin.snapshotCallState(this);
-    enforceScreenshotBlock();
+    applyScreenshotPolicy();
     startBackgroundNotificationServiceSafely();
   }
 

@@ -321,11 +321,11 @@ export function AnnouncementsInboxButton() {
           setOpen(true);
         }}
         aria-label="صندوق الإشعارات والإعلانات"
-        className="relative h-9 w-9 sm:h-10 sm:w-10 shrink-0 rounded-xl glass-surface flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-sky-600 dark:hover:text-sky-400 transition-colors"
+        className="relative h-9 w-9 sm:h-10 sm:w-10 shrink-0 rounded-full bg-white/80 dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/[0.10] flex items-center justify-center text-[#141416] dark:text-slate-200 hover:border-[#E85D3F]/50 hover:text-[#E85D3F] transition-colors"
       >
-        <Bell className="w-4 h-4" />
+        <Bell className="w-4 h-4 stroke-[2]" />
         {unreadCount > 0 && (
-          <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-[10px] font-bold font-mono tabular-nums flex items-center justify-center">
+          <span className="absolute -top-1 -left-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#E85D3F] text-white text-[10px] font-extrabold font-mono tabular-nums flex items-center justify-center">
             {unreadCount > 9 ? '9+' : unreadCount}
           </span>
         )}

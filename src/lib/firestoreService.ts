@@ -690,6 +690,20 @@ export async function fetchStudentSubmissionsForQuiz(studentId: string, quizId: 
   }
 }
 
+export async function fetchSubmissionsForStudent(studentId: string): Promise<Submission[]> {
+  const path = colName('submissions');
+  try {
+    const q = query(collection(db, path), where('studentId', '==', studentId), limit(150));
+    const snap = await getDocs(q);
+    const items: Submission[] = snap.docs.map((d) => mapSubmissionDoc(d.id, d.data()));
+    return items.sort((a, b) =>
+      (b.completedAt || b.startedAt || '').localeCompare(a.completedAt || a.startedAt || '')
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
 export async function createSubmission(params: {
   quizId: string;
   quizTitle: string;

@@ -674,6 +674,65 @@ public class ItqanPrefsPlugin extends Plugin {
         call.resolve(result);
     }
 
+    @PluginMethod
+    public void setScreenshotBlocked(PluginCall call) {
+        final boolean blocked = Boolean.TRUE.equals(call.getBoolean("blocked", true));
+        final boolean persist = Boolean.TRUE.equals(call.getBoolean("persist", true));
+        if (persist) {
+            try {
+                SharedPreferences prefs = getContext().getSharedPreferences(
+                    ItqanNotificationService.PREFS_NAME,
+                    Context.MODE_PRIVATE
+                );
+                prefs.edit().putBoolean("screenshotBlocked", blocked).apply();
+            } catch (Throwable ignored) {}
+        }
+        if (getActivity() instanceof MainActivity) {
+            MainActivity main = (MainActivity) getActivity();
+            if (persist) {
+                main.setTempScreenshotOverride(null);
+            } else {
+                main.setTempScreenshotOverride(blocked);
+            }
+        }
+        JSObject result = new JSObject();
+        result.put("blocked", blocked);
+        result.put("persisted", persist);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void restoreScreenshotPolicy(PluginCall call) {
+        boolean effective = true;
+        if (getActivity() instanceof MainActivity) {
+            MainActivity main = (MainActivity) getActivity();
+            main.setTempScreenshotOverride(null);
+            effective = main.isScreenshotBlockedEffective();
+        }
+        JSObject result = new JSObject();
+        result.put("blocked", effective);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void getScreenshotBlocked(PluginCall call) {
+        boolean blocked = true;
+        try {
+            if (getActivity() instanceof MainActivity) {
+                blocked = ((MainActivity) getActivity()).isScreenshotBlockedEffective();
+            } else {
+                SharedPreferences prefs = getContext().getSharedPreferences(
+                    ItqanNotificationService.PREFS_NAME,
+                    Context.MODE_PRIVATE
+                );
+                blocked = prefs.getBoolean("screenshotBlocked", true);
+            }
+        } catch (Throwable ignored) {}
+        JSObject result = new JSObject();
+        result.put("blocked", blocked);
+        call.resolve(result);
+    }
+
     private void startNotificationService(boolean checkNow) {
         try {
             Intent intent = new Intent(getContext(), ItqanNotificationService.class);

@@ -25,7 +25,9 @@ import {
 import {
   getNativeCallState,
   isNativeMobileApp,
+  restoreNativeScreenshotPolicy,
   setNativeExamCallMonitor,
+  setNativeScreenshotBlocked,
   subscribeNativeAppBackground,
   subscribeNativeAppForeground,
 } from '../lib/capacitorBridge';
@@ -1282,6 +1284,7 @@ export function ExamRoom() {
         callPollIntervalRef.current = null;
       }
       void setNativeExamCallMonitor(false, false);
+      void restoreNativeScreenshotPolicy();
       if (heartbeatIntervalRef.current) {
         clearInterval(heartbeatIntervalRef.current);
         heartbeatIntervalRef.current = null;
@@ -1417,6 +1420,8 @@ export function ExamRoom() {
   const preventDefaultHandler = (e: Event) => e.preventDefault();
 
   function setupAntiCheating(currentQuiz: Quiz) {
+    // Strictly follow this quiz's screenshot policy during the exam without overwriting Admin's global default
+    void setNativeScreenshotBlocked(Boolean(currentQuiz.preventScreenshot), false);
     if (isExamLockEnabled(currentQuiz)) {
       window.addEventListener('blur', handleWindowBlur);
       window.addEventListener('focus', handleWindowFocus);
@@ -1424,7 +1429,9 @@ export function ExamRoom() {
       document.addEventListener('visibilitychange', handleVisibilityChange);
       window.addEventListener('keydown', blockShortcuts);
       window.addEventListener('pagehide', handlePageHide);
-      window.addEventListener('itqan-screenshot-attempt', handleNativeScreenshotAttempt);
+      if (currentQuiz.preventScreenshot) {
+        window.addEventListener('itqan-screenshot-attempt', handleNativeScreenshotAttempt);
+      }
 
       focusIntervalRef.current = setInterval(() => {
         if (
@@ -1473,6 +1480,7 @@ export function ExamRoom() {
       clearInterval(focusIntervalRef.current);
       focusIntervalRef.current = null;
     }
+    void restoreNativeScreenshotPolicy();
   }
 
   function handleWindowBlur() {

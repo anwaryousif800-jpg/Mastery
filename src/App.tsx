@@ -2,8 +2,7 @@ import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { HashRouter as Router, Routes, Route, Link, useLocation, useNavigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import heroGlassCampus from './assets/images/hero_glass_campus_1797609602822.jpg';
-import examShieldEmblem from './assets/images/exam_shield_emblem_1797609603859.jpg';
+import { HomePage } from './components/HomePage';
 
 const TeacherPortal = lazy(() =>
   import('./components/TeacherPortal').then((m) => ({ default: m.TeacherPortal }))
@@ -31,12 +30,14 @@ import {
   openExternalDownload,
   requestNotificationPermission,
   scheduleLocalNotification,
+  setNativeScreenshotBlocked,
   subscribeNativeAppForeground,
   subscribeNativeBackButton,
   subscribeNotificationAction,
   subscribePushNotificationAction,
   syncBackgroundNotificationConfig,
 } from './lib/capacitorBridge';
+import { fetchTeacherSettings } from './lib/firestoreService';
 import { checkLatestAndroidUpdate } from './lib/appUpdates';
 import { getApiBaseUrl, initNativeApiBaseUrl } from './lib/api';
 import {
@@ -51,11 +52,6 @@ import {
   Home as HomeIcon,
   Sun,
   Moon,
-  ArrowLeft,
-  Lock,
-  Layers,
-  Smartphone,
-  Sparkles,
 } from 'lucide-react';
 
 export default function App() {
@@ -91,6 +87,16 @@ function AppShell() {
 
   const isExamView = location.pathname.startsWith('/exam/');
   const isTeacherArea = location.pathname.startsWith('/teacher');
+  const isStudentPortalView = location.pathname.startsWith('/student');
+  const isHomeView = location.pathname === '/';
+
+  useEffect(() => {
+    if (role === 'teacher' && teacherProfile?.uid && !isExamView) {
+      fetchTeacherSettings(teacherProfile.uid)
+        .then((s) => setNativeScreenshotBlocked(Boolean(s.defaultPreventScreenshot), true))
+        .catch(() => {});
+    }
+  }, [role, teacherProfile?.uid, isExamView]);
 
   useEffect(() => {
     let active = true;
@@ -239,10 +245,25 @@ function AppShell() {
         : 'دخول الطالب';
 
   return (
-    <div className="min-h-screen w-full max-w-full overflow-x-clip ambient-canvas rtl flex flex-col pb-20 md:pb-0" dir="rtl">
+    <div
+      className={`min-h-screen w-full max-w-full overflow-x-clip rtl flex flex-col ${
+        isStudentPortalView
+          ? 'bg-[#F5F4F0] dark:bg-[#0B0C0E] pb-24 md:pb-0'
+          : isHomeView
+            ? 'bg-[#F5F4F0] dark:bg-[#0B0C0E] pb-20 md:pb-0'
+            : 'ambient-canvas pb-20 md:pb-0'
+      }`}
+      dir="rtl"
+    >
       {!isExamView && (
-        <header className="sticky top-0 z-50 w-full border-b border-slate-200/70 dark:border-white/[0.10] bg-white/70 dark:bg-[#070B14]/75 backdrop-blur-xl">
-          <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-6 min-w-0">
+        <header
+          className={`sticky top-0 z-50 w-full backdrop-blur-xl border-b ${
+            isStudentPortalView || isHomeView
+              ? 'border-black/[0.06] dark:border-white/[0.08] bg-[#F5F4F0]/85 dark:bg-[#0B0C0E]/85'
+              : 'border-slate-200/70 dark:border-white/[0.10] bg-white/70 dark:bg-[#070B14]/75'
+          }`}
+        >
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 h-[68px] flex items-center justify-between gap-3 sm:gap-6 min-w-0">
             <div
               onClick={handleSecretLogoTap}
               role="button"
@@ -251,15 +272,21 @@ function AppShell() {
                 if (e.key === 'Enter') navigate('/');
               }}
               onDoubleClick={() => navigate('/')}
-              className="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900 dark:text-white whitespace-nowrap min-w-0 shrink flex items-center gap-2 sm:gap-2.5 select-none cursor-pointer"
+              className="text-lg sm:text-xl font-extrabold tracking-tight text-[#141416] dark:text-white whitespace-nowrap min-w-0 shrink flex items-center gap-2.5 select-none cursor-pointer"
             >
-              <span className="w-9 h-9 shrink-0 rounded-xl bg-sky-600 text-white flex items-center justify-center shadow-sm shadow-sky-600/30">
-                <GraduationCap className="w-5 h-5" />
+              <span
+                className={`w-9 h-9 shrink-0 rounded-xl flex items-center justify-center ${
+                  isTeacherArea
+                    ? 'bg-[#0B0C0E] text-[#B8F25A] dark:bg-[#B8F25A] dark:text-[#0B0C0E]'
+                    : 'bg-[#141416] text-white dark:bg-[#E85D3F] dark:text-white'
+                }`}
+              >
+                <GraduationCap className="w-[19px] h-[19px] stroke-[2]" />
               </span>
               <div className="flex flex-col sm:flex-row sm:items-center sm:gap-2 leading-tight min-w-0">
                 <span>إتقان</span>
                 {IS_BETA && (
-                  <span className="w-fit px-1.5 sm:px-2 py-[2px] sm:py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-600 dark:text-amber-300 text-[9px] sm:text-[11px] font-bold tracking-wide leading-none whitespace-nowrap">
+                  <span className="w-fit text-[10px] sm:text-xs font-bold tracking-wide text-amber-600 dark:text-amber-300 whitespace-nowrap">
                     <span className="sm:hidden">BETA</span>
                     <span className="hidden sm:inline">بروفا · BETA</span>
                   </span>
@@ -267,23 +294,23 @@ function AppShell() {
               </div>
             </div>
 
-            <nav className="hidden md:flex items-center gap-6 text-sm font-semibold text-slate-600 dark:text-slate-300">
+            <nav className="hidden md:flex items-center gap-7 text-sm font-bold text-[#626269] dark:text-[#9FA5B2]">
               <Link
                 to="/"
-                className={`whitespace-nowrap shrink-0 hover:text-sky-600 dark:hover:text-sky-400 transition-colors py-1 border-b-2 ${
-                  location.pathname === '/'
-                    ? 'border-sky-500 text-slate-900 dark:text-white'
-                    : 'border-transparent'
+                className={`whitespace-nowrap shrink-0 py-1.5 border-b-2 transition-colors ${
+                  isHomeView
+                    ? 'border-[#E85D3F] text-[#141416] dark:text-white'
+                    : 'border-transparent hover:text-[#141416] dark:hover:text-white'
                 }`}
               >
                 الرئيسية
               </Link>
               <Link
                 to="/student"
-                className={`whitespace-nowrap shrink-0 hover:text-sky-600 dark:hover:text-sky-400 transition-colors py-1 border-b-2 ${
-                  location.pathname.startsWith('/student')
-                    ? 'border-sky-500 text-slate-900 dark:text-white'
-                    : 'border-transparent'
+                className={`whitespace-nowrap shrink-0 py-1.5 border-b-2 transition-colors ${
+                  isStudentPortalView
+                    ? 'border-[#E85D3F] text-[#141416] dark:text-white'
+                    : 'border-transparent hover:text-[#141416] dark:hover:text-white'
                 }`}
               >
                 بوابة الطالب
@@ -291,10 +318,10 @@ function AppShell() {
               {role === 'teacher' && (
                 <Link
                   to="/teacher"
-                  className={`whitespace-nowrap shrink-0 hover:text-sky-600 dark:hover:text-sky-400 transition-colors py-1 border-b-2 ${
+                  className={`whitespace-nowrap shrink-0 py-1.5 border-b-2 transition-colors ${
                     isTeacherArea
-                      ? 'border-sky-500 text-slate-900 dark:text-white'
-                      : 'border-transparent'
+                      ? 'border-[#B8F25A] text-[#141416] dark:text-white'
+                      : 'border-transparent hover:text-[#141416] dark:hover:text-white'
                   }`}
                 >
                   لوحة الإدارة
@@ -302,19 +329,23 @@ function AppShell() {
               )}
             </nav>
 
-            <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+            <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
               <AnnouncementsInboxButton />
               <button
                 type="button"
                 onClick={() => setIsDark((prev) => !prev)}
                 aria-label="تبديل المظهر"
-                className="h-9 w-9 sm:h-10 sm:w-10 shrink-0 rounded-xl glass-surface flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-sky-600 dark:hover:text-sky-400 transition-colors"
+                className="h-9 w-9 sm:h-10 sm:w-10 shrink-0 rounded-full bg-white/80 dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/[0.10] flex items-center justify-center text-[#141416] dark:text-slate-200 hover:border-[#E85D3F]/50 hover:text-[#E85D3F] transition-colors"
               >
-                {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+                {isDark ? <Sun className="w-4 h-4 stroke-[2]" /> : <Moon className="w-4 h-4 stroke-[2]" />}
               </button>
               <Link
                 to={primaryActionPath}
-                className="px-2.5 sm:px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 max-w-[108px] sm:max-w-[160px] truncate"
+                className={`h-9 sm:h-10 inline-flex items-center px-3.5 sm:px-5 rounded-full text-xs sm:text-sm font-extrabold transition-colors whitespace-nowrap shrink-0 max-w-[118px] sm:max-w-[170px] truncate ${
+                  isTeacherArea
+                    ? 'bg-[#0B0C0E] text-[#B8F25A] dark:bg-[#B8F25A] dark:text-[#0B0C0E] hover:opacity-90'
+                    : 'bg-[#141416] hover:bg-[#26262B] dark:bg-[#E85D3F] dark:hover:bg-[#d44c2f] text-white'
+                }`}
               >
                 {primaryActionLabel}
               </Link>
@@ -334,7 +365,7 @@ function AppShell() {
           }
         >
           <Routes>
-            <Route path="/" element={<Home />} />
+            <Route path="/" element={<HomePage role={role} />} />
             <Route path="/teacher/login" element={<TeacherLogin />} />
             <Route path="/teacher/*" element={<TeacherPortal />} />
             <Route path="/student" element={<StudentPortal />} />
@@ -344,12 +375,16 @@ function AppShell() {
       </main>
 
       {!isExamView && (
-        <footer className="max-w-7xl w-full mx-auto px-4 sm:px-6 pb-20 md:pb-6 pt-3 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+        <footer
+          className={`max-w-7xl w-full mx-auto px-4 sm:px-6 border-t border-black/[0.06] dark:border-white/[0.08] mt-6 ${
+            isStudentPortalView ? 'pb-28 md:pb-8' : 'pb-20 md:pb-8'
+          } pt-6 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1.5 text-xs font-semibold text-[#686870] dark:text-[#8E95A5]`}
+        >
           <span>إتقان</span>
           <span aria-hidden="true">·</span>
           <span>
-            تطوير شركة <strong className="text-slate-700 dark:text-slate-200" dir="ltr">JoTech</strong> —{' '}
-            <strong className="text-slate-700 dark:text-slate-200">م. يوسف أنور فتحي</strong>
+            تطوير <strong className="text-[#141416] dark:text-slate-200" dir="ltr">JoTech</strong> —{' '}
+            <strong className="text-[#141416] dark:text-slate-200">م. يوسف أنور فتحي</strong>
           </span>
           <span aria-hidden="true">·</span>
           <span dir="ltr">© {Math.max(2026, new Date().getFullYear())} JoTech</span>
@@ -358,7 +393,7 @@ function AppShell() {
           <button
             type="button"
             onClick={() => setShowCopyright(true)}
-            className="underline decoration-dotted underline-offset-4 hover:text-sky-600 dark:hover:text-sky-400 transition-colors"
+            className="underline decoration-dotted underline-offset-4 hover:text-[#E85D3F] transition-colors"
           >
             الحقوق والملكية الفكرية
           </button>
@@ -381,148 +416,37 @@ function AppShell() {
 
       <CopyrightModal open={showCopyright} onClose={() => setShowCopyright(false)} />
 
-      {!isExamView && (
-        <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/85 dark:bg-[#0B1120]/90 backdrop-blur-xl border-t border-slate-200/80 dark:border-white/[0.10] h-16 px-4 grid grid-cols-2 items-center">
+      {!isExamView && !isStudentPortalView && (
+        <nav
+          aria-label="التنقل السريع"
+          className="md:hidden fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-[320px] bg-[#141416]/95 dark:bg-[#1A1D24]/95 backdrop-blur-md rounded-full p-1.5 grid grid-cols-2 gap-1 shadow-[0_16px_40px_rgba(0,0,0,0.28)] border border-white/[0.08]"
+        >
           <Link
             to="/"
-            className={`flex flex-col items-center justify-center gap-1 min-h-[44px] ${
-              location.pathname === '/'
-                ? 'text-sky-600 dark:text-sky-400 font-bold'
-                : 'text-slate-500 dark:text-slate-400'
+            className={`min-h-[44px] rounded-full flex items-center justify-center gap-2 text-xs font-extrabold transition-colors ${
+              isHomeView
+                ? 'bg-white text-[#141416] shadow-sm'
+                : 'text-zinc-400 hover:text-white'
             }`}
           >
-            <HomeIcon className="w-5 h-5" />
-            <span className="text-[11px] whitespace-nowrap">الرئيسية</span>
+            <HomeIcon className={`w-4 h-4 ${isHomeView ? 'text-[#E85D3F]' : ''}`} />
+            <span className="whitespace-nowrap">الرئيسية</span>
           </Link>
           <Link
             to={role === 'teacher' ? '/teacher' : '/student'}
-            className={`flex flex-col items-center justify-center gap-1 min-h-[44px] ${
-              location.pathname.startsWith('/student') || isTeacherArea
-                ? 'text-sky-600 dark:text-sky-400 font-bold'
-                : 'text-slate-500 dark:text-slate-400'
+            className={`min-h-[44px] rounded-full flex items-center justify-center gap-2 text-xs font-extrabold transition-colors ${
+              isStudentPortalView || isTeacherArea
+                ? 'bg-white text-[#141416] shadow-sm'
+                : 'text-zinc-400 hover:text-white'
             }`}
           >
-            <Users className="w-5 h-5" />
-            <span className="text-[11px] whitespace-nowrap">
+            <Users className={`w-4 h-4 ${isStudentPortalView || isTeacherArea ? 'text-[#E85D3F]' : ''}`} />
+            <span className="whitespace-nowrap">
               {role === 'teacher' ? 'لوحة الإدارة' : 'بوابة الطالب'}
             </span>
           </Link>
         </nav>
       )}
-    </div>
-  );
-}
-
-function Home() {
-  return (
-    <div className="space-y-12">
-      {/* Hero Split — Public Student-Facing Only (Teacher Portal is hidden) */}
-      <section className="glass-panel rounded-3xl overflow-hidden grid lg:grid-cols-12 items-stretch">
-        <div className="lg:col-span-7 p-8 sm:p-12 flex flex-col justify-between gap-8">
-          <div className="space-y-5">
-            <div className="flex items-center gap-2 text-xs font-semibold text-sky-600 dark:text-sky-400">
-              <span>منصة إتقان للاختبارات الإلكترونية</span>
-              <span aria-hidden="true">·</span>
-              <span>ويب وتطبيق أندرويد</span>
-            </div>
-            <h1 className="text-3xl sm:text-5xl font-extrabold leading-tight text-slate-900 dark:text-white [text-wrap:balance]">
-              اختبارات إلكترونية آمنة بتصميم زجاجي ومراقبة ذكية
-            </h1>
-            <p className="text-base sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
-              سجّل دخولك ببياناتك المعتمدة للوصول المباشر إلى اختباراتك المجدولة مع دعم ذكي فوري لحل أي مشكلة في تسجيل الدخول، وحماية متقدمة على المتصفح وتطبيق الهاتف.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-4">
-            <Link
-              to="/student"
-              className="inline-flex items-center justify-center gap-2 px-8 py-4 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold transition-colors whitespace-nowrap min-h-[52px]"
-            >
-              <span>دخول الطالب للاختبار</span>
-              <ArrowLeft className="w-4 h-4" />
-            </Link>
-          </div>
-        </div>
-
-        <div className="lg:col-span-5 relative min-h-[260px] lg:min-h-full bg-slate-900">
-          <img
-            src={heroGlassCampus}
-            alt="منصة إتقان للاختبارات الإلكترونية"
-            referrerPolicy="no-referrer"
-            className="w-full h-full object-cover"
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#070B14]/85 via-[#070B14]/25 to-transparent flex items-end p-6">
-            <div className="flex items-center gap-4 text-white">
-              <img
-                src={examShieldEmblem}
-                alt="شعار الحماية"
-                referrerPolicy="no-referrer"
-                className="w-12 h-12 rounded-xl object-cover border border-white/20 shrink-0"
-              />
-              <div>
-                <p className="text-sm font-bold">حماية شاملة للنزاهة التعليمية</p>
-                <p className="text-xs text-slate-300">منع التصوير والتبديل بين التبويبات وتخزين سحابي آمن</p>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Public Student Card */}
-      <section>
-        <Link
-          to="/student"
-          className="glass-panel rounded-3xl p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-6 hover:border-sky-500/40 transition-colors group"
-        >
-          <div className="flex items-start sm:items-center gap-5">
-            <div className="w-14 h-14 rounded-2xl bg-teal-500/15 border border-teal-500/25 flex items-center justify-center text-teal-600 dark:text-teal-400 shrink-0">
-              <Users className="w-7 h-7" />
-            </div>
-            <div className="space-y-1.5">
-              <h2 className="text-2xl font-bold text-slate-900 dark:text-white">بوابة الطالب</h2>
-              <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
-                سجل الدخول باسم المستخدم أو البريد المرتبط وكلمة المرور المضافة من معلمك، واستعن بالمساعد الذكي إذا واجهتك أي صعوبة في الدخول.
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 text-sm font-bold text-teal-600 dark:text-teal-400 whitespace-nowrap shrink-0">
-            <span>الانتقال إلى بوابة الطالب</span>
-            <ArrowLeft className="w-4 h-4 group-hover:-translate-x-1 transition-transform" />
-          </div>
-        </Link>
-      </section>
-
-      {/* Architecture Highlights */}
-      <section className="grid sm:grid-cols-4 gap-5">
-        <div className="glass-surface rounded-2xl p-6 space-y-2">
-          <Lock className="w-5 h-5 text-sky-500" />
-          <h3 className="font-bold text-slate-900 dark:text-white">أمان متقدم وصلاحيات دقيقة</h3>
-          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-            دخول محمي وعزل كامل للبيانات مع قواعد تحقق صارمة في Firestore.
-          </p>
-        </div>
-        <div className="glass-surface rounded-2xl p-6 space-y-2">
-          <Sparkles className="w-5 h-5 text-teal-500" />
-          <h3 className="font-bold text-slate-900 dark:text-white">مساعد ذكاء اصطناعي</h3>
-          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-            دعم فوري للطلاب عند تعثر تسجيل الدخول لتسهيل الوصول للاختبار.
-          </p>
-        </div>
-        <div className="glass-surface rounded-2xl p-6 space-y-2">
-          <Layers className="w-5 h-5 text-indigo-500" />
-          <h3 className="font-bold text-slate-900 dark:text-white">تصميم زجاجي عصري</h3>
-          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-            واجهة متوازنة للوضع الليلي والنهاري بتباين واضح وسرعة استجابة عالية.
-          </p>
-        </div>
-        <div className="glass-surface rounded-2xl p-6 space-y-2">
-          <Smartphone className="w-5 h-5 text-sky-500" />
-          <h3 className="font-bold text-slate-900 dark:text-white">ويب وأندرويد (APK)</h3>
-          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-            يعمل كموقع متكامل وتطبيق أندرويد مع حماية ضد مغادرة نافذة الامتحان.
-          </p>
-        </div>
-      </section>
     </div>
   );
 }

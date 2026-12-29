@@ -25,6 +25,7 @@ import { AccountRecoveryManager } from './AccountRecoveryManager';
 import { BackupManager } from './BackupManager';
 import { StudentAccount, StudentAnswer, Submission, TeacherInvite, TeacherProfile } from '../types';
 import { formatArabicDateTime } from '../lib/utils';
+import { setNativeScreenshotBlocked } from '../lib/capacitorBridge';
 import {
   Users,
   UserPlus,
@@ -734,7 +735,7 @@ function GlobalSettings() {
   useEffect(() => {
     if (teacherProfile) {
       fetchTeacherSettings(teacherProfile.uid)
-        .then((s) =>
+        .then((s) => {
           setSettings({
             defaultPreventScreenshot: s.defaultPreventScreenshot,
             defaultPreventCopyPaste: s.defaultPreventCopyPaste,
@@ -743,8 +744,9 @@ function GlobalSettings() {
             defaultAiProctoring: s.defaultAiProctoring !== false,
             defaultCameraMicProctoring: Boolean(s.defaultCameraMicProctoring),
             defaultEntryBatchWindowSeconds: s.defaultEntryBatchWindowSeconds ?? 8,
-          })
-        )
+          });
+          void setNativeScreenshotBlocked(Boolean(s.defaultPreventScreenshot), true);
+        })
         .finally(() => setLoading(false));
     }
   }, [teacherProfile]);
@@ -758,7 +760,12 @@ function GlobalSettings() {
         teacherId: teacherProfile.uid,
         ...settings,
       });
-      setSavedMsg('تم حفظ الإعدادات الافتراضية بنجاح.');
+      await setNativeScreenshotBlocked(Boolean(settings.defaultPreventScreenshot), true);
+      setSavedMsg(
+        settings.defaultPreventScreenshot
+          ? 'تم الحفظ وتفعيل منع لقطات الشاشة فوراً.'
+          : 'تم الحفظ والسماح بالتقاط لقطات الشاشة فوراً.'
+      );
     } finally {
       setSaving(false);
     }
@@ -791,18 +798,31 @@ function GlobalSettings() {
           <div className="flex items-center gap-3">
             <Settings className="w-5 h-5 text-sky-500 shrink-0" />
             <div>
-              <p className="font-bold text-sm text-slate-900 dark:text-white">منع لقطات الشاشة وتغيير التبويب</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="font-bold text-sm text-slate-900 dark:text-white">منع لقطات الشاشة وتغيير التبويب</p>
+                <span
+                  className={`text-[11px] font-bold ${
+                    settings.defaultPreventScreenshot
+                      ? 'text-red-500 dark:text-red-400'
+                      : 'text-emerald-600 dark:text-emerald-400'
+                  }`}
+                >
+                  {settings.defaultPreventScreenshot ? '· ممنوع حالياً' : '· مسموح حالياً'}
+                </span>
+              </div>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                استبعاد تلقائي عند مغادرة نافذة الاختبار أو التصوير.
+                عند الإيقاف يُسمح فوراً بالتقاط الشاشة على التطبيق، وعند التفعيل يُمنع فوراً وتُطبّق كخيار افتراضي للاختبارات الجديدة.
               </p>
             </div>
           </div>
           <input
             type="checkbox"
             checked={settings.defaultPreventScreenshot}
-            onChange={(e) =>
-              setSettings({ ...settings, defaultPreventScreenshot: e.target.checked })
-            }
+            onChange={(e) => {
+              const nextBlocked = e.target.checked;
+              setSettings({ ...settings, defaultPreventScreenshot: nextBlocked });
+              void setNativeScreenshotBlocked(nextBlocked, true);
+            }}
             className="w-5 h-5 accent-sky-600 rounded"
           />
         </label>
