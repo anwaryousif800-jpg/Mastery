@@ -25,6 +25,8 @@ import { AccountRecoveryManager } from './AccountRecoveryManager';
 import { BackupManager } from './BackupManager';
 import { StudentAccount, StudentAnswer, Submission, TeacherInvite, TeacherProfile } from '../types';
 import { formatArabicDateTime } from '../lib/utils';
+import { setNativeCopyPasteBlocked, setNativeScreenshotBlocked } from '../lib/capacitorBridge';
+import { setGlobalCopyPastePolicy } from '../lib/copyPasteGuard';
 import {
   Users,
   UserPlus,
@@ -64,14 +66,14 @@ export function TeacherAdministration() {
 
   return (
     <div className="space-y-6">
-      <div className="glass-panel rounded-2xl p-2 grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
+      <div className="glass-panel rounded-[22px] p-1.5 grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5">
         <button
           type="button"
           onClick={() => setActiveTab('students')}
-          className={`min-h-[44px] px-3.5 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center sm:justify-start gap-2 transition-colors ${
+          className={`min-h-[44px] px-3.5 sm:px-5 py-2.5 rounded-2xl text-xs sm:text-sm font-bold flex items-center justify-center sm:justify-start gap-2 transition-colors ${
             activeTab === 'students'
-              ? 'bg-sky-600 text-white'
-              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/50 dark:hover:bg-white/[0.06]'
+              ? 'bg-[#0B0C0E] text-[#B8F25A] dark:bg-[#B8F25A] dark:text-[#0B0C0E] shadow-sm'
+              : 'text-[#5B5B63] dark:text-[#A4AAB8] hover:bg-[#ECEAE3] dark:hover:bg-white/[0.06] hover:text-[#141416] dark:hover:text-white'
           }`}
         >
           <Users className="w-4 h-4 shrink-0" />
@@ -80,10 +82,10 @@ export function TeacherAdministration() {
         <button
           type="button"
           onClick={() => setActiveTab('submissions')}
-          className={`min-h-[44px] px-3.5 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center sm:justify-start gap-2 transition-colors ${
+          className={`min-h-[44px] px-3.5 sm:px-5 py-2.5 rounded-2xl text-xs sm:text-sm font-bold flex items-center justify-center sm:justify-start gap-2 transition-colors ${
             activeTab === 'submissions'
-              ? 'bg-sky-600 text-white'
-              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/50 dark:hover:bg-white/[0.06]'
+              ? 'bg-[#0B0C0E] text-[#B8F25A] dark:bg-[#B8F25A] dark:text-[#0B0C0E] shadow-sm'
+              : 'text-[#5B5B63] dark:text-[#A4AAB8] hover:bg-[#ECEAE3] dark:hover:bg-white/[0.06] hover:text-[#141416] dark:hover:text-white'
           }`}
         >
           <BarChart3 className="w-4 h-4 shrink-0" />
@@ -92,10 +94,10 @@ export function TeacherAdministration() {
         <button
           type="button"
           onClick={() => setActiveTab('global_settings')}
-          className={`min-h-[44px] px-3.5 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center sm:justify-start gap-2 transition-colors ${
+          className={`min-h-[44px] px-3.5 sm:px-5 py-2.5 rounded-2xl text-xs sm:text-sm font-bold flex items-center justify-center sm:justify-start gap-2 transition-colors ${
             activeTab === 'global_settings'
-              ? 'bg-sky-600 text-white'
-              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/50 dark:hover:bg-white/[0.06]'
+              ? 'bg-[#0B0C0E] text-[#B8F25A] dark:bg-[#B8F25A] dark:text-[#0B0C0E] shadow-sm'
+              : 'text-[#5B5B63] dark:text-[#A4AAB8] hover:bg-[#ECEAE3] dark:hover:bg-white/[0.06] hover:text-[#141416] dark:hover:text-white'
           }`}
         >
           <Settings className="w-4 h-4 shrink-0" />
@@ -106,16 +108,16 @@ export function TeacherAdministration() {
             <button
               type="button"
               onClick={() => setActiveTab('recovery')}
-              className={`min-h-[44px] px-3.5 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center sm:justify-start gap-2 transition-colors ${
+              className={`min-h-[44px] px-3.5 sm:px-5 py-2.5 rounded-2xl text-xs sm:text-sm font-bold flex items-center justify-center sm:justify-start gap-2 transition-colors ${
                 activeTab === 'recovery'
-                  ? 'bg-sky-600 text-white'
-                  : 'text-sky-600 dark:text-sky-400 hover:bg-sky-500/10'
+                  ? 'bg-[#0B0C0E] text-[#B8F25A] dark:bg-[#B8F25A] dark:text-[#0B0C0E] shadow-sm'
+                  : 'text-[#5B5B63] dark:text-[#A4AAB8] hover:bg-[#ECEAE3] dark:hover:bg-white/[0.06] hover:text-[#141416] dark:hover:text-white'
               }`}
             >
               <KeyRound className="w-4 h-4 shrink-0" />
               <span className="truncate">استرجاع الحسابات</span>
               {pendingRecoveryCount > 0 && (
-                <span className="font-mono tabular-nums bg-red-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">
+                <span className="font-mono tabular-nums bg-[#E85D3F] text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">
                   {pendingRecoveryCount}
                 </span>
               )}
@@ -123,10 +125,10 @@ export function TeacherAdministration() {
             <button
               type="button"
               onClick={() => setActiveTab('teachers')}
-              className={`min-h-[44px] px-3.5 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center sm:justify-start gap-2 transition-colors ${
+              className={`min-h-[44px] px-3.5 sm:px-5 py-2.5 rounded-2xl text-xs sm:text-sm font-bold flex items-center justify-center sm:justify-start gap-2 transition-colors ${
                 activeTab === 'teachers'
-                  ? 'bg-amber-600 text-white'
-                  : 'text-amber-600 dark:text-amber-400 hover:bg-amber-500/10'
+                  ? 'bg-[#0B0C0E] text-[#B8F25A] dark:bg-[#B8F25A] dark:text-[#0B0C0E] shadow-sm'
+                  : 'text-[#5B5B63] dark:text-[#A4AAB8] hover:bg-[#ECEAE3] dark:hover:bg-white/[0.06] hover:text-[#141416] dark:hover:text-white'
               }`}
             >
               <Crown className="w-4 h-4 shrink-0" />
@@ -135,10 +137,10 @@ export function TeacherAdministration() {
             <button
               type="button"
               onClick={() => setActiveTab('backup')}
-              className={`min-h-[44px] px-3.5 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center sm:justify-start gap-2 transition-colors ${
+              className={`min-h-[44px] px-3.5 sm:px-5 py-2.5 rounded-2xl text-xs sm:text-sm font-bold flex items-center justify-center sm:justify-start gap-2 transition-colors ${
                 activeTab === 'backup'
-                  ? 'bg-teal-600 text-white'
-                  : 'text-teal-600 dark:text-teal-400 hover:bg-teal-500/10'
+                  ? 'bg-[#0B0C0E] text-[#B8F25A] dark:bg-[#B8F25A] dark:text-[#0B0C0E] shadow-sm'
+                  : 'text-[#5B5B63] dark:text-[#A4AAB8] hover:bg-[#ECEAE3] dark:hover:bg-white/[0.06] hover:text-[#141416] dark:hover:text-white'
               }`}
             >
               <Database className="w-4 h-4 shrink-0" />
@@ -347,7 +349,7 @@ function StudentManagement() {
             setFormError('');
             setShowAddModal(true);
           }}
-          className="px-6 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
+          className="px-6 py-3 rounded-xl bg-[#E85D3F] hover:bg-[#E85D3F] text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
         >
           <UserPlus className="w-4 h-4" />
           إضافة طالب جديد
@@ -355,7 +357,7 @@ function StudentManagement() {
       </div>
 
       {successMsg && (
-        <div className="bg-teal-500/10 border border-teal-500/25 text-teal-700 dark:text-teal-300 px-4 py-3 rounded-2xl flex items-center justify-between gap-3 text-xs font-bold">
+        <div className="bg-[#E85D3F]/10 dark:bg-[#B8F25A]/10 border border-[#E85D3F]/25 dark:border-[#B8F25A]/25 text-[#141416] dark:text-[#B8F25A] px-4 py-3 rounded-2xl flex items-center justify-between gap-3 text-xs font-bold">
           <span className="flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
             {successMsg}
@@ -363,7 +365,7 @@ function StudentManagement() {
           <button
             type="button"
             onClick={() => setSuccessMsg('')}
-            className="text-teal-600/70 hover:text-teal-600"
+            className="text-[#5B5B63]/70 hover:text-[#5B5B63]"
           >
             <X className="w-4 h-4" />
           </button>
@@ -372,7 +374,7 @@ function StudentManagement() {
 
       {loading ? (
         <div className="flex items-center justify-center py-16">
-          <div className="w-8 h-8 border-4 border-sky-500 border-t-transparent rounded-full animate-spin" />
+          <div className="w-8 h-8 border-4 border-[#E85D3F] border-t-transparent rounded-full animate-spin" />
         </div>
       ) : filteredStudents.length === 0 ? (
         <div className="glass-panel rounded-3xl p-12 text-center text-sm text-slate-500 dark:text-slate-400">
@@ -386,13 +388,13 @@ function StudentManagement() {
               className="glass-panel rounded-2xl p-5 flex items-center justify-between gap-4"
             >
               <div className="flex items-center gap-4 min-w-0">
-                <div className="w-11 h-11 rounded-xl bg-sky-500/15 border border-sky-500/25 flex items-center justify-center text-sky-500 font-extrabold text-lg shrink-0">
+                <div className="w-11 h-11 rounded-xl bg-[#E85D3F]/15 border border-[#E85D3F]/25 flex items-center justify-center text-[#E85D3F] font-extrabold text-lg shrink-0">
                   {student.name.charAt(0)}
                 </div>
                 <div className="min-w-0 space-y-1">
                   <h3 className="font-bold text-slate-900 dark:text-white truncate">{student.name}</h3>
                   <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                    <span className="font-mono tabular-nums text-sky-600 dark:text-sky-400 font-semibold">
+                    <span className="font-mono tabular-nums text-[#D44C2F] dark:text-[#FF7A5C] font-semibold">
                       {student.code}
                     </span>
                     <span aria-hidden="true">·</span>
@@ -400,7 +402,7 @@ function StudentManagement() {
                     {student.subjectTag && (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span className="text-teal-600 dark:text-teal-400 font-semibold">
+                        <span className="text-[#5B5B63] dark:text-[#B8F25A] font-semibold">
                           {student.subjectTag}
                         </span>
                       </>
@@ -430,7 +432,7 @@ function StudentManagement() {
                 <button
                   type="button"
                   onClick={() => openEditStudent(student)}
-                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-400 hover:text-sky-500 hover:bg-sky-500/10 transition-colors shrink-0"
+                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-400 hover:text-[#E85D3F] hover:bg-[#E85D3F]/10 transition-colors shrink-0"
                   title="تعديل بيانات الطالب"
                 >
                   <Pencil className="w-4 h-4" />
@@ -451,10 +453,10 @@ function StudentManagement() {
 
       {editingStudent && (
         <div className="fixed inset-0 bg-black/65 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="glass-panel w-full max-w-md rounded-3xl p-6 sm:p-8 space-y-5 bg-white/95 dark:bg-slate-900/90 max-h-[90vh] overflow-y-auto">
+          <div className="glass-panel w-full max-w-md rounded-3xl p-6 sm:p-8 space-y-5 bg-white/95 dark:bg-[#15181F]/90 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h2 className="text-xl font-extrabold flex items-center gap-2.5 text-slate-900 dark:text-white">
-                <Pencil className="text-sky-500 w-5 h-5" />
+                <Pencil className="text-[#E85D3F] w-5 h-5" />
                 تعديل بيانات الطالب
               </h2>
               <button
@@ -570,7 +572,7 @@ function StudentManagement() {
                 <button
                   type="submit"
                   disabled={saving}
-                  className="flex-1 bg-sky-600 hover:bg-sky-500 text-white px-5 py-3 rounded-xl font-bold text-sm transition-colors disabled:opacity-50"
+                  className="flex-1 bg-[#E85D3F] hover:bg-[#E85D3F] text-white px-5 py-3 rounded-xl font-bold text-sm transition-colors disabled:opacity-50"
                 >
                   {saving ? 'جاري الحفظ...' : 'حفظ التعديلات'}
                 </button>
@@ -589,10 +591,10 @@ function StudentManagement() {
 
       {showAddModal && (
         <div className="fixed inset-0 bg-black/65 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="glass-panel w-full max-w-md rounded-3xl p-6 sm:p-8 space-y-6 bg-white/95 dark:bg-slate-900/90">
+          <div className="glass-panel w-full max-w-md rounded-3xl p-6 sm:p-8 space-y-6 bg-white/95 dark:bg-[#15181F]/90">
             <div className="flex items-center justify-between">
               <h2 className="text-xl font-extrabold flex items-center gap-2.5 text-slate-900 dark:text-white">
-                <UserPlus className="text-sky-500 w-5 h-5" />
+                <UserPlus className="text-[#E85D3F] w-5 h-5" />
                 إضافة حساب طالب جديد
               </h2>
               <button
@@ -696,7 +698,7 @@ function StudentManagement() {
                 <button
                   type="submit"
                   disabled={saving}
-                  className="flex-1 bg-sky-600 hover:bg-sky-500 text-white px-5 py-3 rounded-xl font-bold text-sm transition-colors disabled:opacity-50"
+                  className="flex-1 bg-[#E85D3F] hover:bg-[#E85D3F] text-white px-5 py-3 rounded-xl font-bold text-sm transition-colors disabled:opacity-50"
                 >
                   {saving ? 'جاري الإنشاء...' : 'حفظ حساب الطالب'}
                 </button>
@@ -734,7 +736,7 @@ function GlobalSettings() {
   useEffect(() => {
     if (teacherProfile) {
       fetchTeacherSettings(teacherProfile.uid)
-        .then((s) =>
+        .then((s) => {
           setSettings({
             defaultPreventScreenshot: s.defaultPreventScreenshot,
             defaultPreventCopyPaste: s.defaultPreventCopyPaste,
@@ -743,8 +745,11 @@ function GlobalSettings() {
             defaultAiProctoring: s.defaultAiProctoring !== false,
             defaultCameraMicProctoring: Boolean(s.defaultCameraMicProctoring),
             defaultEntryBatchWindowSeconds: s.defaultEntryBatchWindowSeconds ?? 8,
-          })
-        )
+          });
+          void setNativeScreenshotBlocked(Boolean(s.defaultPreventScreenshot), true);
+          void setNativeCopyPasteBlocked(Boolean(s.defaultPreventCopyPaste), true);
+          setGlobalCopyPastePolicy(Boolean(s.defaultPreventCopyPaste));
+        })
         .finally(() => setLoading(false));
     }
   }, [teacherProfile]);
@@ -758,7 +763,12 @@ function GlobalSettings() {
         teacherId: teacherProfile.uid,
         ...settings,
       });
-      setSavedMsg('تم حفظ الإعدادات الافتراضية بنجاح.');
+      await setNativeScreenshotBlocked(Boolean(settings.defaultPreventScreenshot), true);
+      await setNativeCopyPasteBlocked(Boolean(settings.defaultPreventCopyPaste), true);
+      setGlobalCopyPastePolicy(Boolean(settings.defaultPreventCopyPaste));
+      const shotText = settings.defaultPreventScreenshot ? 'منع لقطات الشاشة' : 'السماح بلقطات الشاشة';
+      const copyText = settings.defaultPreventCopyPaste ? 'منع النسخ واللصق' : 'السماح بالنسخ واللصق';
+      setSavedMsg(`تم الحفظ وتفعيل (${shotText} · ${copyText}) فوراً.`);
     } finally {
       setSaving(false);
     }
@@ -767,7 +777,7 @@ function GlobalSettings() {
   if (loading) {
     return (
       <div className="flex items-center justify-center py-16">
-        <div className="w-8 h-8 border-4 border-sky-500 border-t-transparent rounded-full animate-spin" />
+        <div className="w-8 h-8 border-4 border-[#E85D3F] border-t-transparent rounded-full animate-spin" />
       </div>
     );
   }
@@ -789,47 +799,74 @@ function GlobalSettings() {
       <div className="space-y-3">
         <label className="glass-surface rounded-2xl p-4 flex items-center justify-between gap-4 cursor-pointer">
           <div className="flex items-center gap-3">
-            <Settings className="w-5 h-5 text-sky-500 shrink-0" />
+            <Settings className="w-5 h-5 text-[#E85D3F] shrink-0" />
             <div>
-              <p className="font-bold text-sm text-slate-900 dark:text-white">منع لقطات الشاشة وتغيير التبويب</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="font-bold text-sm text-slate-900 dark:text-white">منع لقطات الشاشة وتغيير التبويب</p>
+                <span
+                  className={`text-[11px] font-bold ${
+                    settings.defaultPreventScreenshot
+                      ? 'text-red-500 dark:text-red-400'
+                      : 'text-emerald-600 dark:text-emerald-400'
+                  }`}
+                >
+                  {settings.defaultPreventScreenshot ? '· ممنوع حالياً' : '· مسموح حالياً'}
+                </span>
+              </div>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                استبعاد تلقائي عند مغادرة نافذة الاختبار أو التصوير.
+                عند الإيقاف يُسمح فوراً بالتقاط الشاشة على التطبيق، وعند التفعيل يُمنع فوراً وتُطبّق كخيار افتراضي للاختبارات الجديدة.
               </p>
             </div>
           </div>
           <input
             type="checkbox"
             checked={settings.defaultPreventScreenshot}
-            onChange={(e) =>
-              setSettings({ ...settings, defaultPreventScreenshot: e.target.checked })
-            }
-            className="w-5 h-5 accent-sky-600 rounded"
+            onChange={(e) => {
+              const nextBlocked = e.target.checked;
+              setSettings({ ...settings, defaultPreventScreenshot: nextBlocked });
+              void setNativeScreenshotBlocked(nextBlocked, true);
+            }}
+            className="w-5 h-5 accent-[#E85D3F] rounded"
           />
         </label>
 
         <label className="glass-surface rounded-2xl p-4 flex items-center justify-between gap-4 cursor-pointer">
           <div className="flex items-center gap-3">
-            <FileText className="w-5 h-5 text-sky-500 shrink-0" />
+            <FileText className="w-5 h-5 text-[#E85D3F] shrink-0" />
             <div>
-              <p className="font-bold text-sm text-slate-900 dark:text-white">منع النسخ واللصق</p>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                تعطيل تحديد النصوص والقائمة السريعة أثناء الاختبار.
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="font-bold text-sm text-[#141416] dark:text-white">منع النسخ واللصق</p>
+                <span
+                  className={`text-[11px] font-bold ${
+                    settings.defaultPreventCopyPaste
+                      ? 'text-red-500 dark:text-red-400'
+                      : 'text-emerald-600 dark:text-emerald-400'
+                  }`}
+                >
+                  {settings.defaultPreventCopyPaste ? '· ممنوع حالياً' : '· مسموح حالياً'}
+                </span>
+              </div>
+              <p className="text-xs text-[#626269] dark:text-[#9FA5B2]">
+                يُطبّق فوراً على تحديد النصوص والقائمة السريعة (وداخل حقول الإجابة في الاختبارات)، وتُعتمد كخيار افتراضي للاختبارات الجديدة.
               </p>
             </div>
           </div>
           <input
             type="checkbox"
             checked={settings.defaultPreventCopyPaste}
-            onChange={(e) =>
-              setSettings({ ...settings, defaultPreventCopyPaste: e.target.checked })
-            }
-            className="w-5 h-5 accent-sky-600 rounded"
+            onChange={(e) => {
+              const nextBlocked = e.target.checked;
+              setSettings({ ...settings, defaultPreventCopyPaste: nextBlocked });
+              setGlobalCopyPastePolicy(nextBlocked);
+              void setNativeCopyPasteBlocked(nextBlocked, true);
+            }}
+            className="w-5 h-5 accent-[#E85D3F] rounded"
           />
         </label>
 
         <label className="glass-surface rounded-2xl p-4 flex items-center justify-between gap-4 cursor-pointer">
           <div className="flex items-center gap-3">
-            <BarChart3 className="w-5 h-5 text-sky-500 shrink-0" />
+            <BarChart3 className="w-5 h-5 text-[#E85D3F] shrink-0" />
             <div>
               <p className="font-bold text-sm text-slate-900 dark:text-white">إظهار النتيجة فوراً</p>
               <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -843,13 +880,13 @@ function GlobalSettings() {
             onChange={(e) =>
               setSettings({ ...settings, defaultShowResults: e.target.checked })
             }
-            className="w-5 h-5 accent-sky-600 rounded"
+            className="w-5 h-5 accent-[#E85D3F] rounded"
           />
         </label>
 
         <label className="glass-surface rounded-2xl p-4 flex items-center justify-between gap-4 cursor-pointer">
           <div className="flex items-center gap-3">
-            <ShieldCheck className="w-5 h-5 text-teal-500 shrink-0" />
+            <ShieldCheck className="w-5 h-5 text-[#E85D3F] shrink-0" />
             <div>
               <p className="font-bold text-sm text-slate-900 dark:text-white">
                 تفعيل المراقبة الذكية العادلة (تقدير المكالمات الواردة)
@@ -865,13 +902,13 @@ function GlobalSettings() {
             onChange={(e) =>
               setSettings({ ...settings, defaultAiProctoring: e.target.checked })
             }
-            className="w-5 h-5 accent-sky-600 rounded"
+            className="w-5 h-5 accent-[#E85D3F] rounded"
           />
         </label>
 
         <label className="glass-surface rounded-2xl p-4 flex items-center justify-between gap-4 cursor-pointer">
           <div className="flex items-center gap-3">
-            <ShieldCheck className="w-5 h-5 text-sky-500 shrink-0" />
+            <ShieldCheck className="w-5 h-5 text-[#E85D3F] shrink-0" />
             <div>
               <p className="font-bold text-sm text-slate-900 dark:text-white">
                 مراقبة الكاميرا والميكروفون بالذكاء الاصطناعي (افتراضياً)
@@ -887,7 +924,7 @@ function GlobalSettings() {
             onChange={(e) =>
               setSettings({ ...settings, defaultCameraMicProctoring: e.target.checked })
             }
-            className="w-5 h-5 accent-sky-600 rounded"
+            className="w-5 h-5 accent-[#E85D3F] rounded"
           />
         </label>
 
@@ -932,14 +969,14 @@ function GlobalSettings() {
       </div>
 
       {savedMsg && (
-        <p className="text-xs font-bold text-teal-600 dark:text-teal-400">{savedMsg}</p>
+        <p className="text-xs font-bold text-[#5B5B63] dark:text-[#B8F25A]">{savedMsg}</p>
       )}
 
       <button
         type="button"
         disabled={saving}
         onClick={handleSaveSettings}
-        className="w-full py-3.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-sm transition-colors disabled:opacity-50"
+        className="w-full py-3.5 rounded-xl bg-[#E85D3F] hover:bg-[#E85D3F] text-white font-bold text-sm transition-colors disabled:opacity-50"
       >
         {saving ? 'جاري الحفظ...' : 'حفظ إعدادات النظام'}
       </button>
@@ -1031,7 +1068,7 @@ function SubmissionManagement() {
   if (loading) {
     return (
       <div className="flex items-center justify-center py-16">
-        <div className="w-8 h-8 border-4 border-sky-500 border-t-transparent rounded-full animate-spin" />
+        <div className="w-8 h-8 border-4 border-[#E85D3F] border-t-transparent rounded-full animate-spin" />
       </div>
     );
   }
@@ -1054,7 +1091,7 @@ function SubmissionManagement() {
                 setIsEditingScore(false);
                 loadAnswers(sub.id);
               }}
-              className="glass-panel rounded-2xl p-5 flex items-center justify-between gap-4 text-right hover:border-sky-500/40 transition-colors"
+              className="glass-panel rounded-2xl p-5 flex items-center justify-between gap-4 text-right hover:border-[#E85D3F]/40 transition-colors"
             >
               <div className="space-y-1">
                 <h3 className="font-bold text-slate-900 dark:text-white">{sub.studentName}</h3>
@@ -1063,7 +1100,7 @@ function SubmissionManagement() {
                 </p>
               </div>
               <div className="text-left shrink-0 space-y-1">
-                <p className="font-mono tabular-nums font-extrabold text-sky-600 dark:text-sky-400">
+                <p className="font-mono tabular-nums font-extrabold text-[#D44C2F] dark:text-[#FF7A5C]">
                   {sub.score} / {sub.totalPoints}
                 </p>
                 <p className="text-[11px] text-slate-400 tabular-nums">
@@ -1077,13 +1114,13 @@ function SubmissionManagement() {
 
       {selectedSubmission && (
         <div className="fixed inset-0 bg-black/65 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="glass-panel bg-white/95 dark:bg-slate-900/95 w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl p-6 sm:p-8 space-y-6">
+          <div className="glass-panel bg-white/95 dark:bg-[#15181F]/95 w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl p-6 sm:p-8 space-y-6">
             <div className="flex justify-between items-start gap-4">
               <div>
                 <h2 className="text-xl font-extrabold text-slate-900 dark:text-white">
                   {selectedSubmission.studentName}
                 </h2>
-                <p className="text-sm font-semibold text-sky-600 dark:text-sky-400">
+                <p className="text-sm font-semibold text-[#D44C2F] dark:text-[#FF7A5C]">
                   {selectedSubmission.quizTitle}
                 </p>
               </div>
@@ -1111,7 +1148,7 @@ function SubmissionManagement() {
                     <button
                       type="button"
                       onClick={handleSaveManualScore}
-                      className="bg-sky-600 text-white px-4 py-1.5 rounded-lg text-xs font-bold"
+                      className="bg-[#E85D3F] text-white px-4 py-1.5 rounded-lg text-xs font-bold"
                     >
                       حفظ
                     </button>
@@ -1127,7 +1164,7 @@ function SubmissionManagement() {
                 <button
                   type="button"
                   onClick={() => setIsEditingScore(!isEditingScore)}
-                  className="text-xs text-sky-600 dark:text-sky-400 font-bold hover:underline"
+                  className="text-xs text-[#D44C2F] dark:text-[#FF7A5C] font-bold hover:underline"
                 >
                   تعديل الدرجة يدوياً
                 </button>
@@ -1154,7 +1191,7 @@ function SubmissionManagement() {
             )}
 
             <div className="space-y-4">
-              <h3 className="font-bold text-sm text-slate-700 dark:text-slate-200 border-b border-slate-200/70 dark:border-white/[0.10] pb-2">
+              <h3 className="font-bold text-sm text-slate-700 dark:text-slate-200 border-b border-black/[0.06] dark:border-white/[0.10] pb-2">
                 تفاصيل الإجابات ({answers.length})
               </h3>
               {answers.length === 0 ? (
@@ -1165,7 +1202,7 @@ function SubmissionManagement() {
                     key={answer.id}
                     className={`glass-surface rounded-2xl p-4 space-y-3 border ${
                       answer.isCorrect
-                        ? 'border-teal-500/30'
+                        ? 'border-[#E85D3F]/30'
                         : answer.answerText
                           ? 'border-red-500/30'
                           : 'border-amber-500/30'
@@ -1186,8 +1223,8 @@ function SubmissionManagement() {
                           onClick={() => handleToggleAnswer(answer, true)}
                           className={`p-1.5 rounded-lg transition-colors ${
                             answer.isCorrect
-                              ? 'bg-teal-600 text-white'
-                              : 'text-slate-400 hover:bg-slate-200/50 dark:hover:bg-white/[0.08]'
+                              ? 'bg-[#141416] text-white dark:bg-[#B8F25A] dark:text-[#0B0C0E]'
+                              : 'text-slate-400 hover:bg-[#ECEAE3] dark:hover:bg-white/[0.08]'
                           }`}
                           title="اعتبار الإجابة صحيحة"
                         >
@@ -1199,7 +1236,7 @@ function SubmissionManagement() {
                           className={`p-1.5 rounded-lg transition-colors ${
                             !answer.isCorrect
                               ? 'bg-red-600 text-white'
-                              : 'text-slate-400 hover:bg-slate-200/50 dark:hover:bg-white/[0.08]'
+                              : 'text-slate-400 hover:bg-[#ECEAE3] dark:hover:bg-white/[0.08]'
                           }`}
                           title="اعتبار الإجابة خاطئة"
                         >
@@ -1209,16 +1246,16 @@ function SubmissionManagement() {
                     </div>
 
                     <div className="grid sm:grid-cols-2 gap-3 text-xs">
-                      <div className="p-3 rounded-xl bg-slate-100/70 dark:bg-white/[0.04]">
+                      <div className="p-3 rounded-xl bg-[#ECEAE3]/70 dark:bg-white/[0.04]">
                         <span className="text-slate-400 block mb-1">إجابة الطالب</span>
                         <span className="font-bold text-slate-800 dark:text-slate-200">
                           {formatDisplayValue(answer.answerText)}
                         </span>
                       </div>
                       {answer.correctAnswer && (
-                        <div className="p-3 rounded-xl bg-teal-500/10">
-                          <span className="text-teal-600 dark:text-teal-400 block mb-1">الإجابة الصحيحة</span>
-                          <span className="font-bold text-teal-700 dark:text-teal-300">
+                        <div className="p-3 rounded-xl bg-[#E85D3F]/10 dark:bg-[#B8F25A]/10">
+                          <span className="text-[#5B5B63] dark:text-[#B8F25A] block mb-1">الإجابة الصحيحة</span>
+                          <span className="font-bold text-[#141416] dark:text-[#B8F25A]">
                             {formatDisplayValue(answer.correctAnswer)}
                           </span>
                         </div>
@@ -1452,7 +1489,7 @@ function TeacherAccessManagement() {
         )}
 
         {success && (
-          <div className="bg-teal-500/10 border border-teal-500/25 text-teal-700 dark:text-teal-300 p-3.5 rounded-xl flex items-start gap-2.5 text-xs font-semibold">
+          <div className="bg-[#E85D3F]/10 dark:bg-[#B8F25A]/10 border border-[#E85D3F]/25 dark:border-[#B8F25A]/25 text-[#141416] dark:text-[#B8F25A] p-3.5 rounded-xl flex items-start gap-2.5 text-xs font-semibold">
             <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
             <span>{success}</span>
           </div>
@@ -1513,7 +1550,7 @@ function TeacherAccessManagement() {
               type="checkbox"
               checked={form.canEditQuizzes}
               onChange={(e) => setForm({ ...form, canEditQuizzes: e.target.checked })}
-              className="w-5 h-5 accent-sky-600 rounded shrink-0"
+              className="w-5 h-5 accent-[#E85D3F] rounded shrink-0"
             />
           </label>
         )}
@@ -1525,8 +1562,8 @@ function TeacherAccessManagement() {
 
       {/* Registered Teachers */}
       <div className="glass-panel rounded-3xl p-6 space-y-4">
-        <div className="flex items-center gap-2 border-b border-slate-200/70 dark:border-white/[0.10] pb-3">
-          <ShieldCheck className="w-5 h-5 text-sky-500" />
+        <div className="flex items-center gap-2 border-b border-black/[0.06] dark:border-white/[0.10] pb-3">
+          <ShieldCheck className="w-5 h-5 text-[#E85D3F]" />
           <h3 className="font-extrabold text-slate-900 dark:text-white">
             الحسابات المسجلة فعلياً ({teachers.length})
           </h3>
@@ -1553,7 +1590,7 @@ function TeacherAccessManagement() {
                         className="w-10 h-10 rounded-xl object-cover shrink-0"
                       />
                     ) : (
-                      <div className="w-10 h-10 rounded-xl bg-sky-500/15 text-sky-500 flex items-center justify-center font-bold shrink-0">
+                      <div className="w-10 h-10 rounded-xl bg-[#E85D3F]/15 text-[#E85D3F] flex items-center justify-center font-bold shrink-0">
                         {t.name.charAt(0)}
                       </div>
                     )}
@@ -1566,7 +1603,7 @@ function TeacherAccessManagement() {
                           className={
                             t.role === 'admin'
                               ? 'text-amber-600 dark:text-amber-400 font-bold'
-                              : 'text-sky-600 dark:text-sky-400 font-semibold'
+                              : 'text-[#D44C2F] dark:text-[#FF7A5C] font-semibold'
                           }
                         >
                           {isOwner ? 'المالك الأساسي (أدمن)' : t.role === 'admin' ? 'مسؤول أعلى (أدمن)' : 'معلم'}
@@ -1575,7 +1612,7 @@ function TeacherAccessManagement() {
                         <span
                           className={
                             t.active
-                              ? 'text-teal-600 dark:text-teal-400 font-semibold'
+                              ? 'text-[#5B5B63] dark:text-[#B8F25A] font-semibold'
                               : 'text-red-500 font-semibold'
                           }
                         >
@@ -1585,7 +1622,7 @@ function TeacherAccessManagement() {
                         <span
                           className={
                             isOwner || t.role === 'admin' || t.canEditQuizzes
-                              ? 'text-sky-600 dark:text-sky-400 font-semibold'
+                              ? 'text-[#D44C2F] dark:text-[#FF7A5C] font-semibold'
                               : 'text-slate-400 font-semibold'
                           }
                         >
@@ -1605,8 +1642,8 @@ function TeacherAccessManagement() {
                           onClick={() => handleToggleTeacherEditQuizzes(t)}
                           className={`px-3 py-2 rounded-xl glass-surface text-xs font-bold flex items-center gap-1.5 ${
                             t.canEditQuizzes
-                              ? 'text-sky-600 dark:text-sky-400 hover:bg-sky-500/10'
-                              : 'text-slate-600 dark:text-slate-300 hover:bg-sky-500/10'
+                              ? 'text-[#D44C2F] dark:text-[#FF7A5C] hover:bg-[#E85D3F]/10'
+                              : 'text-slate-600 dark:text-slate-300 hover:bg-[#E85D3F]/10'
                           }`}
                         >
                           <Shield className="w-3.5 h-3.5" />
@@ -1627,7 +1664,7 @@ function TeacherAccessManagement() {
                         className={`px-3 py-2 rounded-xl glass-surface text-xs font-bold flex items-center gap-1.5 ${
                           t.active
                             ? 'text-slate-600 dark:text-slate-300 hover:bg-amber-500/10'
-                            : 'text-teal-600 dark:text-teal-400 hover:bg-teal-500/10'
+                            : 'text-[#5B5B63] dark:text-[#B8F25A] hover:bg-[#E85D3F]/10'
                         }`}
                       >
                         {t.active ? <Ban className="w-3.5 h-3.5" /> : <Power className="w-3.5 h-3.5" />}
@@ -1652,7 +1689,7 @@ function TeacherAccessManagement() {
 
       {/* Approved Invites Allowlist */}
       <div className="glass-panel rounded-3xl p-6 space-y-4">
-        <div className="flex items-center gap-2 border-b border-slate-200/70 dark:border-white/[0.10] pb-3">
+        <div className="flex items-center gap-2 border-b border-black/[0.06] dark:border-white/[0.10] pb-3">
           <UserPlus className="w-5 h-5 text-amber-500" />
           <h3 className="font-extrabold text-slate-900 dark:text-white">
             قائمة الإيميلات المصرح لها ({invites.length})
@@ -1680,7 +1717,7 @@ function TeacherAccessManagement() {
                         className={
                           inv.role === 'admin'
                             ? 'text-amber-600 dark:text-amber-400 font-bold'
-                            : 'text-sky-600 dark:text-sky-400 font-semibold'
+                            : 'text-[#D44C2F] dark:text-[#FF7A5C] font-semibold'
                         }
                       >
                         {inv.role === 'admin' ? 'مسؤول أعلى (أدمن)' : 'معلم'}
@@ -1689,7 +1726,7 @@ function TeacherAccessManagement() {
                       <span
                         className={
                           inv.active
-                            ? 'text-teal-600 dark:text-teal-400 font-semibold'
+                            ? 'text-[#5B5B63] dark:text-[#B8F25A] font-semibold'
                             : 'text-red-500 font-semibold'
                         }
                       >
@@ -1699,7 +1736,7 @@ function TeacherAccessManagement() {
                       <span
                         className={
                           isOwner || inv.role === 'admin' || inv.canEditQuizzes
-                            ? 'text-sky-600 dark:text-sky-400 font-semibold'
+                            ? 'text-[#D44C2F] dark:text-[#FF7A5C] font-semibold'
                             : 'text-slate-400 font-semibold'
                         }
                       >
@@ -1715,7 +1752,7 @@ function TeacherAccessManagement() {
                         <button
                           type="button"
                           onClick={() => handleToggleInviteEditQuizzes(inv)}
-                          className="px-3 py-1.5 rounded-xl glass-surface text-xs font-bold text-sky-600 dark:text-sky-400 hover:bg-sky-500/10"
+                          className="px-3 py-1.5 rounded-xl glass-surface text-xs font-bold text-[#D44C2F] dark:text-[#FF7A5C] hover:bg-[#E85D3F]/10"
                         >
                           {inv.canEditQuizzes ? 'سحب التعديل' : 'منح التعديل'}
                         </button>
@@ -1730,7 +1767,7 @@ function TeacherAccessManagement() {
                       <button
                         type="button"
                         onClick={() => handleToggleInviteActive(inv)}
-                        className="px-3 py-1.5 rounded-xl glass-surface text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200/50 dark:hover:bg-white/[0.08]"
+                        className="px-3 py-1.5 rounded-xl glass-surface text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-[#ECEAE3] dark:hover:bg-white/[0.08]"
                       >
                         {inv.active ? 'تعطيل' : 'تفعيل'}
                       </button>

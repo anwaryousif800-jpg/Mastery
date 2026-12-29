@@ -449,10 +449,10 @@ export function AiQuestionExtractor({
 
   return (
     <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-[110] flex items-center justify-center p-4">
-      <div className="glass-panel bg-white/95 dark:bg-slate-900/95 w-full max-w-4xl rounded-3xl overflow-hidden flex flex-col max-h-[92vh]">
-        <div className="p-5 sm:p-6 border-b border-slate-200/70 dark:border-white/[0.10] flex items-center justify-between gap-4">
+      <div className="glass-panel bg-white/95 dark:bg-[#15181F]/95 w-full max-w-4xl rounded-3xl overflow-hidden flex flex-col max-h-[92vh]">
+        <div className="p-5 sm:p-6 border-b border-black/[0.06] dark:border-white/[0.10] flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-sky-500/15 border border-sky-500/25 flex items-center justify-center text-sky-500 shrink-0">
+            <div className="w-11 h-11 rounded-2xl bg-[#E85D3F]/15 border border-[#E85D3F]/25 flex items-center justify-center text-[#E85D3F] shrink-0">
               <Sparkles className="w-5 h-5" />
             </div>
             <div>
@@ -483,12 +483,12 @@ export function AiQuestionExtractor({
 
           {results.length === 0 ? (
             <form onSubmit={handleExtract} className="space-y-5">
-              <label className="glass-surface border-2 border-dashed border-sky-500/35 hover:border-sky-500/70 rounded-3xl p-8 flex flex-col items-center justify-center text-center gap-3 cursor-pointer transition-colors">
-                <UploadCloud className="w-10 h-10 text-sky-500" />
+              <label className="glass-surface border-2 border-dashed border-[#E85D3F]/35 hover:border-[#E85D3F]/70 rounded-3xl p-8 flex flex-col items-center justify-center text-center gap-3 cursor-pointer transition-colors">
+                <UploadCloud className="w-10 h-10 text-[#E85D3F]" />
                 {file ? (
                   <div className="space-y-1">
                     <p className="font-bold text-slate-900 dark:text-white flex items-center justify-center gap-2">
-                      <FileText className="w-4 h-4 text-teal-500" />
+                      <FileText className="w-4 h-4 text-[#E85D3F]" />
                       <span>{file.name}</span>
                     </p>
                     <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
@@ -594,7 +594,7 @@ export function AiQuestionExtractor({
                 <button
                   type="submit"
                   disabled={extracting || (!file && !textContent.trim())}
-                  className="px-7 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-bold flex items-center gap-2 transition-colors disabled:opacity-50"
+                  className="px-7 py-3 rounded-xl bg-[#E85D3F] hover:bg-[#E85D3F] text-white text-sm font-bold flex items-center gap-2 transition-colors disabled:opacity-50"
                 >
                   {extracting ? (
                     <>
@@ -614,7 +614,7 @@ export function AiQuestionExtractor({
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3 glass-surface rounded-2xl p-4">
                 <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
-                  <CheckCircle2 className="w-5 h-5 text-teal-500" />
+                  <CheckCircle2 className="w-5 h-5 text-[#E85D3F]" />
                   <span>
                     تم استخراج {results.length} سؤال — محدد للحفظ: {selectedCount}
                   </span>
@@ -626,7 +626,7 @@ export function AiQuestionExtractor({
                       const allSelected = results.every((r) => r.selected);
                       setResults((prev) => prev.map((r) => ({ ...r, selected: !allSelected })));
                     }}
-                    className="text-xs font-bold text-sky-600 dark:text-sky-400 hover:underline px-2"
+                    className="text-xs font-bold text-[#D44C2F] dark:text-[#FF7A5C] hover:underline px-2"
                   >
                     {results.every((r) => r.selected) ? 'إلغاء تحديد الكل' : 'تحديد الكل'}
                   </button>
@@ -645,7 +645,7 @@ export function AiQuestionExtractor({
                   <div
                     key={idx}
                     className={`glass-surface rounded-2xl p-4 space-y-3 border ${
-                      q.selected ? 'border-sky-500/40' : 'border-transparent opacity-60'
+                      q.selected ? 'border-[#E85D3F]/40' : 'border-transparent opacity-60'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-3">
@@ -654,11 +654,11 @@ export function AiQuestionExtractor({
                           type="checkbox"
                           checked={q.selected}
                           onChange={(e) => updateItem(idx, { selected: e.target.checked })}
-                          className="w-4 h-4 mt-1 accent-sky-600"
+                          className="w-4 h-4 mt-1 accent-[#E85D3F]"
                         />
                         <div className="flex-1 space-y-2">
                           <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                            <span className="text-sky-600 dark:text-sky-400">{typeLabel(q.questionType)}</span>
+                            <span className="text-[#D44C2F] dark:text-[#FF7A5C]">{typeLabel(q.questionType)}</span>
                             <span aria-hidden="true">·</span>
                             <span>{q.subject}</span>
                             <span aria-hidden="true">·</span>
@@ -691,8 +691,8 @@ export function AiQuestionExtractor({
                               key={optIdx}
                               className={`px-3 py-2 rounded-xl border ${
                                 isCorrect
-                                  ? 'bg-teal-500/10 border-teal-500/40 text-teal-700 dark:text-teal-300 font-bold'
-                                  : 'bg-slate-100/60 dark:bg-white/[0.04] border-transparent text-slate-700 dark:text-slate-300'
+                                  ? 'bg-[#E85D3F]/10 dark:bg-[#B8F25A]/10 border-[#E85D3F]/40 text-[#141416] dark:text-[#B8F25A] font-bold'
+                                  : 'bg-[#ECEAE3]/60 dark:bg-white/[0.04] border-transparent text-slate-700 dark:text-slate-300'
                               }`}
                             >
                               {isCorrect ? '✓ ' : ''}
@@ -708,7 +708,7 @@ export function AiQuestionExtractor({
                       Array.isArray((q.options as { pairs?: MatchingPair[] })?.pairs) && (
                         <div className="pr-7 space-y-1 text-xs text-slate-600 dark:text-slate-300">
                           {((q.options as { pairs: MatchingPair[] }).pairs || []).map((p, pIdx) => (
-                            <div key={pIdx} className="px-3 py-1.5 rounded-lg bg-slate-100/60 dark:bg-white/[0.04]">
+                            <div key={pIdx} className="px-3 py-1.5 rounded-lg bg-[#ECEAE3]/60 dark:bg-white/[0.04]">
                               {p.left} ← {p.right}
                             </div>
                           ))}
@@ -716,7 +716,7 @@ export function AiQuestionExtractor({
                       )}
 
                     {q.questionType === 'short_answer' && q.correctAnswer && (
-                      <p className="pr-7 text-xs text-teal-600 dark:text-teal-400 font-semibold">
+                      <p className="pr-7 text-xs text-[#5B5B63] dark:text-[#B8F25A] font-semibold">
                         الإجابة النموذجية: {q.correctAnswer}
                       </p>
                     )}
@@ -728,7 +728,7 @@ export function AiQuestionExtractor({
         </div>
 
         {results.length > 0 && (
-          <div className="p-4 sm:p-5 border-t border-slate-200/70 dark:border-white/[0.10] flex items-center justify-between gap-3">
+          <div className="p-4 sm:p-5 border-t border-black/[0.06] dark:border-white/[0.10] flex items-center justify-between gap-3">
             <button
               type="button"
               onClick={onClose}
@@ -740,7 +740,7 @@ export function AiQuestionExtractor({
               type="button"
               disabled={importing || selectedCount === 0}
               onClick={handleImportSelected}
-              className="px-7 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-sm font-bold flex items-center gap-2 transition-colors disabled:opacity-50"
+              className="px-7 py-2.5 rounded-xl bg-[#141416] text-white dark:bg-[#B8F25A] dark:text-[#0B0C0E] hover:bg-[#26262B] dark:hover:bg-[#a6e047] text-sm font-bold flex items-center gap-2 transition-colors disabled:opacity-50"
             >
               {importing ? (
                 <>

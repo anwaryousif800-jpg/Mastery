@@ -34,6 +34,12 @@ interface ItqanPrefsNativePlugin {
     openAfterSave?: boolean;
   }): Promise<{ saved: boolean; filename: string; location: string; uri: string }>;
   setOrientation(options: { mode: 'landscape' | 'portrait' | 'auto' }): Promise<void>;
+  setScreenshotBlocked(options: { blocked: boolean; persist?: boolean }): Promise<{ blocked?: boolean; persisted?: boolean }>;
+  restoreScreenshotPolicy(): Promise<{ blocked?: boolean }>;
+  getScreenshotBlocked(): Promise<{ blocked?: boolean }>;
+  setCopyPasteBlocked(options: { blocked: boolean; persist?: boolean }): Promise<{ blocked?: boolean; persisted?: boolean }>;
+  restoreCopyPastePolicy(): Promise<{ blocked?: boolean }>;
+  getCopyPasteBlocked(): Promise<{ blocked?: boolean }>;
   setExamCallMonitor(options: { active: boolean; appUsesMic?: boolean }): Promise<void>;
   getCallState(options?: { consumeLatch?: boolean }): Promise<{
     inCall?: boolean;
@@ -74,7 +80,7 @@ export async function initCapacitorShell(isDark: boolean) {
   if (!Capacitor.isNativePlatform()) return;
   try {
     await StatusBar.setStyle({ style: isDark ? Style.Dark : Style.Light });
-    await StatusBar.setBackgroundColor({ color: isDark ? (IS_BETA ? '#1E1B4B' : '#070B14') : '#F1F5F9' });
+    await StatusBar.setBackgroundColor({ color: isDark ? (IS_BETA ? '#1E1B4B' : '#0B0C0E') : '#F5F4F0' });
   } catch {
     // Ignore when status bar plugin is unavailable
   }
@@ -507,6 +513,70 @@ export async function setNativeScreenOrientation(
     return true;
   } catch {
     return false;
+  }
+}
+
+export async function setNativeScreenshotBlocked(
+  blocked: boolean,
+  persist = true
+): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) return false;
+  try {
+    await ItqanPrefs.setScreenshotBlocked({ blocked, persist });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function restoreNativeScreenshotPolicy(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    await ItqanPrefs.restoreScreenshotPolicy();
+  } catch {
+    // Ignore on older APKs without dynamic screenshot control
+  }
+}
+
+export async function getNativeScreenshotBlocked(): Promise<boolean | null> {
+  if (!Capacitor.isNativePlatform()) return null;
+  try {
+    const res = await ItqanPrefs.getScreenshotBlocked();
+    return typeof res?.blocked === 'boolean' ? res.blocked : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function setNativeCopyPasteBlocked(
+  blocked: boolean,
+  persist = true
+): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) return false;
+  try {
+    await ItqanPrefs.setCopyPasteBlocked({ blocked, persist });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function restoreNativeCopyPastePolicy(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    await ItqanPrefs.restoreCopyPastePolicy();
+  } catch {
+    // Ignore on older APKs without dynamic copy/paste control
+  }
+}
+
+export async function getNativeCopyPasteBlocked(): Promise<boolean | null> {
+  if (!Capacitor.isNativePlatform()) return null;
+  try {
+    const res = await ItqanPrefs.getCopyPasteBlocked();
+    return typeof res?.blocked === 'boolean' ? res.blocked : null;
+  } catch {
+    return null;
   }
 }
 

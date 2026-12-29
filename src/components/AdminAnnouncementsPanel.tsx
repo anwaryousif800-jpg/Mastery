@@ -250,7 +250,7 @@ export function AdminAnnouncementsPanel() {
   return (
     <div className="space-y-6">
       <form onSubmit={handlePublish} className="glass-panel rounded-3xl p-6 sm:p-8 space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/70 dark:border-white/[0.10] pb-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-black/[0.06] dark:border-white/[0.10] pb-4">
           <div className="flex items-center gap-3">
             <div className="w-11 h-11 rounded-2xl bg-indigo-500/15 border border-indigo-500/25 flex items-center justify-center text-indigo-500 shrink-0">
               <Megaphone className="w-5 h-5" />
@@ -276,7 +276,7 @@ export function AdminAnnouncementsPanel() {
           <div className="inline-flex items-center gap-1.5 text-xs font-bold">
             <Radio className="w-3.5 h-3.5" />
             {isChannelFcmReady === true ? (
-              <span className="text-teal-600 dark:text-teal-400">FCM جاهز على {channel}</span>
+              <span className="text-[#5B5B63] dark:text-[#B8F25A]">FCM جاهز على {channel}</span>
             ) : isChannelFcmReady === false ? (
               <span className="text-amber-600 dark:text-amber-400">
                 FCM غير مفعّل ({channel})
@@ -307,7 +307,7 @@ export function AdminAnnouncementsPanel() {
         )}
 
         {success && (
-          <div className="bg-teal-500/10 border border-teal-500/25 text-teal-700 dark:text-teal-300 p-3.5 rounded-xl flex items-start gap-2.5 text-xs font-semibold">
+          <div className="bg-[#E85D3F]/10 dark:bg-[#B8F25A]/10 border border-[#E85D3F]/25 dark:border-[#B8F25A]/25 text-[#141416] dark:text-[#B8F25A] p-3.5 rounded-xl flex items-start gap-2.5 text-xs font-semibold">
             <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
             <span>{success}</span>
           </div>
@@ -437,7 +437,7 @@ export function AdminAnnouncementsPanel() {
       </form>
 
       <div className="glass-panel rounded-3xl p-6 space-y-4">
-        <h3 className="text-base font-extrabold text-slate-900 dark:text-white border-b border-slate-200/70 dark:border-white/[0.10] pb-3">
+        <h3 className="text-base font-extrabold text-slate-900 dark:text-white border-b border-black/[0.06] dark:border-white/[0.10] pb-3">
           الإعلانات المنشورة في {channel === 'beta' ? 'beta_announcements' : 'announcements'} (
           {items.length})
         </h3>
@@ -466,7 +466,7 @@ export function AdminAnnouncementsPanel() {
                       <span className="text-[11px] font-bold text-red-500">· عاجل</span>
                     )}
                     {item.type === 'update' && (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-teal-600 dark:text-teal-400">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#5B5B63] dark:text-[#B8F25A]">
                         <Download className="w-3 h-3" /> تحديث
                       </span>
                     )}

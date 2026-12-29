@@ -754,7 +754,7 @@ export function AiLessonStudio() {
       {/* Header */}
       <div className="glass-panel rounded-3xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-start gap-3">
-          <div className="w-12 h-12 rounded-2xl bg-sky-500/15 text-sky-500 flex items-center justify-center shrink-0">
+          <div className="w-12 h-12 rounded-2xl bg-[#E85D3F]/15 text-[#E85D3F] flex items-center justify-center shrink-0">
             <Video className="w-6 h-6" />
           </div>
           <div className="space-y-1">
@@ -767,7 +767,7 @@ export function AiLessonStudio() {
             </p>
           </div>
         </div>
-        <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-surface text-[11px] font-bold text-teal-600 dark:text-teal-400 shrink-0 self-start">
+        <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-surface text-[11px] font-bold text-[#5B5B63] dark:text-[#B8F25A] shrink-0 self-start">
           <Lock className="w-3.5 h-3.5" />
           معزول لكل معلم وطلابه فقط
         </div>
@@ -800,8 +800,8 @@ export function AiLessonStudio() {
           onClick={() => setStudioMode('ai')}
           className={`flex items-center justify-center gap-2.5 px-4 py-3.5 rounded-2xl border text-sm font-extrabold transition-colors ${
             studioMode === 'ai'
-              ? 'bg-sky-600 border-sky-500 text-white shadow-sm'
-              : 'glass-surface border-slate-200/70 dark:border-white/[0.10] text-slate-700 dark:text-slate-200 hover:border-sky-500/40'
+              ? 'bg-[#E85D3F] border-[#E85D3F] text-white shadow-sm'
+              : 'glass-surface border-black/[0.06] dark:border-white/[0.10] text-slate-700 dark:text-slate-200 hover:border-[#E85D3F]/40'
           }`}
         >
           <Sparkles className="w-4 h-4 shrink-0" />
@@ -812,8 +812,8 @@ export function AiLessonStudio() {
           onClick={() => setStudioMode('link')}
           className={`flex items-center justify-center gap-2.5 px-4 py-3.5 rounded-2xl border text-sm font-extrabold transition-colors ${
             studioMode === 'link'
-              ? 'bg-teal-600 border-teal-500 text-white shadow-sm'
-              : 'glass-surface border-slate-200/70 dark:border-white/[0.10] text-slate-700 dark:text-slate-200 hover:border-teal-500/40'
+              ? 'bg-[#141416] text-white dark:bg-[#B8F25A] dark:text-[#0B0C0E] border-[#141416] dark:border-[#B8F25A] shadow-sm'
+              : 'glass-surface border-black/[0.06] dark:border-white/[0.10] text-slate-700 dark:text-slate-200 hover:border-[#E85D3F]/40'
           }`}
         >
           <Link2 className="w-4 h-4 shrink-0" />
@@ -826,7 +826,7 @@ export function AiLessonStudio() {
         <div className="glass-panel rounded-3xl p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-base font-extrabold text-slate-900 dark:text-white">
-              <Link2 className="w-5 h-5 text-teal-500" />
+              <Link2 className="w-5 h-5 text-[#E85D3F]" />
               <span>
                 {editingLinkId
                   ? 'تعديل فيديو الرابط الخارجي'
@@ -852,7 +852,7 @@ export function AiLessonStudio() {
             )}
           </div>
 
-          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed bg-teal-500/10 border border-teal-500/25 rounded-2xl p-3.5">
+          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed bg-[#E85D3F]/10 dark:bg-[#B8F25A]/10 border border-[#E85D3F]/25 rounded-2xl p-3.5">
             يتم حفظ <strong>الرابط فقط</strong> داخل قاعدة البيانات (حجم أقل من 1 كيلوبايت!) وتشغيل الفيديو مباشرة داخل التطبيق، مما يسمح لك بإضافة محاضرات وفيديوهات طويلة جداً (ساعة أو ساعتين أو أكثر) بدون أي استهلاك لمساحة التخزين.
           </p>
 
@@ -963,12 +963,12 @@ export function AiLessonStudio() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-200/70 dark:border-white/[0.10]">
+          <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-black/[0.06] dark:border-white/[0.10]">
             <button
               type="button"
               onClick={() => void handleSaveLinkLesson('published')}
               disabled={savingLink || !parsedLinkPreview || !linkTitle.trim()}
-              className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-sm font-extrabold disabled:opacity-50 transition-colors"
+              className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#141416] text-white dark:bg-[#B8F25A] dark:text-[#0B0C0E] hover:bg-[#26262B] dark:hover:bg-[#a6e047] text-sm font-extrabold disabled:opacity-50 transition-colors"
             >
               {savingLink ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
               <span>نشر لطلابي وإرسال إشعار</span>
@@ -977,7 +977,7 @@ export function AiLessonStudio() {
               type="button"
               onClick={() => void handleSaveLinkLesson('draft')}
               disabled={savingLink || !parsedLinkPreview || !linkTitle.trim()}
-              className="inline-flex items-center gap-2 px-5 py-3 rounded-xl glass-surface text-slate-800 dark:text-slate-100 text-sm font-bold hover:border-teal-500/40 disabled:opacity-50"
+              className="inline-flex items-center gap-2 px-5 py-3 rounded-xl glass-surface text-slate-800 dark:text-slate-100 text-sm font-bold hover:border-[#E85D3F]/40 disabled:opacity-50"
             >
               <Save className="w-4 h-4" />
               <span>حفظ كمسودة خاصة</span>
@@ -990,13 +990,13 @@ export function AiLessonStudio() {
       {studioMode === 'ai' && (
       <div className="glass-panel rounded-3xl p-6 space-y-5">
         <div className="flex items-center gap-2 text-base font-extrabold text-slate-900 dark:text-white">
-          <Sparkles className="w-5 h-5 text-sky-500" />
+          <Sparkles className="w-5 h-5 text-[#E85D3F]" />
           <span>تحويل ملف أو نص إلى فيديو تعليمي بالعربية</span>
         </div>
 
         <div
           onClick={() => fileInputRef.current?.click()}
-          className="cursor-pointer rounded-2xl border-2 border-dashed border-sky-500/35 hover:border-sky-500 bg-sky-500/5 p-6 text-center transition-colors space-y-2"
+          className="cursor-pointer rounded-2xl border-2 border-dashed border-[#E85D3F]/35 hover:border-[#E85D3F] bg-[#E85D3F]/5 p-6 text-center transition-colors space-y-2"
         >
           <input
             ref={fileInputRef}
@@ -1005,7 +1005,7 @@ export function AiLessonStudio() {
             className="hidden"
             onChange={(e) => handleFilePick(e.target.files?.[0] || null)}
           />
-          <Upload className="w-8 h-8 mx-auto text-sky-500" />
+          <Upload className="w-8 h-8 mx-auto text-[#E85D3F]" />
           {selectedFile ? (
             <div className="space-y-1">
               <p className="font-extrabold text-sm text-slate-900 dark:text-white">
@@ -1114,12 +1114,12 @@ export function AiLessonStudio() {
           </div>
         </div>
 
-        <label className="flex items-start gap-3 p-3.5 rounded-2xl glass-surface border border-sky-500/25 cursor-pointer select-none">
+        <label className="flex items-start gap-3 p-3.5 rounded-2xl glass-surface border border-[#E85D3F]/25 cursor-pointer select-none">
           <input
             type="checkbox"
             checked={includeVisuals}
             onChange={(e) => setIncludeVisuals(e.target.checked)}
-            className="mt-1 w-4 h-4 accent-sky-600 shrink-0"
+            className="mt-1 w-4 h-4 accent-[#E85D3F] shrink-0"
           />
           <div className="space-y-0.5">
             <p className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white">
@@ -1153,7 +1153,7 @@ export function AiLessonStudio() {
             type="button"
             onClick={handleGenerate}
             disabled={generating || (!selectedFile && !rawText.trim())}
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-extrabold disabled:opacity-50 transition-colors"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#E85D3F] hover:bg-[#E85D3F] text-white text-sm font-extrabold disabled:opacity-50 transition-colors"
           >
             {generating ? (
               <Loader2 className="w-4 h-4 animate-spin" />
@@ -1183,7 +1183,7 @@ export function AiLessonStudio() {
             <button
               type="button"
               onClick={() => setPreviewOpen((p) => !p)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl glass-surface text-xs font-bold text-sky-600 dark:text-sky-400"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl glass-surface text-xs font-bold text-[#D44C2F] dark:text-[#FF7A5C]"
             >
               <Eye className="w-4 h-4" />
               <span>{previewOpen ? 'إخفاء المعاينة' : 'معاينة الفيديو'}</span>
@@ -1239,10 +1239,10 @@ export function AiLessonStudio() {
             {slides.map((s, idx) => (
               <div
                 key={idx}
-                className="glass-surface rounded-2xl p-4 space-y-3 border border-slate-200/70 dark:border-white/[0.10]"
+                className="glass-surface rounded-2xl p-4 space-y-3 border border-black/[0.06] dark:border-white/[0.10]"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-extrabold text-sky-600 dark:text-sky-400">
+                  <span className="text-xs font-extrabold text-[#D44C2F] dark:text-[#FF7A5C]">
                     الشريحة {idx + 1}
                   </span>
                   <div className="flex items-center gap-2">
@@ -1314,10 +1314,10 @@ export function AiLessonStudio() {
                 </div>
 
                 {/* Diagram editor */}
-                <div className="rounded-xl border border-sky-500/20 bg-sky-500/5 p-3 space-y-2.5">
+                <div className="rounded-xl border border-[#E85D3F]/20 bg-[#E85D3F]/5 p-3 space-y-2.5">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <div className="space-y-1">
-                      <label className="text-[11px] font-bold text-sky-700 dark:text-sky-300">
+                      <label className="text-[11px] font-bold text-[#C9462B] dark:text-[#FF8A6E]">
                         نوع الرسم التوضيحي
                       </label>
                       <select
@@ -1344,7 +1344,7 @@ export function AiLessonStudio() {
                     </div>
                     {s.diagramType && s.diagramType !== 'none' && (
                       <div className="space-y-1">
-                        <label className="text-[11px] font-bold text-sky-700 dark:text-sky-300">
+                        <label className="text-[11px] font-bold text-[#C9462B] dark:text-[#FF8A6E]">
                           عنوان الرسم التوضيحي
                         </label>
                         <input
@@ -1408,7 +1408,7 @@ export function AiLessonStudio() {
                         <button
                           type="button"
                           onClick={() => addDiagramItem(idx)}
-                          className="text-[11px] font-bold text-sky-600 dark:text-sky-400 hover:underline inline-flex items-center gap-1"
+                          className="text-[11px] font-bold text-[#D44C2F] dark:text-[#FF7A5C] hover:underline inline-flex items-center gap-1"
                         >
                           <Plus className="w-3 h-3" />
                           إضافة عنصر للرسم
@@ -1502,7 +1502,7 @@ export function AiLessonStudio() {
               <button
                 type="button"
                 onClick={addSlide}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl glass-surface text-xs font-bold text-sky-600 dark:text-sky-400 hover:border-sky-500/40"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl glass-surface text-xs font-bold text-[#D44C2F] dark:text-[#FF7A5C] hover:border-[#E85D3F]/40"
               >
                 <Plus className="w-4 h-4" />
                 إضافة شريحة جديدة
@@ -1510,12 +1510,12 @@ export function AiLessonStudio() {
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-200/70 dark:border-white/[0.10]">
+          <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-black/[0.06] dark:border-white/[0.10]">
             <button
               type="button"
               onClick={() => handleSaveLesson('published')}
               disabled={saving}
-              className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-sm font-extrabold disabled:opacity-50 transition-colors"
+              className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#141416] text-white dark:bg-[#B8F25A] dark:text-[#0B0C0E] hover:bg-[#26262B] dark:hover:bg-[#a6e047] text-sm font-extrabold disabled:opacity-50 transition-colors"
             >
               {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
               <span>نشر لطلابي وإرسال إشعار</span>
@@ -1525,7 +1525,7 @@ export function AiLessonStudio() {
               type="button"
               onClick={() => handleSaveLesson('draft')}
               disabled={saving}
-              className="inline-flex items-center gap-2 px-5 py-3 rounded-xl glass-surface text-slate-800 dark:text-slate-100 text-sm font-bold hover:border-sky-500/40 disabled:opacity-50"
+              className="inline-flex items-center gap-2 px-5 py-3 rounded-xl glass-surface text-slate-800 dark:text-slate-100 text-sm font-bold hover:border-[#E85D3F]/40 disabled:opacity-50"
             >
               <Save className="w-4 h-4" />
               <span>حفظ كمسودة خاصة</span>
@@ -1577,7 +1577,7 @@ export function AiLessonStudio() {
 
         {loadingList ? (
           <div className="py-10 flex items-center justify-center">
-            <Loader2 className="w-7 h-7 animate-spin text-sky-500" />
+            <Loader2 className="w-7 h-7 animate-spin text-[#E85D3F]" />
           </div>
         ) : lessons.length === 0 ? (
           <div className="glass-surface rounded-2xl p-8 text-center text-sm text-slate-500">
@@ -1593,7 +1593,7 @@ export function AiLessonStudio() {
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-sky-500/15 text-sky-600 dark:text-sky-400">
+                      <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-[#E85D3F]/15 text-[#D44C2F] dark:text-[#FF7A5C]">
                         {lesson.subject}
                       </span>
                       {(lesson.sourceType === 'youtube' ||
@@ -1649,11 +1649,11 @@ export function AiLessonStudio() {
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-200/70 dark:border-white/[0.10]">
+                <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-black/[0.06] dark:border-white/[0.10]">
                   <button
                     type="button"
                     onClick={() => setPlayingLesson(lesson)}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#E85D3F] hover:bg-[#E85D3F] text-white text-xs font-bold"
                   >
                     <Video className="w-3.5 h-3.5" />
                     تشغيل
@@ -1669,7 +1669,7 @@ export function AiLessonStudio() {
                   <button
                     type="button"
                     onClick={() => handleTogglePublish(lesson)}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl glass-surface text-xs font-bold text-teal-600 dark:text-teal-400"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl glass-surface text-xs font-bold text-[#5B5B63] dark:text-[#B8F25A]"
                   >
                     <Send className="w-3.5 h-3.5" />
                     {lesson.status === 'published' ? 'إخفاء عن الطلاب' : 'نشر لطلابي'}

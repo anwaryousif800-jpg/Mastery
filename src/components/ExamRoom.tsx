@@ -25,10 +25,18 @@ import {
 import {
   getNativeCallState,
   isNativeMobileApp,
+  restoreNativeCopyPastePolicy,
+  restoreNativeScreenshotPolicy,
+  setNativeCopyPasteBlocked,
   setNativeExamCallMonitor,
+  setNativeScreenshotBlocked,
   subscribeNativeAppBackground,
   subscribeNativeAppForeground,
 } from '../lib/capacitorBridge';
+import {
+  clearExamCopyPasteOverride,
+  setExamCopyPasteOverride,
+} from '../lib/copyPasteGuard';
 import {
   appendWarningHistory,
   computeStaggeredEntryDelay,
@@ -1282,6 +1290,7 @@ export function ExamRoom() {
         callPollIntervalRef.current = null;
       }
       void setNativeExamCallMonitor(false, false);
+      void restoreNativeScreenshotPolicy();
       if (heartbeatIntervalRef.current) {
         clearInterval(heartbeatIntervalRef.current);
         heartbeatIntervalRef.current = null;
@@ -1414,9 +1423,12 @@ export function ExamRoom() {
     })();
   }
 
-  const preventDefaultHandler = (e: Event) => e.preventDefault();
-
   function setupAntiCheating(currentQuiz: Quiz) {
+    // Strictly follow this quiz's screenshot & copy/paste policies during the exam without overwriting Admin's global defaults
+    void setNativeScreenshotBlocked(Boolean(currentQuiz.preventScreenshot), false);
+    void setNativeCopyPasteBlocked(Boolean(currentQuiz.preventCopyPaste), false);
+    setExamCopyPasteOverride(Boolean(currentQuiz.preventCopyPaste));
+
     if (isExamLockEnabled(currentQuiz)) {
       window.addEventListener('blur', handleWindowBlur);
       window.addEventListener('focus', handleWindowFocus);
@@ -1424,7 +1436,9 @@ export function ExamRoom() {
       document.addEventListener('visibilitychange', handleVisibilityChange);
       window.addEventListener('keydown', blockShortcuts);
       window.addEventListener('pagehide', handlePageHide);
-      window.addEventListener('itqan-screenshot-attempt', handleNativeScreenshotAttempt);
+      if (currentQuiz.preventScreenshot) {
+        window.addEventListener('itqan-screenshot-attempt', handleNativeScreenshotAttempt);
+      }
 
       focusIntervalRef.current = setInterval(() => {
         if (
@@ -1448,13 +1462,6 @@ export function ExamRoom() {
         }
       }, 1_000);
     }
-
-    if (currentQuiz.preventCopyPaste) {
-      document.addEventListener('contextmenu', preventDefaultHandler);
-      document.addEventListener('copy', preventDefaultHandler);
-      document.addEventListener('paste', preventDefaultHandler);
-      document.addEventListener('selectstart', preventDefaultHandler);
-    }
   }
 
   function cleanupAntiCheating() {
@@ -1465,14 +1472,13 @@ export function ExamRoom() {
     window.removeEventListener('keydown', blockShortcuts);
     window.removeEventListener('pagehide', handlePageHide);
     window.removeEventListener('itqan-screenshot-attempt', handleNativeScreenshotAttempt);
-    document.removeEventListener('contextmenu', preventDefaultHandler);
-    document.removeEventListener('copy', preventDefaultHandler);
-    document.removeEventListener('paste', preventDefaultHandler);
-    document.removeEventListener('selectstart', preventDefaultHandler);
     if (focusIntervalRef.current) {
       clearInterval(focusIntervalRef.current);
       focusIntervalRef.current = null;
     }
+    clearExamCopyPasteOverride();
+    void restoreNativeCopyPastePolicy();
+    void restoreNativeScreenshotPolicy();
   }
 
   function handleWindowBlur() {
@@ -1802,10 +1808,10 @@ export function ExamRoom() {
       <div className="max-w-xl mx-auto py-12 space-y-6 text-center">
         <div className="glass-panel rounded-3xl p-8 space-y-6">
           <div className="relative w-20 h-20 mx-auto">
-            <div className="w-20 h-20 border-4 border-sky-500/20 rounded-full" />
-            <div className="w-20 h-20 border-4 border-sky-500 border-t-transparent rounded-full animate-spin absolute inset-0" />
+            <div className="w-20 h-20 border-4 border-[#E85D3F]/20 rounded-full" />
+            <div className="w-20 h-20 border-4 border-[#E85D3F] border-t-transparent rounded-full animate-spin absolute inset-0" />
             {queueTime > 0 && (
-              <div className="absolute inset-0 flex items-center justify-center font-mono tabular-nums font-extrabold text-2xl text-sky-500">
+              <div className="absolute inset-0 flex items-center justify-center font-mono tabular-nums font-extrabold text-2xl text-[#E85D3F]">
                 {queueTime}
               </div>
             )}
@@ -1822,7 +1828,7 @@ export function ExamRoom() {
           </div>
           <div className="glass-surface rounded-2xl p-5 text-right space-y-3 text-xs text-slate-600 dark:text-slate-300">
             <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-white">
-              <ShieldCheck className="w-4 h-4 text-sky-500" />
+              <ShieldCheck className="w-4 h-4 text-[#E85D3F]" />
               تعليمات المراقبة الذكية والنزاهة
             </div>
             <p>1. يُمنع مغادرة شاشة الاختبار أو فتح تطبيقات أخرى.</p>
@@ -1846,7 +1852,7 @@ export function ExamRoom() {
           <button
             type="button"
             onClick={() => navigate('/student')}
-            className="px-6 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-sm"
+            className="px-6 py-3 rounded-xl bg-[#E85D3F] hover:bg-[#E85D3F] text-white font-bold text-sm"
           >
             العودة إلى بوابة الطالب
           </button>
@@ -1859,7 +1865,7 @@ export function ExamRoom() {
     return (
       <div className="max-w-lg mx-auto py-12 px-4">
         <div className="glass-panel rounded-3xl p-8 text-center space-y-6">
-          <div className="w-16 h-16 rounded-2xl bg-sky-500/15 border border-sky-500/25 flex items-center justify-center mx-auto text-sky-500 gap-1">
+          <div className="w-16 h-16 rounded-2xl bg-[#E85D3F]/15 border border-[#E85D3F]/25 flex items-center justify-center mx-auto text-[#E85D3F] gap-1">
             <Camera className="w-6 h-6" />
             <Mic className="w-5 h-5" />
           </div>
@@ -1884,7 +1890,7 @@ export function ExamRoom() {
               type="button"
               disabled={mediaRequesting}
               onClick={() => void requestCameraMicAndStart()}
-              className="px-6 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-sm disabled:opacity-50"
+              className="px-6 py-3 rounded-xl bg-[#E85D3F] hover:bg-[#E85D3F] text-white font-bold text-sm disabled:opacity-50"
             >
               {mediaRequesting ? 'جاري طلب الصلاحية...' : 'السماح وبدء الاختبار'}
             </button>
@@ -1933,14 +1939,14 @@ export function ExamRoom() {
     return (
       <div className="max-w-lg mx-auto py-16">
         <div className="glass-panel rounded-3xl p-8 text-center space-y-6">
-          <div className="w-16 h-16 rounded-2xl bg-teal-500/15 border border-teal-500/25 flex items-center justify-center mx-auto text-teal-500">
+          <div className="w-16 h-16 rounded-2xl bg-[#E85D3F]/15 dark:bg-[#B8F25A]/15 border border-[#E85D3F]/25 flex items-center justify-center mx-auto text-[#E85D3F]">
             <CheckCircle2 className="w-8 h-8" />
           </div>
-          <h1 className="text-2xl font-extrabold text-teal-500">تم تسليم الامتحان بنجاح</h1>
+          <h1 className="text-2xl font-extrabold text-[#E85D3F]">تم تسليم الامتحان بنجاح</h1>
           {quiz?.showResultsImmediately ? (
             <div className="space-y-2">
               <p className="text-sm text-slate-500 dark:text-slate-400">درجتك النهائية</p>
-              <div className="text-5xl font-extrabold font-mono tabular-nums text-sky-500">
+              <div className="text-5xl font-extrabold font-mono tabular-nums text-[#E85D3F]">
                 {finalScore} <span className="text-xl text-slate-400">/ {totalPts}</span>
               </div>
             </div>
@@ -1952,7 +1958,7 @@ export function ExamRoom() {
           <button
             type="button"
             onClick={() => navigate('/student')}
-            className="px-8 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-sm"
+            className="px-8 py-3 rounded-xl bg-[#E85D3F] hover:bg-[#E85D3F] text-white font-bold text-sm"
           >
             العودة لبوابة الطالب
           </button>
@@ -1966,7 +1972,7 @@ export function ExamRoom() {
   const maxWarnings = Math.max(1, Math.min(10, Math.round(quiz?.maxWarnings ?? 3)));
 
   return (
-    <div className={`max-w-3xl mx-auto space-y-6 ${quiz?.preventCopyPaste ? 'no-select' : ''}`}>
+    <div className={`max-w-3xl mx-auto space-y-6 ${quiz?.preventCopyPaste ? 'itqan-no-copy itqan-no-copy-strict-inputs' : ''}`}>
       {/* Sticky Exam Bar */}
       <div className="glass-panel rounded-2xl p-4 flex items-center justify-between gap-3 sticky top-3 z-40">
         <div className="flex items-center gap-3 min-w-0">
@@ -1976,7 +1982,7 @@ export function ExamRoom() {
                 ? 'bg-red-600 animate-pulse'
                 : timeLeft <= 30
                   ? 'bg-amber-600'
-                  : 'bg-sky-600'
+                  : 'bg-[#E85D3F]'
             }`}
           >
             <Timer className="w-4 h-4" />
@@ -1996,7 +2002,7 @@ export function ExamRoom() {
             <div
               className={`px-3 py-2 rounded-xl text-xs font-mono tabular-nums font-bold flex items-center gap-1.5 border ${
                 warningsUsed === 0
-                  ? 'bg-teal-500/10 border-teal-500/25 text-teal-600 dark:text-teal-400'
+                  ? 'bg-[#E85D3F]/10 dark:bg-[#B8F25A]/10 border-[#E85D3F]/25 text-[#5B5B63] dark:text-[#B8F25A]'
                   : warningsUsed + 1 >= maxWarnings
                     ? 'bg-red-500/15 border-red-500/35 text-red-500'
                     : 'bg-amber-500/15 border-amber-500/35 text-amber-600 dark:text-amber-400'
@@ -2032,7 +2038,7 @@ export function ExamRoom() {
       )}
 
       {evaluatingViolation && (
-        <div className="glass-surface rounded-2xl p-3 flex items-center justify-center gap-2 text-xs font-bold text-sky-600 dark:text-sky-400">
+        <div className="glass-surface rounded-2xl p-3 flex items-center justify-center gap-2 text-xs font-bold text-[#D44C2F] dark:text-[#FF7A5C]">
           <Sparkles className="w-4 h-4 animate-pulse" />
           جاري مراجعة الحدث عبر المراقب الذكي...
         </div>
@@ -2041,7 +2047,7 @@ export function ExamRoom() {
       {quiz?.cameraMicProctoringEnabled && mediaReady && (
         <div className="glass-surface rounded-2xl p-2.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-16 h-12 rounded-xl overflow-hidden bg-slate-900 shrink-0 border border-slate-300/40 dark:border-white/10">
+            <div className="w-16 h-12 rounded-xl overflow-hidden bg-slate-900 shrink-0 border border-black/[0.08] dark:border-white/10">
               <video
                 ref={previewVideoRef}
                 muted
@@ -2057,8 +2063,8 @@ export function ExamRoom() {
                     proctorStatus === 'error'
                       ? 'text-red-500'
                       : proctorStatus === 'checking'
-                        ? 'text-sky-500 animate-pulse'
-                        : 'text-teal-500'
+                        ? 'text-[#E85D3F] animate-pulse'
+                        : 'text-[#E85D3F]'
                   }`}
                 />
                 <span>
@@ -2081,7 +2087,7 @@ export function ExamRoom() {
                   <button
                     type="button"
                     onClick={() => void runMediaProctorCheck(false, undefined, true)}
-                    className="px-2 py-0.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold text-[10px] transition-colors"
+                    className="px-2 py-0.5 rounded-lg bg-[#E85D3F] hover:bg-[#E85D3F] text-white font-bold text-[10px] transition-colors"
                   >
                     إعادة الفحص الآن
                   </button>
@@ -2095,11 +2101,11 @@ export function ExamRoom() {
                 رُصد صوت
               </span>
             )}
-            <Mic className={`w-4 h-4 ${micLevel >= 16 ? 'text-amber-500 animate-pulse' : 'text-teal-500'}`} />
+            <Mic className={`w-4 h-4 ${micLevel >= 16 ? 'text-amber-500 animate-pulse' : 'text-[#E85D3F]'}`} />
             <div className="w-14 h-2 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
               <div
                 className={`h-full transition-all duration-150 ${
-                  micLevel >= 16 ? 'bg-amber-500' : 'bg-teal-500'
+                  micLevel >= 16 ? 'bg-amber-500' : 'bg-[#141416] dark:bg-[#B8F25A]'
                 }`}
                 style={{ width: `${Math.max(4, micLevel)}%` }}
               />
@@ -2123,7 +2129,7 @@ export function ExamRoom() {
               <span className="font-mono tabular-nums">
                 سؤال {currentQuestionIndex + 1} / {questions.length}
               </span>
-              <span className="font-mono tabular-nums text-sky-500">
+              <span className="font-mono tabular-nums text-[#E85D3F]">
                 {currentQuestion.points} {currentQuestion.points === 1 ? 'نقطة' : 'نقاط'}
               </span>
             </div>
@@ -2143,14 +2149,14 @@ export function ExamRoom() {
                       key={idx}
                       className={`flex items-center justify-between p-4 rounded-2xl border cursor-pointer transition-colors ${
                         chosen
-                          ? 'border-sky-500 bg-sky-500/15 text-slate-900 dark:text-white'
-                          : 'glass-surface hover:border-sky-500/30 text-slate-700 dark:text-slate-200'
+                          ? 'border-[#E85D3F] bg-[#E85D3F]/15 text-slate-900 dark:text-white'
+                          : 'glass-surface hover:border-[#E85D3F]/30 text-slate-700 dark:text-slate-200'
                       }`}
                     >
                       <span className="font-semibold text-base">{option}</span>
                       <span
                         className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${
-                          chosen ? 'border-sky-500 bg-sky-500' : 'border-slate-400'
+                          chosen ? 'border-[#E85D3F] bg-[#E85D3F]' : 'border-slate-400'
                         }`}
                       >
                         {chosen && <span className="w-2 h-2 rounded-full bg-white" />}
@@ -2233,7 +2239,7 @@ export function ExamRoom() {
                           className="glass-surface rounded-2xl p-4 flex items-center justify-between gap-3"
                         >
                           <div className="flex items-center gap-3">
-                            <span className="w-7 h-7 rounded-lg bg-sky-600 text-white text-xs font-mono font-bold flex items-center justify-center shrink-0">
+                            <span className="w-7 h-7 rounded-lg bg-[#E85D3F] text-white text-xs font-mono font-bold flex items-center justify-center shrink-0">
                               {idx + 1}
                             </span>
                             <span className="font-bold text-sm text-slate-900 dark:text-white">{item}</span>
@@ -2293,7 +2299,7 @@ export function ExamRoom() {
           type="button"
           disabled={currentQuestionIndex === questions.length - 1}
           onClick={() => setCurrentQuestionIndex((p) => p + 1)}
-          className="px-6 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-sm disabled:opacity-30"
+          className="px-6 py-3 rounded-xl bg-[#E85D3F] hover:bg-[#E85D3F] text-white font-bold text-sm disabled:opacity-30"
         >
           التالي
         </button>
@@ -2302,11 +2308,11 @@ export function ExamRoom() {
       {/* Warning / Smart Excuse Grace Modal */}
       {warningModal && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-[120] flex items-center justify-center p-4">
-          <div className="glass-panel bg-white/95 dark:bg-slate-900/95 rounded-3xl p-7 max-w-md w-full text-center space-y-5">
+          <div className="glass-panel bg-white/95 dark:bg-[#15181F]/95 rounded-3xl p-7 max-w-md w-full text-center space-y-5">
             <div
               className={`w-16 h-16 rounded-2xl mx-auto flex items-center justify-center border ${
                 warningModal.action === 'allow_call_grace'
-                  ? 'bg-sky-500/15 border-sky-500/30 text-sky-500'
+                  ? 'bg-[#E85D3F]/15 border-[#E85D3F]/30 text-[#E85D3F]'
                   : warningModal.classification === 'multi_tab' ||
                       warningModal.classification === 'security_violation' ||
                       warningModal.classification === 'active_call'
@@ -2348,7 +2354,7 @@ export function ExamRoom() {
             <button
               type="button"
               onClick={() => setWarningModal(null)}
-              className="w-full py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-sm transition-colors"
+              className="w-full py-3 rounded-xl bg-[#E85D3F] hover:bg-[#E85D3F] text-white font-bold text-sm transition-colors"
             >
               فهمت، متابعة الاختبار
             </button>

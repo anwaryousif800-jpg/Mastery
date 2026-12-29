@@ -278,7 +278,7 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
           type="button"
           onClick={() => void loadData()}
           disabled={loading}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl glass-surface text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-sky-500/40 shrink-0"
+          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl glass-surface text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-[#E85D3F]/40 shrink-0"
         >
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           <span>تحديث</span>
@@ -297,8 +297,8 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
             onClick={() => setFilter(item.id)}
             className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
               filter === item.id
-                ? 'bg-sky-600 text-white'
-                : 'glass-surface text-slate-600 dark:text-slate-300 hover:border-sky-500/40'
+                ? 'bg-[#E85D3F] text-white'
+                : 'glass-surface text-slate-600 dark:text-slate-300 hover:border-[#E85D3F]/40'
             }`}
           >
             {item.label}
@@ -320,7 +320,7 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
 
       {loading ? (
         <div className="flex items-center justify-center py-14">
-          <Loader2 className="w-7 h-7 animate-spin text-sky-500" />
+          <Loader2 className="w-7 h-7 animate-spin text-[#E85D3F]" />
         </div>
       ) : visibleRequests.length === 0 ? (
         <div className="glass-panel rounded-3xl p-10 text-center text-sm text-slate-500 dark:text-slate-400">
@@ -339,7 +339,7 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                   <div className="space-y-1.5 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-xs font-extrabold px-2.5 py-0.5 rounded-lg bg-sky-500/15 text-sky-600 dark:text-sky-300 border border-sky-500/25">
+                      <span className="font-mono text-xs font-extrabold px-2.5 py-0.5 rounded-lg bg-[#E85D3F]/15 text-[#D44C2F] dark:text-[#FF8A6E] border border-[#E85D3F]/25">
                         {req.requestCode}
                       </span>
                       <span
@@ -388,7 +388,7 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
                       type="button"
                       disabled={isBusy}
                       onClick={() => handlePrefillComposer(req, matches[0]?.student)}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#141416] text-white dark:bg-[#B8F25A] dark:text-[#0B0C0E] hover:bg-[#26262B] dark:hover:bg-[#a6e047] text-xs font-bold disabled:opacity-50"
                     >
                       <Send className="w-3.5 h-3.5" />
                       <span>{req.adminReply ? 'تعديل الرد' : 'رد داخل الشات'}</span>
@@ -429,8 +429,8 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
 
                 {/* Previously sent in-chat reply */}
                 {req.adminReply && !composerOpen && (
-                  <div className="rounded-xl p-3 bg-teal-500/10 border border-teal-500/25 text-xs text-slate-700 dark:text-slate-200 space-y-1">
-                    <p className="font-extrabold text-teal-700 dark:text-teal-300">
+                  <div className="rounded-xl p-3 bg-[#E85D3F]/10 dark:bg-[#B8F25A]/10 border border-[#E85D3F]/25 text-xs text-slate-700 dark:text-slate-200 space-y-1">
+                    <p className="font-extrabold text-[#141416] dark:text-[#B8F25A]">
                       الرد المرسَل داخل شات الطالب:
                     </p>
                     <p className="whitespace-pre-wrap leading-relaxed">{req.adminReply}</p>
@@ -439,7 +439,7 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
 
                 {/* In-Chat Reply Composer */}
                 {composerOpen && (
-                  <div className="rounded-2xl p-4 bg-sky-500/10 border border-sky-500/30 space-y-3">
+                  <div className="rounded-2xl p-4 bg-[#E85D3F]/10 border border-[#E85D3F]/30 space-y-3">
                     <div className="space-y-1">
                       <label className="text-xs font-extrabold text-slate-900 dark:text-white block">
                         الرسالة التي ستظهر للطالب داخل شات المساعد مباشرة:
@@ -483,7 +483,7 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
                           type="button"
                           disabled={isBusy || !currentDraft.trim()}
                           onClick={() => void handleSendInChatReply(req.id, 'resolved', currentDraft)}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-extrabold disabled:opacity-50"
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#141416] text-white dark:bg-[#B8F25A] dark:text-[#0B0C0E] hover:bg-[#26262B] dark:hover:bg-[#a6e047] text-xs font-extrabold disabled:opacity-50"
                         >
                           {isBusy ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -499,7 +499,7 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
 
                 {/* Automatic Roster Match Results */}
                 {matches.length > 0 ? (
-                  <div className="space-y-2 pt-3 border-t border-slate-200/70 dark:border-white/[0.08]">
+                  <div className="space-y-2 pt-3 border-t border-black/[0.06] dark:border-white/[0.08]">
                     {matches.map((m) => {
                       const strong = m.score >= 3;
                       const copyId = `${req.id}_${m.student.id}`;
@@ -522,7 +522,7 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
                               <span className="text-slate-900 dark:text-white">
                                 {m.student.name}
                               </span>
-                              <span className="font-mono text-sky-600 dark:text-sky-300">
+                              <span className="font-mono text-[#D44C2F] dark:text-[#FF8A6E]">
                                 @{m.student.username}
                               </span>
                               <span className="font-mono text-slate-500 dark:text-slate-300">
@@ -540,7 +540,7 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
                             <button
                               type="button"
                               onClick={() => handlePrefillComposer(req, m.student)}
-                              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-bold"
+                              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#141416] text-white dark:bg-[#B8F25A] dark:text-[#0B0C0E] hover:bg-[#26262B] dark:hover:bg-[#a6e047] text-[11px] font-bold"
                             >
                               <Send className="w-3.5 h-3.5" />
                               <span>إرسال داخل الشات</span>
@@ -548,7 +548,7 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
                             <button
                               type="button"
                               onClick={() => void handleCopyCredentials(copyId, req, m.student)}
-                              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-bold"
+                              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#E85D3F] hover:bg-[#E85D3F] text-white text-[11px] font-bold"
                             >
                               {copiedKey === copyId ? (
                                 <>
@@ -568,7 +568,7 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
                     })}
                   </div>
                 ) : (
-                  <p className="text-xs text-slate-500 dark:text-slate-400 pt-2 border-t border-slate-200/70 dark:border-white/[0.08]">
+                  <p className="text-xs text-slate-500 dark:text-slate-400 pt-2 border-t border-black/[0.06] dark:border-white/[0.08]">
                     لم يتم العثور على طالب مطابق تلقائياً في القائمة. يمكنك استخدام «رد داخل الشات» لإرسال رد مخصص للطالب.
                   </p>
                 )}
