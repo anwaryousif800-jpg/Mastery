@@ -49,6 +49,7 @@ import {
 } from '../types';
 import { LessonVideoPlayer } from './LessonVideoPlayer';
 import { ExternalVideoPlayer, SafeInAppVideoFrame } from './ExternalVideoPlayer';
+import { subscribeNativeBackButton } from '../lib/capacitorBridge';
 
 const DIAGRAM_OPTIONS: Array<{ id: LessonDiagramType; label: string }> = [
   { id: 'none', label: 'بدون رسم توضيحي' },
@@ -1537,33 +1538,10 @@ export function AiLessonStudio() {
       {/* Active Playback Modal */}
       {playingLesson &&
         createPortal(
-          <div className="fixed inset-0 z-[100] p-3 sm:p-6 flex items-center justify-center overflow-y-auto">
-            <div className="fixed inset-0 bg-slate-950/85 backdrop-blur-sm" aria-hidden="true" />
-            <div className="relative z-10 w-full max-w-4xl">
-              {playingLesson.sourceType === 'youtube' ||
-              playingLesson.sourceType === 'google_drive' ? (
-                <ExternalVideoPlayer
-                  title={playingLesson.title}
-                  subject={playingLesson.subject}
-                  teacherName={playingLesson.teacherName}
-                  summary={playingLesson.summary}
-                  sourceType={playingLesson.sourceType}
-                  externalVideoUrl={playingLesson.externalVideoUrl}
-                  externalVideoId={playingLesson.externalVideoId}
-                  onClose={() => setPlayingLesson(null)}
-                />
-              ) : (
-                <LessonVideoPlayer
-                  title={playingLesson.title}
-                  subject={playingLesson.subject}
-                  teacherName={playingLesson.teacherName}
-                  voice={playingLesson.voice}
-                  slides={playingLesson.slides}
-                  onClose={() => setPlayingLesson(null)}
-                />
-              )}
-            </div>
-          </div>,
+          <LessonPlaybackOverlay
+            lesson={playingLesson}
+            onClose={() => setPlayingLesson(null)}
+          />,
           document.body
         )}
 
@@ -1686,6 +1664,65 @@ export function AiLessonStudio() {
               </div>
             ))}
           </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function LessonPlaybackOverlay({
+  lesson,
+  onClose,
+}: {
+  lesson: EducationalLesson;
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    document.body.dataset.itqanModalOpen = 'true';
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const unsubBack = subscribeNativeBackButton(onClose);
+    return () => {
+      delete document.body.dataset.itqanModalOpen;
+      document.body.style.overflow = prevOverflow;
+      unsubBack();
+    };
+  }, [onClose]);
+
+  return (
+    <div
+      className="fixed inset-0 z-[100] flex flex-col sm:items-center sm:justify-center bg-[#0B0C0E]/92 backdrop-blur-sm sm:p-6 overflow-hidden"
+      style={{
+        paddingTop: 'env(safe-area-inset-top)',
+        paddingBottom: 'env(safe-area-inset-bottom)',
+      }}
+    >
+      <div
+        className="hidden sm:block fixed inset-0"
+        aria-hidden="true"
+        onClick={onClose}
+      />
+      <div className="relative z-10 w-full max-w-4xl flex-1 sm:flex-initial min-h-0 flex flex-col">
+        {lesson.sourceType === 'youtube' || lesson.sourceType === 'google_drive' ? (
+          <ExternalVideoPlayer
+            title={lesson.title}
+            subject={lesson.subject}
+            teacherName={lesson.teacherName}
+            summary={lesson.summary}
+            sourceType={lesson.sourceType}
+            externalVideoUrl={lesson.externalVideoUrl}
+            externalVideoId={lesson.externalVideoId}
+            onClose={onClose}
+          />
+        ) : (
+          <LessonVideoPlayer
+            title={lesson.title}
+            subject={lesson.subject}
+            teacherName={lesson.teacherName}
+            voice={lesson.voice}
+            slides={lesson.slides}
+            onClose={onClose}
+          />
         )}
       </div>
     </div>

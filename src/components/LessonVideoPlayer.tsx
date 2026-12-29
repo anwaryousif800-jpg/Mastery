@@ -15,6 +15,7 @@ import {
   RotateCcw,
   Briefcase,
   Image as ImageIcon,
+  ArrowRight,
 } from 'lucide-react';
 import { auth } from '../lib/firebase';
 import { resolveApiUrl } from '../lib/api';
@@ -718,6 +719,20 @@ export function LessonVideoPlayer({
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
+  useEffect(() => {
+    if (!onClose) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        stopPlayback();
+        setPlaying(false);
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose, stopPlayback]);
+
   // Export animated RTL Arabic video (.webm) using Canvas + AudioContext + MediaRecorder
   const handleExportVideo = async () => {
     if (exporting || safeSlides.length === 0) return;
@@ -893,24 +908,11 @@ export function LessonVideoPlayer({
     <div
       ref={containerRef}
       dir="rtl"
-      className={`rounded-3xl overflow-hidden border ${theme.border} bg-gradient-to-br ${theme.bgGradient} text-white shadow-2xl flex flex-col`}
+      className={`w-full h-full sm:h-auto sm:max-h-[90dvh] rounded-none sm:rounded-3xl overflow-hidden border-0 sm:border ${theme.border} bg-gradient-to-br ${theme.bgGradient} text-white shadow-2xl flex flex-col`}
     >
-      {/* Top Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-b border-white/10 bg-black/20">
+      {/* Pinned Top Bar with Prominent Back Button */}
+      <div className="shrink-0 z-20 flex items-center justify-between gap-2 px-3.5 sm:px-5 py-3 border-b border-white/12 bg-[#0B0C0E]/92 backdrop-blur-md">
         <div className="flex items-center gap-2.5 min-w-0">
-          <span
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border ${theme.badge} shrink-0`}
-          >
-            <BookOpen className="w-3.5 h-3.5" />
-            {subject}
-          </span>
-          <h3 className="font-extrabold text-sm sm:text-base truncate">{title}</h3>
-        </div>
-        <div className="flex items-center gap-2 shrink-0 text-xs text-slate-300">
-          <span className="hidden sm:inline">{teacherName}</span>
-          <span className="font-mono tabular-nums px-2 py-0.5 rounded-lg bg-white/10 text-white font-bold">
-            {slideIdx + 1} / {safeSlides.length}
-          </span>
           {onClose && (
             <button
               type="button"
@@ -919,16 +921,31 @@ export function LessonVideoPlayer({
                 setPlaying(false);
                 onClose();
               }}
-              className="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold transition-colors"
+              aria-label="رجوع"
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-full bg-white text-[#141416] hover:bg-[#ECEAE3] text-xs font-extrabold shrink-0 shadow-sm transition-colors"
             >
-              إغلاق
+              <ArrowRight className="w-4 h-4 shrink-0" />
+              <span>رجوع</span>
             </button>
           )}
+          <span
+            className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border ${theme.badge} shrink-0`}
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            {subject}
+          </span>
+          <h3 className="font-extrabold text-xs sm:text-base truncate">{title}</h3>
+        </div>
+        <div className="flex items-center gap-2 shrink-0 text-xs text-slate-300">
+          <span className="hidden md:inline">{teacherName}</span>
+          <span className="font-mono tabular-nums px-2.5 py-1 rounded-full bg-white/10 text-white font-bold text-[11px]">
+            {slideIdx + 1} / {safeSlides.length}
+          </span>
         </div>
       </div>
 
-      {/* Animated Slide Stage (16:9 feel) */}
-      <div className="relative flex-1 min-h-[300px] sm:min-h-[380px] p-6 sm:p-10 flex flex-col justify-between overflow-hidden">
+      {/* Scrollable Animated Slide Stage */}
+      <div className="relative flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-8 flex flex-col justify-between">
         {/* Decorative background light */}
         <div
           className={`pointer-events-none absolute -top-20 -left-20 w-72 h-72 rounded-full opacity-15 blur-3xl ${theme.dot}`}
@@ -1105,7 +1122,7 @@ export function LessonVideoPlayer({
       </div>
 
       {/* Progress Track */}
-      <div className="px-5 pt-2 bg-black/35">
+      <div className="shrink-0 px-4 sm:px-5 pt-2 bg-[#0B0C0E]/90">
         <div className="h-1.5 w-full rounded-full bg-white/15 overflow-hidden">
           <div
             className={`h-full transition-all duration-150 ${theme.dot}`}
@@ -1133,8 +1150,8 @@ export function LessonVideoPlayer({
         </div>
       </div>
 
-      {/* Controls Bar */}
-      <div className="px-5 py-3.5 bg-black/45 border-t border-white/10 flex flex-wrap items-center justify-between gap-3">
+      {/* Pinned Controls Bar */}
+      <div className="shrink-0 px-4 sm:px-5 py-3 bg-[#0B0C0E]/95 border-t border-white/10 flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex items-center gap-2">
           <button
             type="button"
