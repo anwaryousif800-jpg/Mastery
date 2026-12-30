@@ -265,6 +265,25 @@ function getOtpHmacSecret(sa: ParsedServiceAccount): string {
     .digest('hex');
 }
 
+function getExpectedProjectId(): string {
+  const fromEnv = String(
+    process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || ''
+  ).trim();
+  if (fromEnv) return fromEnv;
+  try {
+    const cfgPath = path.join(process.cwd(), 'firebase-applet-config.json');
+    if (fs.existsSync(cfgPath)) {
+      const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as { projectId?: string };
+      if (typeof cfg.projectId === 'string' && cfg.projectId.trim()) {
+        return cfg.projectId.trim();
+      }
+    }
+  } catch {
+    // fallback
+  }
+  return 'turing-destination-tzp7b';
+}
+
 function getFirestoreDatabaseId(): string {
   const fromEnv = String(process.env.FIREBASE_DATABASE_ID || '').trim();
   if (fromEnv) return fromEnv;
@@ -280,6 +299,16 @@ function getFirestoreDatabaseId(): string {
     // fallback
   }
   return 'ai-studio-7b056376-6666-4af6-9b42-4e90cf388f97';
+}
+
+async function readGoogleErrorStatus(res: Response): Promise<string> {
+  try {
+    const body = (await res.json()) as { error?: { status?: unknown } };
+    const status = typeof body?.error?.status === 'string' ? body.error.status.trim() : '';
+    return /^[A-Z_]{3,40}$/.test(status) ? status : '';
+  } catch {
+    return '';
+  }
 }
 
 async function getGoogleAccessToken(sa: ParsedServiceAccount): Promise<string> {
@@ -449,7 +478,9 @@ async function findStudentByIdentifier(params: {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
   if (!listRes.ok) {
-    throw new Error(`FIRESTORE_LIST_HTTP_${listRes.status || lastQueryStatus}`);
+    const gStatus = await readGoogleErrorStatus(listRes);
+    const code = listRes.status || lastQueryStatus;
+    throw new Error(`FIRESTORE_LIST_HTTP_${code}${gStatus ? `_${gStatus}` : ''}`);
   }
   const listJson = (await listRes.json()) as { documents?: FirestoreDocument[] };
   for (const doc of listJson.documents || []) {
@@ -669,6 +700,13 @@ export default async function handler(req: ReqLike, res: ResLike) {
     });
   }
 
+  const expectedProjectId = getExpectedProjectId();
+  if (sa.projectId !== expectedProjectId) {
+    return res.status(502).json({
+      error: `مفتاح FIREBASE_SERVICE_ACCOUNT_JSON في Vercel يخص مشروع Firebase مختلف عن مشروع قاعدة بيانات المنصة (${expectedProjectId}). حمّل مفتاح Service Account من نفس مشروع المنصة في Firebase وأعد النشر.`,
+    });
+  }
+
   try {
     const accessToken = await getGoogleAccessToken(sa);
     const student = await findStudentByIdentifier({ sa, accessToken, channel, identifier });
@@ -773,9 +811,23 @@ export default async function handler(req: ReqLike, res: ResLike) {
       });
     }
     if (/FIRESTORE_(LIST|QUERY|WRITE)_HTTP_/i.test(rawMsg)) {
+      const m = rawMsg.match(/HTTP_(\d{3})(?:_([A-Z_]+))?/);
+      const httpCode = m?.[1] || '';
+      const gStatus = m?.[2] || '';
+      if (httpCode === '403' || gStatus === 'PERMISSION_DENIED') {
+        return res.status(502).json({
+          error:
+            'حساب الخدمة لا يملك صلاحية قراءة قاعدة بيانات الطلاب (403 PERMISSION_DENIED). من Google Cloud IAM داخل مشروع turing-destination-tzp7b أضف له دوري Cloud Datastore User وFirebase Authentication Admin.',
+        });
+      }
+      if (httpCode === '404' || gStatus === 'NOT_FOUND') {
+        return res.status(502).json({
+          error:
+            'لم يتم العثور على قاعدة بيانات الطلاب في هذا المشروع (404 NOT_FOUND). تأكد أن FIREBASE_SERVICE_ACCOUNT_JSON من مشروع turing-destination-tzp7b وأن معرّف قاعدة البيانات صحيح.',
+        });
+      }
       return res.status(502).json({
-        error:
-          'تعذر الوصول لقاعدة بيانات الطلاب على الخادم. تأكد من صلاحيات FIREBASE_SERVICE_ACCOUNT_JSON ومطابقة معرّف قاعدة البيانات.',
+        error: `تعذر الوصول لقاعدة بيانات الطلاب على الخادم (${httpCode || 'ERR'}${gStatus ? ` ${gStatus}` : ''}). تأكد من صلاحيات FIREBASE_SERVICE_ACCOUNT_JSON وتفعيل Cloud Firestore API.`,
       });
     }
     if (/BREVO_HTTP_|RESEND_HTTP_/i.test(rawMsg)) {
