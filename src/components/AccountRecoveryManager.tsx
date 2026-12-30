@@ -39,6 +39,13 @@ interface StudentMatch {
   reasons: string[];
 }
 
+function toDigitsOnly(raw: string): string {
+  return String(raw || '')
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06F0))
+    .replace(/\D/g, '');
+}
+
 function findMatchingStudents(
   req: AccountRecoveryRequest,
   students: StudentAccount[]
@@ -46,6 +53,7 @@ function findMatchingStudents(
   const reqName = normalizeArabicText(req.fullName || '');
   const reqCode = (req.studentCode || '').trim().toLowerCase();
   const reqContact = (req.contactInfo || '').trim().toLowerCase();
+  const reqDigits = toDigitsOnly(req.contactInfo || '');
 
   const matches: StudentMatch[] = [];
 
@@ -55,16 +63,32 @@ function findMatchingStudents(
 
     const stName = normalizeArabicText(student.name || '');
     const stCode = (student.code || '').trim().toLowerCase();
+    const stUsername = (student.username || '').trim().toLowerCase();
     const stContact = (student.contactEmail || '').trim().toLowerCase();
+    const stPhoneDigits = toDigitsOnly(student.phone || '');
 
     if (reqCode && stCode && reqCode === stCode) {
       score += 2;
       reasons.push('تطابق كود الطالب');
     }
 
+    if (reqCode && stUsername && reqCode === stUsername) {
+      score += 2;
+      reasons.push('تطابق اسم المستخدم');
+    }
+
     if (reqContact && stContact && reqContact.includes(stContact)) {
       score += 2;
       reasons.push('تطابق البريد المسجّل');
+    }
+
+    if (
+      reqDigits.length >= 8 &&
+      stPhoneDigits.length >= 8 &&
+      reqDigits.slice(-10) === stPhoneDigits.slice(-10)
+    ) {
+      score += 2;
+      reasons.push('تطابق رقم الهاتف');
     }
 
     if (reqName && stName) {

@@ -1,21 +1,33 @@
-import { type FocusEvent, type FormEvent, useEffect, useState } from 'react';
+import { type FocusEvent, type FormEvent, useCallback, useEffect, useState } from 'react';
+import { sendPasswordResetEmail } from 'firebase/auth';
 import {
   AlertCircle,
-  ArrowRight,
   CheckCircle2,
-  Eye,
-  EyeOff,
+  Clock,
+  Copy,
+  Check,
   KeyRound,
   Mail,
   RefreshCw,
   ShieldCheck,
-  Smartphone,
+  UserCheck,
   X,
 } from 'lucide-react';
-import { IS_BETA } from '../lib/channel';
-import { describeNetworkApiError, describeUnreachableApiError, resolveApiUrl } from '../lib/api';
+import { auth } from '../lib/firebase';
+import {
+  IS_BETA,
+  getChannelStorageItem,
+  removeChannelStorageItem,
+  setChannelStorageItem,
+} from '../lib/channel';
+import {
+  fetchRecoveryRequestById,
+  submitAccountRecoveryRequest,
+} from '../lib/firestoreService';
 import { subscribeNativeBackButton } from '../lib/capacitorBridge';
-import { isValidOtpCode, isValidResetPassword } from '../lib/studentContact';
+import { isValidEmailAddress } from '../lib/studentContact';
+import { formatArabicDateTime } from '../lib/utils';
+import { AccountRecoveryRequest } from '../types';
 
 interface StudentPasswordResetModalProps {
   open: boolean;
@@ -24,12 +36,39 @@ interface StudentPasswordResetModalProps {
   onPasswordResetSuccess?: (identifier: string) => void;
 }
 
-type ResetStep = 'request' | 'verify' | 'done';
+type RecoveryTab = 'teacher' | 'email';
+
+const LAST_RECOVERY_STORAGE_KEY = 'itqan_last_recovery_req';
+const SYNTHETIC_DOMAINS = ['@student.itqan.app', '@itqan.app'];
 
 function toAsciiDigits(raw: string): string {
   return String(raw || '')
     .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
     .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06F0));
+}
+
+function isSyntheticEmail(email: string): boolean {
+  const lower = email.trim().toLowerCase();
+  return SYNTHETIC_DOMAINS.some((domain) => lower.endsWith(domain));
+}
+
+function readSavedRecoveryRef(): { id: string; requestCode: string } | null {
+  try {
+    const raw = getChannelStorageItem(LAST_RECOVERY_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { id?: unknown; requestCode?: unknown };
+    if (
+      typeof parsed.id === 'string' &&
+      parsed.id.length >= 32 &&
+      typeof parsed.requestCode === 'string' &&
+      parsed.requestCode.length >= 6
+    ) {
+      return { id: parsed.id, requestCode: parsed.requestCode };
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export default function StudentPasswordResetModal({
@@ -38,40 +77,55 @@ export default function StudentPasswordResetModal({
   onClose,
   onPasswordResetSuccess,
 }: StudentPasswordResetModalProps) {
-  const [step, setStep] = useState<ResetStep>('request');
-  const [identifier, setIdentifier] = useState(initialIdentifier);
-  const [channelHint, setChannelHint] = useState<'email' | 'phone'>('email');
-  const [otp, setOtp] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
+  const [tab, setTab] = useState<RecoveryTab>('teacher');
+  const [fullName, setFullName] = useState('');
+  const [studentCode, setStudentCode] = useState('');
+  const [contactInfo, setContactInfo] = useState('');
+  const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
+  const [checkingStatus, setCheckingStatus] = useState(false);
   const [error, setError] = useState('');
-  const [infoMsg, setInfoMsg] = useState('');
-  const [cooldown, setCooldown] = useState(0);
+  const [emailSentMsg, setEmailSentMsg] = useState('');
+  const [savedRef, setSavedRef] = useState<{ id: string; requestCode: string } | null>(null);
+  const [savedStatus, setSavedStatus] = useState<AccountRecoveryRequest | null>(null);
+  const [copiedCode, setCopiedCode] = useState(false);
   const [viewportBox, setViewportBox] = useState<{ height: number; top: number } | null>(null);
+
+  const loadSavedStatus = useCallback(async (ref: { id: string; requestCode: string }) => {
+    setCheckingStatus(true);
+    try {
+      const record = await fetchRecoveryRequestById(ref.id);
+      setSavedStatus(record);
+    } catch {
+      // Keep saved reference visible even if offline or temporarily unreachable
+    } finally {
+      setCheckingStatus(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (!open) return;
-    setStep('request');
-    setIdentifier(initialIdentifier.trim());
-    setOtp('');
-    setNewPassword('');
-    setConfirmPassword('');
-    setShowPassword(false);
-    setError('');
-    setInfoMsg('');
-    setCooldown(0);
-    setChannelHint('email');
-  }, [open, initialIdentifier]);
+    const seed = initialIdentifier.trim();
+    const looksLikeEmail = seed.includes('@');
+    const isRealEmail = looksLikeEmail && !isSyntheticEmail(seed);
 
-  useEffect(() => {
-    if (!open || cooldown <= 0) return;
-    const timer = window.setInterval(() => {
-      setCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [open, cooldown]);
+    setError('');
+    setEmailSentMsg('');
+    setCopiedCode(false);
+    setEmail(isRealEmail ? seed : '');
+    setStudentCode(!looksLikeEmail ? toAsciiDigits(seed) : '');
+    setFullName('');
+    setContactInfo(isRealEmail ? seed : '');
+
+    const existing = readSavedRecoveryRef();
+    setSavedRef(existing);
+    setSavedStatus(null);
+    if (existing) {
+      loadSavedStatus(existing);
+    }
+
+    setTab(isRealEmail ? 'email' : 'teacher');
+  }, [open, initialIdentifier, loadSavedStatus]);
 
   useEffect(() => {
     if (!open) return;
@@ -128,125 +182,110 @@ export default function StudentPasswordResetModal({
     }, 180);
   };
 
-  const appChannel = IS_BETA ? 'beta' : 'production';
+  async function handleCopyCode(code: string) {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedCode(true);
+      window.setTimeout(() => setCopiedCode(false), 1800);
+    } catch {
+      // Clipboard blocked by device policy
+    }
+  }
 
-  async function requestOtp(e?: FormEvent) {
-    if (e) e.preventDefault();
-    const cleanId = toAsciiDigits(identifier).trim();
+  async function handleSubmitTeacherRequest(e: FormEvent) {
+    e.preventDefault();
     setError('');
-    setInfoMsg('');
-
-    if (cleanId.length < 2) {
-      setError('يرجى إدخال اسم المستخدم أو كود الطالب أو البريد الإلكتروني أو رقم الهاتف المسجّل.');
+    const cleanName = fullName.trim();
+    if (cleanName.length < 2) {
+      setError('يرجى كتابة الاسم الكامل للطالب (حرفين على الأقل).');
       return;
     }
 
     setLoading(true);
     try {
-      const endpoint = await resolveApiUrl('/api/auth/student-otp-request');
-      const resp = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier: cleanId, appChannel }),
+      const result = await submitAccountRecoveryRequest({
+        fullName: cleanName,
+        studentCode: toAsciiDigits(studentCode).trim(),
+        contactInfo: toAsciiDigits(contactInfo).trim(),
       });
-      const contentType = resp.headers.get('content-type') || '';
-      const isJson = contentType.includes('application/json');
-      const data = isJson
-        ? ((await resp.json().catch(() => ({}))) as {
-            ok?: boolean;
-            message?: string;
-            error?: string;
-            cooldownSeconds?: number;
-          })
-        : {};
-
-      if (!resp.ok) {
-        if (resp.status === 404 && !isJson) {
-          setError(
-            'خدمة استعادة كلمة المرور غير منشورة بعد على الخادم (Vercel). ادفع التحديثات إلى GitHub وأعد نشر Vercel ثم جرّب مرة أخرى.'
-          );
-          return;
-        }
-        if (!isJson) {
-          setError(describeUnreachableApiError('خدمة استعادة كلمة المرور', resp.status));
-          return;
-        }
-        if (typeof data.cooldownSeconds === 'number' && data.cooldownSeconds > 0) {
-          setCooldown(data.cooldownSeconds);
-        }
-        setError(data.error || 'تعذر إرسال رمز التحقق حالياً. يرجى المحاولة بعد قليل.');
-        return;
-      }
-
-      setInfoMsg(
-        data.message ||
-          'إذا كان الحساب مسجّلاً لدينا ومرتبطاً ببريد إلكتروني، فقد تم إرسال رمز تحقق مكوّن من 6 أرقام إلى بريدك المسجّل.'
+      const newRef = { id: result.id, requestCode: result.requestCode };
+      setChannelStorageItem(LAST_RECOVERY_STORAGE_KEY, JSON.stringify(newRef));
+      setSavedRef(newRef);
+      setSavedStatus({
+        id: result.id,
+        requestCode: result.requestCode,
+        fullName: cleanName,
+        studentCode: toAsciiDigits(studentCode).trim() || undefined,
+        contactInfo: toAsciiDigits(contactInfo).trim() || undefined,
+        channel: IS_BETA ? 'beta' : 'production',
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      });
+      await loadSavedStatus(newRef);
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'تعذر إرسال طلب الاستعادة حالياً. تأكد من الإنترنت وحاول مرة أخرى.'
       );
-      setCooldown(typeof data.cooldownSeconds === 'number' ? data.cooldownSeconds : 60);
-      setStep('verify');
-    } catch {
-      setError(describeNetworkApiError('خدمة استعادة كلمة المرور'));
     } finally {
       setLoading(false);
     }
   }
 
-  async function submitReset(e: FormEvent) {
+  function handleStartNewRequest() {
+    removeChannelStorageItem(LAST_RECOVERY_STORAGE_KEY);
+    setSavedRef(null);
+    setSavedStatus(null);
+    setFullName('');
+    setStudentCode('');
+    setContactInfo('');
+    setError('');
+  }
+
+  async function handleSendEmailResetLink(e: FormEvent) {
     e.preventDefault();
     setError('');
+    setEmailSentMsg('');
 
-    const cleanOtp = toAsciiDigits(otp).replace(/\D/g, '').slice(0, 6);
-    if (!isValidOtpCode(cleanOtp)) {
-      setError('يرجى إدخال رمز التحقق (OTP) المكوّن من 6 أرقام.');
+    const cleanEmail = email.trim().toLowerCase();
+    if (!isValidEmailAddress(cleanEmail)) {
+      setError('يرجى إدخال بريد إلكتروني صحيح.');
       return;
     }
-    if (!isValidResetPassword(newPassword)) {
-      setError('كلمة المرور الجديدة يجب أن تتكون من 6 إلى 128 حرفاً أو رقماً.');
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setError('كلمتا المرور غير متطابقتين.');
+    if (isSyntheticEmail(cleanEmail)) {
+      setError(
+        'هذا بريد دخول داخلي للمنصة ولا يستقبل رسائل. استخدم تبويب «طلب من المعلم» لإرسال طلب استعادة مجاني يظهر مباشرة في لوحة المعلم.'
+      );
       return;
     }
 
     setLoading(true);
     try {
-      const endpoint = await resolveApiUrl('/api/auth/student-otp-reset');
-      const resp = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          identifier: toAsciiDigits(identifier).trim(),
-          otp: cleanOtp,
-          newPassword,
-          appChannel,
-        }),
-      });
-      const contentType = resp.headers.get('content-type') || '';
-      const isJson = contentType.includes('application/json');
-      const data = isJson
-        ? ((await resp.json().catch(() => ({}))) as {
-            ok?: boolean;
-            message?: string;
-            error?: string;
-          })
-        : {};
-
-      if (!resp.ok) {
-        if (!isJson) {
-          setError(describeUnreachableApiError('خدمة إعادة تعيين كلمة المرور', resp.status));
-          return;
-        }
-        setError(data.error || 'رمز التحقق غير صحيح أو منتهي الصلاحية.');
-        return;
-      }
-
-      setInfoMsg(
-        data.message || 'تم تغيير كلمة المرور بنجاح! يمكنك الآن تسجيل الدخول بكلمة المرور الجديدة.'
+      auth.languageCode = 'ar';
+      await sendPasswordResetEmail(auth, cleanEmail);
+      setEmailSentMsg(
+        'إذا كان هذا البريد هو بريد الدخول الأساسي لحسابك في المنصة، فقد تم إرسال رابط إعادة تعيين كلمة المرور مجاناً من Firebase. راجع صندوق الوارد والرسائل غير المرغوب فيها (Spam).'
       );
-      setStep('done');
-    } catch {
-      setError(describeNetworkApiError('خدمة إعادة تعيين كلمة المرور'));
+      onPasswordResetSuccess?.(cleanEmail);
+    } catch (err: unknown) {
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      if (code === 'auth/user-not-found') {
+        setEmailSentMsg(
+          'إذا كان هذا البريد هو بريد الدخول الأساسي لحسابك في المنصة، فقد تم إرسال رابط إعادة تعيين كلمة المرور مجاناً من Firebase. راجع صندوق الوارد والرسائل غير المرغوب فيها (Spam).'
+        );
+      } else if (code === 'auth/invalid-email') {
+        setError('صيغة البريد الإلكتروني غير صحيحة.');
+      } else if (code === 'auth/too-many-requests') {
+        setError('تم إرسال عدة طلبات مؤخراً. يرجى الانتظار بضع دقائق ثم المحاولة مجدداً.');
+      } else if (code === 'auth/network-request-failed') {
+        setError('تعذر الاتصال بخدمة البريد. تحقق من الإنترنت ثم حاول مرة أخرى.');
+      } else {
+        setError('تعذر إرسال رابط إعادة التعيين حالياً. يمكنك استخدام تبويب «طلب من المعلم» بالبديل المجاني.');
+      }
     } finally {
       setLoading(false);
     }
@@ -279,14 +318,10 @@ export default function StudentPasswordResetModal({
             </div>
             <div className="min-w-0">
               <h2 className="text-base font-extrabold text-[#18181B] dark:text-white truncate">
-                استعادة كلمة المرور
+                استعادة الحساب وكلمة المرور
               </h2>
               <p className="text-[11px] text-[#6B6A66] dark:text-[#A1A1AA]">
-                {step === 'request'
-                  ? 'الخطوة 1 من 2 — إرسال رمز التحقق (OTP)'
-                  : step === 'verify'
-                    ? 'الخطوة 2 من 2 — التحقق وتعيين كلمة سر جديدة'
-                    : 'تم التحديث بنجاح'}
+                طرق مجانية بالكامل داخل المنصة
               </p>
             </div>
           </div>
@@ -302,6 +337,40 @@ export default function StudentPasswordResetModal({
 
         {/* Body */}
         <div className="p-5 sm:p-6 overflow-y-auto overscroll-contain scroll-smooth space-y-4 sm:space-y-5">
+          {/* Tabs */}
+          <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-[#F5F4F0] dark:bg-[#22262E]">
+            <button
+              type="button"
+              onClick={() => {
+                setTab('teacher');
+                setError('');
+              }}
+              className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-extrabold transition-colors ${
+                tab === 'teacher'
+                  ? 'bg-[#18181B] text-white dark:bg-[#B8F25A] dark:text-[#0B0C0E] shadow-sm'
+                  : 'text-[#6B6A66] dark:text-zinc-400 hover:text-[#18181B] dark:hover:text-white'
+              }`}
+            >
+              <UserCheck className="w-3.5 h-3.5 shrink-0" />
+              <span>طلب من المعلم</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTab('email');
+                setError('');
+              }}
+              className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-extrabold transition-colors ${
+                tab === 'email'
+                  ? 'bg-[#18181B] text-white dark:bg-[#B8F25A] dark:text-[#0B0C0E] shadow-sm'
+                  : 'text-[#6B6A66] dark:text-zinc-400 hover:text-[#18181B] dark:hover:text-white'
+              }`}
+            >
+              <Mail className="w-3.5 h-3.5 shrink-0" />
+              <span>رابط عبر البريد</span>
+            </button>
+          </div>
+
           {error && (
             <div className="bg-red-500/10 border border-red-500/25 text-red-600 dark:text-red-400 p-3.5 rounded-2xl flex items-start gap-2.5 text-xs font-semibold leading-relaxed">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -309,157 +378,195 @@ export default function StudentPasswordResetModal({
             </div>
           )}
 
-          {step === 'request' && (
-            <form onSubmit={requestOtp} className="space-y-4">
-              {/* Free delivery method selector */}
-              <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-[#F5F4F0] dark:bg-[#22262E]">
-                <button
-                  type="button"
-                  onClick={() => setChannelHint('email')}
-                  className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-extrabold transition-colors ${
-                    channelHint === 'email'
-                      ? 'bg-[#18181B] text-white dark:bg-[#B8F25A] dark:text-[#0B0C0E] shadow-sm'
-                      : 'text-[#6B6A66] dark:text-zinc-400 hover:text-[#18181B] dark:hover:text-white'
+          {/* TAB 1: Free Teacher Recovery Request */}
+          {tab === 'teacher' && (
+            savedRef ? (
+              <div className="space-y-4">
+                <div
+                  className={`rounded-2xl p-4 border space-y-3 ${
+                    savedStatus?.status === 'resolved'
+                      ? 'bg-emerald-500/10 border-emerald-500/25'
+                      : savedStatus?.status === 'rejected'
+                        ? 'bg-red-500/10 border-red-500/25'
+                        : 'bg-[#F5F4F0] dark:bg-[#22262E] border-black/[0.06] dark:border-white/[0.08]'
                   }`}
                 >
-                  <Mail className="w-3.5 h-3.5 shrink-0" />
-                  <span>البريد (مجاني)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setChannelHint('phone')}
-                  className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-extrabold transition-colors ${
-                    channelHint === 'phone'
-                      ? 'bg-[#18181B] text-white dark:bg-[#B8F25A] dark:text-[#0B0C0E] shadow-sm'
-                      : 'text-[#6B6A66] dark:text-zinc-400 hover:text-[#18181B] dark:hover:text-white'
-                  }`}
-                >
-                  <Smartphone className="w-3.5 h-3.5 shrink-0" />
-                  <span>رقم الهاتف</span>
-                </button>
-              </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-extrabold text-[#18181B] dark:text-white">
+                      {savedStatus?.status === 'resolved' ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      ) : savedStatus?.status === 'rejected' ? (
+                        <AlertCircle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
+                      ) : (
+                        <Clock className="w-4 h-4 text-[#E85D3F] shrink-0" />
+                      )}
+                      <span>
+                        {savedStatus?.status === 'resolved'
+                          ? 'تم الرد على طلبك'
+                          : savedStatus?.status === 'rejected'
+                            ? 'تعذر تأكيد الطلب'
+                            : 'طلبك قيد المراجعة لدى المعلم'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyCode(savedRef.requestCode)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white dark:bg-[#181B21] border border-black/[0.08] dark:border-white/[0.1] text-[11px] font-mono font-bold text-[#18181B] dark:text-white"
+                    >
+                      {copiedCode ? (
+                        <Check className="w-3 h-3 text-emerald-500" />
+                      ) : (
+                        <Copy className="w-3 h-3" />
+                      )}
+                      {savedRef.requestCode}
+                    </button>
+                  </div>
 
-              {channelHint === 'email' ? (
-                <div className="rounded-2xl bg-[#F5F4F0] dark:bg-[#22262E] p-3.5 text-xs text-[#52525B] dark:text-zinc-300 leading-relaxed flex items-start gap-2.5">
-                  <ShieldCheck className="w-4 h-4 text-[#E85D3F] shrink-0 mt-0.5" />
-                  <span>
-                    سيُرسل رمز تحقق مكوّن من <strong>6 أرقام مجاناً</strong> إلى بريدك الإلكتروني الشخصي المسجّل على المنصة. صلاحية الرمز <strong>10 دقائق</strong>.
-                  </span>
+                  {savedStatus?.createdAt && (
+                    <p className="text-[11px] text-[#6B6A66] dark:text-zinc-400">
+                      تاريخ الإرسال: {formatArabicDateTime(savedStatus.createdAt)}
+                    </p>
+                  )}
+
+                  {savedStatus?.adminReply ? (
+                    <div className="rounded-xl bg-white dark:bg-[#181B21] border border-black/[0.06] dark:border-white/[0.08] p-3 text-xs text-[#18181B] dark:text-zinc-100 whitespace-pre-wrap leading-relaxed font-medium">
+                      {savedStatus.adminReply}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-[#52525B] dark:text-zinc-300 leading-relaxed">
+                      وصل طلبك مباشرة إلى لوحة إدارة المعلم. احتفظ برقم الطلب{' '}
+                      <strong className="font-mono" dir="ltr">
+                        {savedRef.requestCode}
+                      </strong>{' '}
+                      وعد هنا لاحقاً لمعرفة رد المعلم.
+                    </p>
+                  )}
                 </div>
-              ) : (
-                <div className="rounded-2xl bg-amber-500/10 border border-amber-500/25 p-3.5 text-xs text-amber-800 dark:text-amber-200 leading-relaxed flex items-start gap-2.5">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>
-                    إرسال رسائل SMS الهاتفية يتطلب باقة مدفوعة لدى مزوّدي الخدمة وليس مجانياً. يمكنك كتابة <strong>رقم هاتفك المسجّل</strong> بالأسفل وسنرسل رمز OTP <strong>مجاناً</strong> إلى بريدك الإلكتروني المرتبط بحسابك، أو تواصل مع المعلم عبر المساعد الذكي.
-                  </span>
-                </div>
-              )}
 
-              <div className="space-y-1.5">
-                <label className="block text-xs font-extrabold text-[#18181B] dark:text-zinc-200 px-1">
-                  {channelHint === 'phone'
-                    ? 'رقم الهاتف المسجّل (أو اسم المستخدم / كود الطالب)'
-                    : 'البريد الإلكتروني أو اسم المستخدم أو كود الطالب'}
-                </label>
-                <input
-                  required
-                  type="text"
-                  dir="auto"
-                  value={identifier}
-                  onFocus={handleInputFocus}
-                  onChange={(e) => setIdentifier(e.target.value)}
-                  placeholder={
-                    channelHint === 'phone'
-                      ? 'مثال: 01012345678 أو +201012345678'
-                      : 'مثال: ahmed_101 أو ST-101 أو student@gmail.com'
-                  }
-                  className="w-full px-4 py-3.5 rounded-2xl bg-[#F5F4F0] dark:bg-[#22262E] border border-transparent focus:border-[#E85D3F] text-[#18181B] dark:text-white placeholder:text-[#8E8D88] text-sm font-semibold outline-none transition-colors"
-                />
-                <p className="text-[11px] text-[#6B6A66] dark:text-zinc-400 px-1 leading-relaxed">
-                  أدخل اسم المستخدم أو كود الطالب أو البريد أو رقم الهاتف (وليس الاسم العربي الكامل). تأكد أن للطالب <strong>بريداً إلكترونياً شخصياً</strong> محفوظاً في بياناته.
-                </p>
-              </div>
-
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full min-h-[50px] px-6 py-3 rounded-full bg-[#18181B] hover:bg-[#27272A] dark:bg-[#E85D3F] dark:hover:bg-[#d94e30] text-white font-extrabold text-sm transition-colors disabled:opacity-50 shadow-lg"
-              >
-                {loading ? 'جاري إرسال رمز التحقق...' : 'إرسال رمز التحقق (OTP)'}
-              </button>
-            </form>
-          )}
-
-          {step === 'verify' && (
-            <form onSubmit={submitReset} className="space-y-4">
-              {infoMsg && (
-                <div className="rounded-2xl bg-[#E85D3F]/10 dark:bg-[#B8F25A]/10 border border-[#E85D3F]/25 dark:border-[#B8F25A]/25 text-[#18181B] dark:text-[#B8F25A] p-3.5 text-xs font-semibold leading-relaxed">
-                  {infoMsg}
-                </div>
-              )}
-
-              <div className="space-y-1.5">
-                <label className="block text-xs font-extrabold text-[#18181B] dark:text-zinc-200 px-1">
-                  رمز التحقق (6 أرقام)
-                </label>
-                <input
-                  required
-                  type="text"
-                  dir="ltr"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={6}
-                  value={otp}
-                  onFocus={handleInputFocus}
-                  onChange={(e) => setOtp(toAsciiDigits(e.target.value).replace(/\D/g, '').slice(0, 6))}
-                  placeholder="000000"
-                  className="w-full px-4 py-3.5 rounded-2xl bg-[#F5F4F0] dark:bg-[#22262E] border border-transparent focus:border-[#E85D3F] text-[#E85D3F] dark:text-[#B8F25A] text-center text-2xl font-mono tabular-nums tracking-[0.45em] font-extrabold outline-none transition-colors"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="block text-xs font-extrabold text-[#18181B] dark:text-zinc-200 px-1">
-                  كلمة المرور الجديدة (6 أحرف أو أرقام على الأقل)
-                </label>
-                <div className="relative">
-                  <input
-                    required
-                    minLength={6}
-                    maxLength={128}
-                    type={showPassword ? 'text' : 'password'}
-                    autoComplete="new-password"
-                    value={newPassword}
-                    onFocus={handleInputFocus}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="أدخل كلمة مرور جديدة"
-                    className="w-full pl-11 pr-4 py-3.5 rounded-2xl bg-[#F5F4F0] dark:bg-[#22262E] border border-transparent focus:border-[#E85D3F] text-[#18181B] dark:text-white placeholder:text-[#8E8D88] text-sm font-semibold outline-none transition-colors"
-                  />
+                <div className="grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
-                    className="absolute left-3 top-1/2 -translate-y-1/2 text-[#6B6A66] dark:text-zinc-400 hover:text-[#E85D3F] p-1"
+                    disabled={checkingStatus}
+                    onClick={() => loadSavedStatus(savedRef)}
+                    className="min-h-[46px] px-4 py-2.5 rounded-full bg-[#18181B] hover:bg-[#27272A] dark:bg-[#E85D3F] dark:hover:bg-[#d94e30] text-white font-extrabold text-xs inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
                   >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    <RefreshCw className={`w-3.5 h-3.5 ${checkingStatus ? 'animate-spin' : ''}`} />
+                    <span>تحديث الحالة</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleStartNewRequest}
+                    className="min-h-[46px] px-4 py-2.5 rounded-full bg-[#F5F4F0] hover:bg-black/10 dark:bg-[#22262E] dark:hover:bg-white/10 text-[#18181B] dark:text-white font-extrabold text-xs transition-colors"
+                  >
+                    طلب جديد
                   </button>
                 </div>
               </div>
+            ) : (
+              <form onSubmit={handleSubmitTeacherRequest} className="space-y-3.5">
+                <div className="rounded-2xl bg-[#F5F4F0] dark:bg-[#22262E] p-3.5 text-xs text-[#52525B] dark:text-zinc-300 leading-relaxed flex items-start gap-2.5">
+                  <ShieldCheck className="w-4 h-4 text-[#E85D3F] shrink-0 mt-0.5" />
+                  <span>
+                    يصل طلبك <strong>فوراً ومجاناً</strong> إلى لوحة إدارة المعلم لمراجعة بياناتك والرد عليك باسم المستخدم أو تعيين كلمة مرور جديدة.
+                  </span>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-extrabold text-[#18181B] dark:text-zinc-200 px-1">
+                    الاسم الكامل للطالب *
+                  </label>
+                  <input
+                    required
+                    minLength={2}
+                    maxLength={120}
+                    type="text"
+                    dir="auto"
+                    value={fullName}
+                    onFocus={handleInputFocus}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="مثال: يوسف أنور فتحي"
+                    className="w-full px-4 py-3 rounded-2xl bg-[#F5F4F0] dark:bg-[#22262E] border border-transparent focus:border-[#E85D3F] text-[#18181B] dark:text-white placeholder:text-[#8E8D88] text-sm font-semibold outline-none transition-colors"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-extrabold text-[#18181B] dark:text-zinc-200 px-1">
+                    كود الطالب أو اسم المستخدم (اختياري)
+                  </label>
+                  <input
+                    maxLength={64}
+                    type="text"
+                    dir="auto"
+                    value={studentCode}
+                    onFocus={handleInputFocus}
+                    onChange={(e) => setStudentCode(e.target.value)}
+                    placeholder="مثال: ST-101 أو ahmed_101"
+                    className="w-full px-4 py-3 rounded-2xl bg-[#F5F4F0] dark:bg-[#22262E] border border-transparent focus:border-[#E85D3F] text-[#18181B] dark:text-white placeholder:text-[#8E8D88] text-sm font-semibold outline-none transition-colors"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-extrabold text-[#18181B] dark:text-zinc-200 px-1">
+                    البريد الإلكتروني الشخصي أو رقم الهاتف (اختياري)
+                  </label>
+                  <input
+                    maxLength={160}
+                    type="text"
+                    dir="auto"
+                    value={contactInfo}
+                    onFocus={handleInputFocus}
+                    onChange={(e) => setContactInfo(e.target.value)}
+                    placeholder="مثال: 01012345678 أو student@gmail.com"
+                    className="w-full px-4 py-3 rounded-2xl bg-[#F5F4F0] dark:bg-[#22262E] border border-transparent focus:border-[#E85D3F] text-[#18181B] dark:text-white placeholder:text-[#8E8D88] text-sm font-semibold outline-none transition-colors"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full min-h-[50px] px-6 py-3 rounded-full bg-[#18181B] hover:bg-[#27272A] dark:bg-[#E85D3F] dark:hover:bg-[#d94e30] text-white font-extrabold text-sm transition-colors disabled:opacity-50 shadow-lg"
+                >
+                  {loading ? 'جاري إرسال الطلب...' : 'إرسال طلب الاستعادة للمعلم'}
+                </button>
+              </form>
+            )
+          )}
+
+          {/* TAB 2: Direct Free Firebase Auth Password Reset Email */}
+          {tab === 'email' && (
+            <form onSubmit={handleSendEmailResetLink} className="space-y-4">
+              <div className="rounded-2xl bg-[#F5F4F0] dark:bg-[#22262E] p-3.5 text-xs text-[#52525B] dark:text-zinc-300 leading-relaxed flex items-start gap-2.5">
+                <Mail className="w-4 h-4 text-[#E85D3F] shrink-0 mt-0.5" />
+                <span>
+                  متاح فقط للحسابات التي تسجّل الدخول <strong>ببريد إلكتروني حقيقي</strong> (مثل Gmail) وليس اسم مستخدم ينتهي بـ{' '}
+                  <span dir="ltr" className="font-mono text-[11px]">
+                    @student.itqan.app
+                  </span>
+                  . إذا كان حسابك باسم مستخدم، استخدم تبويب <strong>«طلب من المعلم»</strong>.
+                </span>
+              </div>
+
+              {emailSentMsg && (
+                <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-700 dark:text-emerald-300 p-3.5 flex items-start gap-2.5 text-xs font-semibold leading-relaxed">
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{emailSentMsg}</span>
+                </div>
+              )}
 
               <div className="space-y-1.5">
                 <label className="block text-xs font-extrabold text-[#18181B] dark:text-zinc-200 px-1">
-                  تأكيد كلمة المرور الجديدة
+                  البريد الإلكتروني الأساسي للحساب
                 </label>
                 <input
                   required
-                  minLength={6}
-                  maxLength={128}
-                  type={showPassword ? 'text' : 'password'}
-                  autoComplete="new-password"
-                  value={confirmPassword}
+                  type="email"
+                  dir="ltr"
+                  autoComplete="email"
+                  value={email}
                   onFocus={handleInputFocus}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="أعد كتابة كلمة المرور الجديدة"
-                  className="w-full px-4 py-3.5 rounded-2xl bg-[#F5F4F0] dark:bg-[#22262E] border border-transparent focus:border-[#E85D3F] text-[#18181B] dark:text-white placeholder:text-[#8E8D88] text-sm font-semibold outline-none transition-colors"
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="example@gmail.com"
+                  className="w-full px-4 py-3.5 rounded-2xl bg-[#F5F4F0] dark:bg-[#22262E] border border-transparent focus:border-[#E85D3F] text-[#18181B] dark:text-white placeholder:text-[#8E8D88] text-sm font-semibold outline-none transition-colors text-left"
                 />
               </div>
 
@@ -468,58 +575,9 @@ export default function StudentPasswordResetModal({
                 disabled={loading}
                 className="w-full min-h-[50px] px-6 py-3 rounded-full bg-[#18181B] hover:bg-[#27272A] dark:bg-[#E85D3F] dark:hover:bg-[#d94e30] text-white font-extrabold text-sm transition-colors disabled:opacity-50 shadow-lg"
               >
-                {loading ? 'جاري التحقق وتحديث كلمة المرور...' : 'تأكيد وتغيير كلمة المرور'}
+                {loading ? 'جاري إرسال الرابط...' : 'إرسال رابط إعادة التعيين مجاناً'}
               </button>
-
-              <div className="flex items-center justify-between gap-2 pt-1 text-xs">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setError('');
-                    setStep('request');
-                  }}
-                  className="inline-flex items-center gap-1.5 text-[#6B6A66] dark:text-zinc-400 hover:text-[#18181B] dark:hover:text-white font-bold"
-                >
-                  <ArrowRight className="w-3.5 h-3.5" />
-                  تغيير الحساب
-                </button>
-                <button
-                  type="button"
-                  disabled={loading || cooldown > 0}
-                  onClick={() => requestOtp()}
-                  className="inline-flex items-center gap-1.5 text-[#E85D3F] font-bold disabled:opacity-50 tabular-nums"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  {cooldown > 0 ? `إعادة الإرسال (${cooldown}ث)` : 'إعادة إرسال الرمز'}
-                </button>
-              </div>
             </form>
-          )}
-
-          {step === 'done' && (
-            <div className="text-center space-y-5 py-3">
-              <div className="w-16 h-16 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto">
-                <CheckCircle2 className="w-8 h-8" />
-              </div>
-              <div className="space-y-2">
-                <h3 className="text-lg font-extrabold text-[#18181B] dark:text-white">
-                  تم تغيير كلمة المرور بنجاح
-                </h3>
-                <p className="text-xs text-[#6B6A66] dark:text-zinc-400 leading-relaxed">
-                  {infoMsg}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  onPasswordResetSuccess?.(identifier.trim());
-                  onClose();
-                }}
-                className="w-full min-h-[50px] px-6 py-3 rounded-full bg-[#18181B] hover:bg-[#27272A] dark:bg-[#B8F25A] dark:text-[#0B0C0E] text-white font-extrabold text-sm transition-colors shadow-lg"
-              >
-                العودة لتسجيل الدخول
-              </button>
-            </div>
           )}
         </div>
       </div>
