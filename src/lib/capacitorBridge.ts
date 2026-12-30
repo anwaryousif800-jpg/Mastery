@@ -79,6 +79,7 @@ export function getPlatformLabel(): string {
 export async function initCapacitorShell(isDark: boolean) {
   if (!Capacitor.isNativePlatform()) return;
   try {
+    await StatusBar.setOverlaysWebView({ overlay: false });
     await StatusBar.setStyle({ style: isDark ? Style.Dark : Style.Light });
     await StatusBar.setBackgroundColor({ color: isDark ? (IS_BETA ? '#1E1B4B' : '#0B0C0E') : '#F5F4F0' });
   } catch {

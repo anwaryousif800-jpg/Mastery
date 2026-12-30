@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { useAuth } from '../contexts/AuthContext';
 import {
@@ -41,6 +41,7 @@ import {
   Clock,
   BookOpen,
   ArrowLeft,
+  ArrowRight,
   Bell,
   Download,
   RefreshCw,
@@ -56,6 +57,7 @@ import { StudentAiHelper } from './StudentAiHelper';
 import { LessonVideoPlayer } from './LessonVideoPlayer';
 import { ExternalVideoPlayer } from './ExternalVideoPlayer';
 import { getExternalVideoLabel } from '../lib/videoEmbed';
+import StudentPasswordResetModal from './StudentPasswordResetModal';
 
 const SEEN_NOTIFS_KEY = 'itqan_seen_notifications';
 
@@ -88,6 +90,7 @@ export function StudentPortal() {
   const [error, setError] = useState('');
   const [loadingQuizzes, setLoadingQuizzes] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [showPasswordReset, setShowPasswordReset] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const navigate = useNavigate();
 
@@ -530,10 +533,19 @@ export function StudentPortal() {
             </div>
 
             <div className="space-y-1.5">
-              <label className="flex items-center gap-2 text-xs font-extrabold text-[#18181B] dark:text-zinc-200 px-1">
-                <Key className="w-4 h-4 text-[#E85D3F]" />
-                كلمة المرور
-              </label>
+              <div className="flex items-center justify-between gap-2 px-1">
+                <label className="flex items-center gap-2 text-xs font-extrabold text-[#18181B] dark:text-zinc-200">
+                  <Key className="w-4 h-4 text-[#E85D3F]" />
+                  كلمة المرور
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setShowPasswordReset(true)}
+                  className="text-xs font-extrabold text-[#E85D3F] hover:text-[#d94e30] dark:hover:text-[#FF7A5C] transition-colors"
+                >
+                  نسيت كلمة السر؟
+                </button>
+              </div>
               <input
                 required
                 type="password"
@@ -558,6 +570,17 @@ export function StudentPortal() {
             <StudentAiHelper currentError={error} enteredIdentifier={identifier} />
           </div>
         </div>
+
+        <StudentPasswordResetModal
+          open={showPasswordReset}
+          initialIdentifier={identifier}
+          onClose={() => setShowPasswordReset(false)}
+          onPasswordResetSuccess={(resetId) => {
+            if (resetId) setIdentifier(resetId);
+            setPassword('');
+            setError('');
+          }}
+        />
       </div>
     );
   }
@@ -622,6 +645,14 @@ export function StudentPortal() {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          <Link
+            to="/"
+            aria-label="الرجوع للصفحة الرئيسية"
+            title="الرجوع للصفحة الرئيسية"
+            className="w-10 h-10 rounded-full bg-white dark:bg-[#181B21] border border-black/[0.06] dark:border-white/[0.08] flex items-center justify-center text-[#18181B] dark:text-white shadow-sm hover:border-[#E85D3F]/40 transition-colors"
+          >
+            <ArrowRight className="w-4 h-4" />
+          </Link>
           <button
             type="button"
             onClick={handleOpenNotifications}

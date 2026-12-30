@@ -13,6 +13,8 @@ import * as XLSX from 'xlsx';
 import notificationsSendHandler from './api/notifications/send.ts';
 import adminBroadcastPushHandler from './api/admin/broadcast-push.ts';
 import lessonSceneHandler from './api/ai/lesson-scene.ts';
+import studentOtpRequestHandler from './api/auth/student-otp-request.ts';
+import studentOtpResetHandler from './api/auth/student-otp-reset.ts';
 
 dotenv.config();
 
@@ -2145,6 +2147,17 @@ ${visualsRules}`;
 
   app.all('/api/admin/broadcast-push', async (req: Request, res: Response) => {
     await adminBroadcastPushHandler(req, res);
+  });
+
+  // ============================================
+  // Student Password Reset via Free Email OTP
+  // ============================================
+  app.all('/api/auth/student-otp-request', async (req: Request, res: Response) => {
+    await studentOtpRequestHandler(req, res);
+  });
+
+  app.all('/api/auth/student-otp-reset', async (req: Request, res: Response) => {
+    await studentOtpResetHandler(req, res);
   });
 
   // Unknown API route JSON 404 (never leak HTML or stack traces)

@@ -18,6 +18,9 @@ import android.view.WindowManager;
 import android.webkit.PermissionRequest;
 import android.webkit.WebView;
 import androidx.core.app.ActivityCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
 import com.getcapacitor.Plugin;
@@ -237,12 +240,30 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
     registerPlugin(ItqanPrefsPlugin.class);
     super.onCreate(savedInstanceState);
     hideSystemActionBar();
+    applySystemBarInsets();
     applyScreenshotPolicy();
     applyCopyPastePolicy();
     setupWebViewMediaPermissions();
     createUpdatesNotificationChannel();
     subscribeToUpdatesTopicSafely();
     startBackgroundNotificationServiceSafely();
+  }
+
+  private void applySystemBarInsets() {
+    try {
+      View content = findViewById(android.R.id.content);
+      if (content == null) return;
+      ViewCompat.setOnApplyWindowInsetsListener(content, (v, windowInsets) -> {
+        Insets insets = windowInsets.getInsets(
+          WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
+        );
+        v.setPadding(insets.left, insets.top, insets.right, insets.bottom);
+        return WindowInsetsCompat.CONSUMED;
+      });
+      ViewCompat.requestApplyInsets(content);
+    } catch (Throwable ignored) {
+      // Ignore on restricted ROMs without inset dispatch
+    }
   }
 
   @Override

@@ -52,6 +52,7 @@ import {
   GraduationCap,
   Users,
   Home as HomeIcon,
+  ArrowRight,
   Sun,
   Moon,
 } from 'lucide-react';
@@ -90,6 +91,8 @@ function AppShell() {
   const isExamView = location.pathname.startsWith('/exam/');
   const isTeacherArea = location.pathname.startsWith('/teacher');
   const isStudentPortalView = location.pathname.startsWith('/student');
+  const isLoggedInStudentPortal =
+    isStudentPortalView && role === 'student' && Boolean(studentProfile);
   const isHomeView = location.pathname === '/';
 
   useEffect(() => {
@@ -259,7 +262,10 @@ function AppShell() {
       dir="rtl"
     >
       {!isExamView && (
-        <header className="sticky top-0 z-50 w-full backdrop-blur-xl border-b border-black/[0.06] dark:border-white/[0.08] bg-[#F5F4F0]/88 dark:bg-[#0B0C0E]/88">
+        <header
+          className="sticky top-0 z-50 w-full backdrop-blur-xl border-b border-black/[0.06] dark:border-white/[0.08] bg-[#F5F4F0]/88 dark:bg-[#0B0C0E]/88"
+          style={{ paddingTop: 'env(safe-area-inset-top)' }}
+        >
           <div className="max-w-7xl mx-auto px-4 sm:px-6 h-[68px] flex items-center justify-between gap-3 sm:gap-6 min-w-0">
             <div
               onClick={handleSecretLogoTap}
@@ -413,31 +419,49 @@ function AppShell() {
 
       <CopyrightModal open={showCopyright} onClose={() => setShowCopyright(false)} />
 
-      {!isExamView && !isStudentPortalView && (
+      {!isExamView && !isLoggedInStudentPortal && (
         <nav
           aria-label="التنقل السريع"
-          className="md:hidden fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-[320px] bg-[#141416]/95 dark:bg-[#1A1D24]/95 backdrop-blur-md rounded-full p-1.5 grid grid-cols-2 gap-1 shadow-[0_16px_40px_rgba(0,0,0,0.28)] border border-white/[0.08]"
+          className="md:hidden fixed left-1/2 -translate-x-1/2 z-40 w-[calc(100%-1.5rem)] max-w-[380px] bg-[#141416]/95 dark:bg-[#1A1D24]/95 backdrop-blur-md rounded-full p-1.5 flex items-center justify-between gap-1 shadow-[0_16px_40px_rgba(0,0,0,0.28)] border border-white/[0.08]"
+          style={{ bottom: 'max(1rem, env(safe-area-inset-bottom))' }}
         >
+          {!isHomeView && (
+            <button
+              type="button"
+              onClick={() => {
+                if (window.history.length > 1) {
+                  navigate(-1);
+                } else {
+                  navigate('/');
+                }
+              }}
+              aria-label="رجوع"
+              className="min-h-[44px] px-3.5 rounded-full flex items-center justify-center gap-1.5 text-xs font-extrabold text-white bg-white/10 hover:bg-white/20 transition-colors shrink-0"
+            >
+              <ArrowRight className="w-4 h-4 shrink-0" />
+              <span className="whitespace-nowrap">رجوع</span>
+            </button>
+          )}
           <Link
             to="/"
-            className={`min-h-[44px] rounded-full flex items-center justify-center gap-2 text-xs font-extrabold transition-colors ${
+            className={`flex-1 min-h-[44px] px-3 rounded-full flex items-center justify-center gap-1.5 text-xs font-extrabold transition-colors ${
               isHomeView
                 ? 'bg-white text-[#141416] shadow-sm'
-                : 'text-zinc-400 hover:text-white'
+                : 'text-zinc-300 hover:text-white'
             }`}
           >
-            <HomeIcon className={`w-4 h-4 ${isHomeView ? 'text-[#E85D3F]' : ''}`} />
+            <HomeIcon className={`w-4 h-4 shrink-0 ${isHomeView ? 'text-[#E85D3F]' : ''}`} />
             <span className="whitespace-nowrap">الرئيسية</span>
           </Link>
           <Link
             to={role === 'teacher' ? '/teacher' : '/student'}
-            className={`min-h-[44px] rounded-full flex items-center justify-center gap-2 text-xs font-extrabold transition-colors ${
+            className={`flex-1 min-h-[44px] px-3 rounded-full flex items-center justify-center gap-1.5 text-xs font-extrabold transition-colors ${
               isStudentPortalView || isTeacherArea
                 ? 'bg-white text-[#141416] shadow-sm'
-                : 'text-zinc-400 hover:text-white'
+                : 'text-zinc-300 hover:text-white'
             }`}
           >
-            <Users className={`w-4 h-4 ${isStudentPortalView || isTeacherArea ? 'text-[#E85D3F]' : ''}`} />
+            <Users className={`w-4 h-4 shrink-0 ${isStudentPortalView || isTeacherArea ? 'text-[#E85D3F]' : ''}`} />
             <span className="whitespace-nowrap">
               {role === 'teacher' ? 'لوحة الإدارة' : 'بوابة الطالب'}
             </span>

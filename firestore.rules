@@ -119,13 +119,14 @@ service cloud.firestore {
 
     function isValidStudent(data) {
       return data.keys().hasAll(['uid', 'name', 'code', 'username', 'email', 'teacherId', 'createdAt'])
-        && data.keys().hasOnly(['uid', 'name', 'code', 'username', 'email', 'contactEmail', 'subjectTag', 'teacherId', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'name', 'code', 'username', 'email', 'contactEmail', 'phone', 'subjectTag', 'teacherId', 'createdAt'])
         && isValidId(data.uid)
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
         && data.code is string && data.code.size() >= 2 && data.code.size() <= 64 && data.code.matches('^[a-zA-Z0-9_\\-]+$')
         && data.username is string && data.username.size() >= 2 && data.username.size() <= 100
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
         && (!('contactEmail' in data) || (data.contactEmail is string && data.contactEmail.size() <= 200))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 20 && data.phone.matches('^(\\+?[0-9]{8,15})?$')))
         && (!('subjectTag' in data) || (data.subjectTag is string && data.subjectTag.size() <= 100))
         && isValidId(data.teacherId)
         && data.createdAt is timestamp;
@@ -507,10 +508,15 @@ service cloud.firestore {
         && incoming().uid == existing().uid
         && incoming().teacherId == existing().teacherId
         && incoming().createdAt == existing().createdAt
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'username', 'email', 'contactEmail', 'subjectTag']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'username', 'email', 'contactEmail', 'phone', 'subjectTag']);
       allow delete: if isTeacher()
         && isValidId(studentId)
         && (existing().teacherId == request.auth.uid || isAdmin());
+    }
+
+    // Server-only OTP password reset challenges (never accessible from clients)
+    match /password_reset_otps/{challengeId} {
+      allow read, write: if false;
     }
 
     match /question_bank/{questionId} {
@@ -1007,10 +1013,15 @@ service cloud.firestore {
         && incoming().uid == existing().uid
         && incoming().teacherId == existing().teacherId
         && incoming().createdAt == existing().createdAt
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'username', 'email', 'contactEmail', 'subjectTag']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'username', 'email', 'contactEmail', 'phone', 'subjectTag']);
       allow delete: if isBetaTeacher()
         && isValidId(studentId)
         && (existing().teacherId == request.auth.uid || isBetaAdmin());
+    }
+
+    // Server-only OTP password reset challenges for beta channel
+    match /beta_password_reset_otps/{challengeId} {
+      allow read, write: if false;
     }
 
     match /beta_question_bank/{questionId} {
