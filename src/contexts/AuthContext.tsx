@@ -239,6 +239,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           username: data.username,
           email: data.email,
           contactEmail: data.contactEmail,
+          phone: data.phone || undefined,
           teacherId: data.teacherId,
           createdAt: data.createdAt?.toDate?.()?.toISOString?.() || '',
         };
@@ -381,6 +382,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       username: data.username,
       email: data.email,
       contactEmail: data.contactEmail,
+      phone: data.phone || undefined,
       teacherId: data.teacherId,
       createdAt: data.createdAt?.toDate?.()?.toISOString?.() || '',
     };

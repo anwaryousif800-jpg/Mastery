@@ -39,6 +39,7 @@ export interface StudentAccount {
   username: string;
   email: string;
   contactEmail?: string;
+  phone?: string;
   subjectTag?: string;
   teacherId: string;
   createdAt?: string;

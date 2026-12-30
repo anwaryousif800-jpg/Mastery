@@ -178,6 +178,7 @@ function StudentManagement() {
     username: '',
     email: '',
     contactEmail: '',
+    phone: '',
     subjectTag: '',
   });
   const [editError, setEditError] = useState('');
@@ -188,6 +189,7 @@ function StudentManagement() {
     code: '',
     username: '',
     contactEmail: '',
+    phone: '',
     subjectTag: '',
     password: '',
   });
@@ -231,6 +233,7 @@ function StudentManagement() {
       username: student.username || '',
       email: student.email || '',
       contactEmail: student.contactEmail || '',
+      phone: student.phone || '',
       subjectTag: student.subjectTag || '',
     });
   }
@@ -250,6 +253,7 @@ function StudentManagement() {
         username: editForm.username,
         email: editForm.email,
         contactEmail: editForm.contactEmail,
+        phone: editForm.phone,
         subjectTag: editForm.subjectTag,
         existingRoster: students,
       });
@@ -288,11 +292,12 @@ function StudentManagement() {
         code: newStudent.code,
         username: newStudent.username,
         contactEmail: newStudent.contactEmail,
+        phone: newStudent.phone,
         subjectTag: newStudent.subjectTag,
         password: newStudent.password,
       });
       setShowAddModal(false);
-      setNewStudent({ name: '', code: '', username: '', contactEmail: '', subjectTag: '', password: '' });
+      setNewStudent({ name: '', code: '', username: '', contactEmail: '', phone: '', subjectTag: '', password: '' });
       setSuccessMsg('تم إنشاء حساب الطالب بنجاح.');
       await loadStudents();
     } catch (err: unknown) {
@@ -327,7 +332,8 @@ function StudentManagement() {
       s.username.toLowerCase().includes(qLower) ||
       s.code.toLowerCase().includes(qLower) ||
       s.email.toLowerCase().includes(qLower) ||
-      (s.contactEmail || '').toLowerCase().includes(qLower)
+      (s.contactEmail || '').toLowerCase().includes(qLower) ||
+      (s.phone || '').toLowerCase().includes(qLower)
   );
 
   return (
@@ -414,6 +420,14 @@ function StudentManagement() {
                         <span aria-hidden="true">·</span>
                         <span className="font-mono text-amber-600 dark:text-amber-400 truncate">
                           {student.contactEmail}
+                        </span>
+                      </>
+                    )}
+                    {student.phone && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400 truncate" dir="ltr">
+                          {student.phone}
                         </span>
                       </>
                     )}
@@ -523,18 +537,34 @@ function StudentManagement() {
                 </div>
               </div>
 
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-600 dark:text-slate-300">
-                  البريد الإلكتروني الشخصي / للتواصل (اختياري)
-                </label>
-                <input
-                  type="email"
-                  maxLength={200}
-                  placeholder="student@example.com"
-                  className="glass-input px-4 py-3 rounded-xl text-sm font-mono"
-                  value={editForm.contactEmail}
-                  onChange={(e) => setEditForm({ ...editForm, contactEmail: e.target.value })}
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                    البريد الاختياري (يُرسل إليه رمز OTP)
+                  </label>
+                  <input
+                    type="email"
+                    maxLength={200}
+                    placeholder="student@example.com"
+                    className="glass-input px-4 py-3 rounded-xl text-sm font-mono"
+                    value={editForm.contactEmail}
+                    onChange={(e) => setEditForm({ ...editForm, contactEmail: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                    رقم الهاتف (اختياري)
+                  </label>
+                  <input
+                    type="tel"
+                    dir="ltr"
+                    maxLength={20}
+                    placeholder="+201012345678"
+                    className="glass-input px-4 py-3 rounded-xl text-sm font-mono text-right"
+                    value={editForm.phone}
+                    onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
+                  />
+                </div>
               </div>
 
               <div className="space-y-1.5">
@@ -655,7 +685,7 @@ function StudentManagement() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <label className="text-xs font-bold text-slate-600 dark:text-slate-300">
-                    البريد الشخصي (اختياري)
+                    البريد الاختياري (يُرسل إليه رمز OTP)
                   </label>
                   <input
                     type="email"
@@ -667,16 +697,31 @@ function StudentManagement() {
                 </div>
                 <div className="space-y-1.5">
                   <label className="text-xs font-bold text-slate-600 dark:text-slate-300">
-                    المادة / المجموعة (اختياري)
+                    رقم الهاتف (اختياري)
                   </label>
                   <input
-                    type="text"
-                    placeholder="رياضيات / فيزياء..."
-                    className="glass-input px-4 py-3 rounded-xl text-sm"
-                    value={newStudent.subjectTag}
-                    onChange={(e) => setNewStudent({ ...newStudent, subjectTag: e.target.value })}
+                    type="tel"
+                    dir="ltr"
+                    maxLength={20}
+                    placeholder="+201012345678"
+                    className="glass-input px-4 py-3 rounded-xl text-sm font-mono text-right"
+                    value={newStudent.phone}
+                    onChange={(e) => setNewStudent({ ...newStudent, phone: e.target.value })}
                   />
                 </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                  المادة / المجموعة (اختياري)
+                </label>
+                <input
+                  type="text"
+                  placeholder="رياضيات / فيزياء..."
+                  className="glass-input px-4 py-3 rounded-xl text-sm"
+                  value={newStudent.subjectTag}
+                  onChange={(e) => setNewStudent({ ...newStudent, subjectTag: e.target.value })}
+                />
               </div>
 
               <div className="space-y-1.5">

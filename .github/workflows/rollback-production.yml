@@ -45,13 +45,13 @@ jobs:
           fi
 
       - name: Checkout target production tag
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ inputs.targetTag }}
           fetch-depth: 0
 
       - name: Checkout push script from main
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: main
           path: _main_helpers
@@ -80,13 +80,13 @@ jobs:
           echo "source_tag=$CLEAN_SOURCE" >> "$GITHUB_OUTPUT"
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - name: Setup Java 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21

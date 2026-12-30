@@ -6,6 +6,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Message;
@@ -14,10 +15,15 @@ import android.view.ActionMode;
 import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.PermissionRequest;
 import android.webkit.WebView;
 import androidx.core.app.ActivityCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
 import com.getcapacitor.Plugin;
@@ -49,6 +55,8 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
 
   private static final String PREF_SCREENSHOT_BLOCKED = "screenshotBlocked";
   private static final String PREF_COPY_PASTE_BLOCKED = "copyPasteBlocked";
+  private static final String PREF_THEME_IS_DARK = "themeIsDark";
+  private static final String PREF_THEME_BAR_COLOR = "themeBarColor";
   private volatile Boolean tempScreenshotOverride = null;
   private volatile Boolean tempCopyPasteOverride = null;
 
@@ -237,12 +245,94 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
     registerPlugin(ItqanPrefsPlugin.class);
     super.onCreate(savedInstanceState);
     hideSystemActionBar();
+    applySavedSystemBarsTheme();
+    applySystemBarInsets();
     applyScreenshotPolicy();
     applyCopyPastePolicy();
     setupWebViewMediaPermissions();
     createUpdatesNotificationChannel();
     subscribeToUpdatesTopicSafely();
     startBackgroundNotificationServiceSafely();
+  }
+
+  public void applySavedSystemBarsTheme() {
+    boolean isDark = false;
+    String fallbackColor = "#F5F4F0";
+    try {
+      int nightMask = getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+      boolean systemIsDark = nightMask == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+      android.content.SharedPreferences prefs = getSharedPreferences(
+        ItqanNotificationService.PREFS_NAME,
+        MODE_PRIVATE
+      );
+      isDark = prefs.getBoolean(PREF_THEME_IS_DARK, systemIsDark);
+      String defaultHex = isDark ? (isBetaBuild() ? "#1E1B4B" : "#0B0C0E") : "#F5F4F0";
+      fallbackColor = prefs.getString(PREF_THEME_BAR_COLOR, defaultHex);
+    } catch (Throwable ignored) {}
+    applySystemBarsTheme(isDark, fallbackColor, false);
+  }
+
+  public void applySystemBarsTheme(final boolean isDark, final String hexColor, final boolean persist) {
+    final String safeHex = (hexColor != null && hexColor.matches("^#[0-9A-Fa-f]{6}$"))
+      ? hexColor
+      : (isDark ? (isBetaBuild() ? "#1E1B4B" : "#0B0C0E") : "#F5F4F0");
+    if (persist) {
+      try {
+        android.content.SharedPreferences prefs = getSharedPreferences(
+          ItqanNotificationService.PREFS_NAME,
+          MODE_PRIVATE
+        );
+        prefs.edit()
+          .putBoolean(PREF_THEME_IS_DARK, isDark)
+          .putString(PREF_THEME_BAR_COLOR, safeHex)
+          .apply();
+      } catch (Throwable ignored) {}
+    }
+    runOnUiThread(() -> {
+      try {
+        int color = Color.parseColor(safeHex);
+        Window window = getWindow();
+        if (window != null) {
+          window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+          window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS);
+          window.setStatusBarColor(color);
+          window.setNavigationBarColor(color);
+          View decor = window.getDecorView();
+          if (decor != null) {
+            decor.setBackgroundColor(color);
+            WindowInsetsControllerCompat controller = new WindowInsetsControllerCompat(window, decor);
+            controller.setAppearanceLightStatusBars(!isDark);
+            controller.setAppearanceLightNavigationBars(!isDark);
+          }
+        }
+        View content = findViewById(android.R.id.content);
+        if (content != null) {
+          content.setBackgroundColor(color);
+        }
+        if (getBridge() != null && getBridge().getWebView() != null) {
+          getBridge().getWebView().setBackgroundColor(color);
+        }
+      } catch (Throwable ignored) {
+        // Ignore on restricted OEM ROMs
+      }
+    });
+  }
+
+  private void applySystemBarInsets() {
+    try {
+      View content = findViewById(android.R.id.content);
+      if (content == null) return;
+      ViewCompat.setOnApplyWindowInsetsListener(content, (v, windowInsets) -> {
+        Insets insets = windowInsets.getInsets(
+          WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
+        );
+        v.setPadding(insets.left, insets.top, insets.right, insets.bottom);
+        return WindowInsetsCompat.CONSUMED;
+      });
+      ViewCompat.requestApplyInsets(content);
+    } catch (Throwable ignored) {
+      // Ignore on restricted ROMs without inset dispatch
+    }
   }
 
   @Override
@@ -353,6 +443,7 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
   public void onResume() {
     super.onResume();
     ItqanPrefsPlugin.snapshotCallState(this);
+    applySavedSystemBarsTheme();
     applyScreenshotPolicy();
     applyCopyPastePolicy();
     startBackgroundNotificationServiceSafely();
