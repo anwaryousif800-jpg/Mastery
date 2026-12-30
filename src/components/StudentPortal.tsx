@@ -24,6 +24,7 @@ import {
   scheduleLocalNotification,
   seedBackgroundSeenNotificationIds,
   subscribeNativeAppForeground,
+  subscribeNativeBackButton,
   syncBackgroundNotificationConfig,
 } from '../lib/capacitorBridge';
 import { activeFirebaseConfig, auth, db } from '../lib/firebase';
@@ -94,6 +95,21 @@ export function StudentPortal() {
     const ticker = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(ticker);
   }, []);
+
+  useEffect(() => {
+    if (!activeLesson) return;
+    document.body.dataset.itqanModalOpen = 'true';
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const unsubBack = subscribeNativeBackButton(() => {
+      setActiveLesson(null);
+    });
+    return () => {
+      delete document.body.dataset.itqanModalOpen;
+      document.body.style.overflow = prevOverflow;
+      unsubBack();
+    };
+  }, [activeLesson]);
 
   useEffect(() => {
     if (authReady && role === 'student' && studentProfile) {
@@ -1249,9 +1265,19 @@ export function StudentPortal() {
 
       {activeLesson &&
         createPortal(
-          <div className="fixed inset-0 z-[100] p-3 sm:p-6 flex items-center justify-center overflow-y-auto">
-            <div className="fixed inset-0 bg-slate-950/85 backdrop-blur-sm" aria-hidden="true" />
-            <div className="relative z-10 w-full max-w-4xl">
+          <div
+            className="fixed inset-0 z-[100] flex flex-col sm:items-center sm:justify-center bg-[#0B0C0E]/92 backdrop-blur-sm sm:p-6 overflow-hidden"
+            style={{
+              paddingTop: 'env(safe-area-inset-top)',
+              paddingBottom: 'env(safe-area-inset-bottom)',
+            }}
+          >
+            <div
+              className="hidden sm:block fixed inset-0"
+              aria-hidden="true"
+              onClick={() => setActiveLesson(null)}
+            />
+            <div className="relative z-10 w-full max-w-4xl flex-1 sm:flex-initial min-h-0 flex flex-col">
               {activeLesson.sourceType === 'youtube' ||
               activeLesson.sourceType === 'google_drive' ? (
                 <ExternalVideoPlayer

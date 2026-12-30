@@ -153,6 +153,7 @@ function AppShell() {
   useEffect(() => {
     return subscribeNativeBackButton(() => {
       if (isExamView) return; // Block accidental hardware back during active exam
+      if (document.body.dataset.itqanModalOpen === 'true') return; // Active modal closes itself
       if (location.pathname !== '/') {
         navigate(-1);
       }
