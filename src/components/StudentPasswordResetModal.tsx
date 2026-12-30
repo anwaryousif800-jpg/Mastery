@@ -26,6 +26,12 @@ interface StudentPasswordResetModalProps {
 
 type ResetStep = 'request' | 'verify' | 'done';
 
+function toAsciiDigits(raw: string): string {
+  return String(raw || '')
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06F0));
+}
+
 export default function StudentPasswordResetModal({
   open,
   initialIdentifier = '',
@@ -126,7 +132,7 @@ export default function StudentPasswordResetModal({
 
   async function requestOtp(e?: FormEvent) {
     if (e) e.preventDefault();
-    const cleanId = identifier.trim();
+    const cleanId = toAsciiDigits(identifier).trim();
     setError('');
     setInfoMsg('');
 
@@ -189,7 +195,7 @@ export default function StudentPasswordResetModal({
     e.preventDefault();
     setError('');
 
-    const cleanOtp = otp.replace(/\D/g, '').slice(0, 6);
+    const cleanOtp = toAsciiDigits(otp).replace(/\D/g, '').slice(0, 6);
     if (!isValidOtpCode(cleanOtp)) {
       setError('يرجى إدخال رمز التحقق (OTP) المكوّن من 6 أرقام.');
       return;
@@ -210,7 +216,7 @@ export default function StudentPasswordResetModal({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          identifier: identifier.trim(),
+          identifier: toAsciiDigits(identifier).trim(),
           otp: cleanOtp,
           newPassword,
           appChannel,
@@ -369,6 +375,9 @@ export default function StudentPasswordResetModal({
                   }
                   className="w-full px-4 py-3.5 rounded-2xl bg-[#F5F4F0] dark:bg-[#22262E] border border-transparent focus:border-[#E85D3F] text-[#18181B] dark:text-white placeholder:text-[#8E8D88] text-sm font-semibold outline-none transition-colors"
                 />
+                <p className="text-[11px] text-[#6B6A66] dark:text-zinc-400 px-1 leading-relaxed">
+                  أدخل اسم المستخدم أو كود الطالب أو البريد أو رقم الهاتف (وليس الاسم العربي الكامل). تأكد أن للطالب <strong>بريداً إلكترونياً شخصياً</strong> محفوظاً في بياناته.
+                </p>
               </div>
 
               <button
@@ -402,7 +411,7 @@ export default function StudentPasswordResetModal({
                   maxLength={6}
                   value={otp}
                   onFocus={handleInputFocus}
-                  onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  onChange={(e) => setOtp(toAsciiDigits(e.target.value).replace(/\D/g, '').slice(0, 6))}
                   placeholder="000000"
                   className="w-full px-4 py-3.5 rounded-2xl bg-[#F5F4F0] dark:bg-[#22262E] border border-transparent focus:border-[#E85D3F] text-[#E85D3F] dark:text-[#B8F25A] text-center text-2xl font-mono tabular-nums tracking-[0.45em] font-extrabold outline-none transition-colors"
                 />

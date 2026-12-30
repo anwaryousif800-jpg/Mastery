@@ -329,8 +329,14 @@ function boolField(doc: FirestoreDocument | undefined, key: string): boolean {
   return doc?.fields?.[key]?.booleanValue === true;
 }
 
+function toAsciiDigits(raw: string): string {
+  return String(raw || '')
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06F0));
+}
+
 function normalizeDigits(raw: string): string {
-  return String(raw || '').replace(/\D/g, '');
+  return toAsciiDigits(raw).replace(/\D/g, '');
 }
 
 function phoneMatches(storedPhone: string, queryRaw: string): boolean {
@@ -364,13 +370,14 @@ async function findStudentByIdentifier(params: {
   identifier: string;
 }): Promise<StudentMatch | null> {
   const { sa, accessToken, channel, identifier } = params;
-  const cleanId = identifier.trim();
+  const cleanId = toAsciiDigits(identifier).trim();
   const cleanLower = cleanId.toLowerCase();
   if (!cleanId) return null;
 
   const databaseId = getFirestoreDatabaseId();
   const collectionId = collectionForChannel('students', channel);
   const baseUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(sa.projectId)}/databases/${encodeURIComponent(databaseId)}/documents:runQuery`;
+  let lastQueryStatus = 0;
 
   for (const fieldPath of ['username', 'code', 'contactEmail', 'email']) {
     const queryVal = fieldPath === 'code' ? cleanId : cleanLower;
@@ -394,7 +401,10 @@ async function findStudentByIdentifier(params: {
         },
       }),
     });
-    if (!res.ok) continue;
+    if (!res.ok) {
+      lastQueryStatus = res.status;
+      continue;
+    }
     const rows = (await res.json()) as Array<{ document?: FirestoreDocument }>;
     const doc = rows.find((r) => r.document)?.document;
     if (doc) return toStudentMatch(doc);
@@ -429,6 +439,8 @@ async function findStudentByIdentifier(params: {
       const rows = (await exactPhoneRes.json()) as Array<{ document?: FirestoreDocument }>;
       const doc = rows.find((r) => r.document)?.document;
       if (doc) return toStudentMatch(doc);
+    } else {
+      lastQueryStatus = exactPhoneRes.status;
     }
   }
 
@@ -436,7 +448,9 @@ async function findStudentByIdentifier(params: {
   const listRes = await fetch(listUrl, {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
-  if (!listRes.ok) return null;
+  if (!listRes.ok) {
+    throw new Error(`FIRESTORE_LIST_HTTP_${listRes.status || lastQueryStatus}`);
+  }
   const listJson = (await listRes.json()) as { documents?: FirestoreDocument[] };
   for (const doc of listJson.documents || []) {
     const match = toStudentMatch(doc);
@@ -457,7 +471,10 @@ async function findStudentByIdentifier(params: {
 function detectEmailProvider(): 'smtp' | 'brevo' | 'resend' | null {
   if (String(process.env.BREVO_API_KEY || '').trim()) return 'brevo';
   if (String(process.env.RESEND_API_KEY || '').trim()) return 'resend';
-  if (String(process.env.SMTP_USER || '').trim() && String(process.env.SMTP_PASS || '').trim()) {
+  if (
+    String(process.env.SMTP_USER || '').trim() &&
+    String(process.env.SMTP_PASS || '').replace(/\s+/g, '')
+  ) {
     return 'smtp';
   }
   return null;
@@ -568,13 +585,18 @@ async function sendOtpEmail(params: {
   const host = String(process.env.SMTP_HOST || 'smtp.gmail.com').trim();
   const port = Number(process.env.SMTP_PORT || 465);
   const secure = process.env.SMTP_SECURE ? process.env.SMTP_SECURE === 'true' : port === 465;
+  const smtpUser = String(process.env.SMTP_USER || '').trim();
+  const smtpPass = String(process.env.SMTP_PASS || '').replace(/\s+/g, '');
   const transporter = nodemailer.createTransport({
     host,
     port: Number.isFinite(port) && port > 0 ? port : 465,
     secure,
+    connectionTimeout: 8000,
+    greetingTimeout: 8000,
+    socketTimeout: 10000,
     auth: {
-      user: String(process.env.SMTP_USER || '').trim(),
-      pass: String(process.env.SMTP_PASS || '').trim(),
+      user: smtpUser,
+      pass: smtpPass,
     },
   });
   await transporter.sendMail({
@@ -710,12 +732,21 @@ export default async function handler(req: ReqLike, res: ResLike) {
     });
     if (!writeRes.ok) throw new Error(`FIRESTORE_WRITE_HTTP_${writeRes.status}`);
 
-    await sendOtpEmail({
-      to: recipientEmail,
-      studentName: student.name,
-      otpCode,
-      channel,
-    });
+    try {
+      await sendOtpEmail({
+        to: recipientEmail,
+        studentName: student.name,
+        otpCode,
+        channel,
+      });
+    } catch (mailErr) {
+      // Remove the saved OTP challenge so a delivery error never triggers the 60s cooldown lockout
+      await fetch(challengeUrl, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${accessToken}` },
+      }).catch(() => {});
+      throw mailErr;
+    }
 
     return res.status(200).json({
       ok: true,
@@ -723,14 +754,36 @@ export default async function handler(req: ReqLike, res: ResLike) {
       message: NEUTRAL_SENT_MESSAGE,
     });
   } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : '';
+    const errCode =
+      err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code || '') : '';
+    const reason = `${errCode ? `${errCode}:` : ''}${rawMsg}`.slice(0, 100) || 'unknown';
     console.error(
       JSON.stringify({
         ts: new Date().toISOString(),
         level: 'error',
         event: 'student_otp_request_failed',
-        reason: err instanceof Error ? err.message.slice(0, 80) : 'unknown',
+        reason,
       })
     );
+    if (errCode === 'EAUTH' || /535|534|Invalid login|Username and Password/i.test(rawMsg)) {
+      return res.status(502).json({
+        error:
+          'فشل تسجيل الدخول لخدمة البريد (SMTP). تأكد أن SMTP_USER هو بريد Gmail الصحيح وأن SMTP_PASS هو كلمة مرور التطبيقات (16 حرف) المحدّثة بدون مسافات.',
+      });
+    }
+    if (/FIRESTORE_(LIST|QUERY|WRITE)_HTTP_/i.test(rawMsg)) {
+      return res.status(502).json({
+        error:
+          'تعذر الوصول لقاعدة بيانات الطلاب على الخادم. تأكد من صلاحيات FIREBASE_SERVICE_ACCOUNT_JSON ومطابقة معرّف قاعدة البيانات.',
+      });
+    }
+    if (/BREVO_HTTP_|RESEND_HTTP_/i.test(rawMsg)) {
+      return res.status(502).json({
+        error:
+          'رفض مزوّد إرسال البريد الطلب. تأكد من صحة مفتاح API وبريد المرسل OTP_FROM_EMAIL.',
+      });
+    }
     return res.status(500).json({
       error: 'تعذر إرسال رمز التحقق حالياً. يرجى المحاولة بعد قليل أو مراجعة المعلم.',
     });
