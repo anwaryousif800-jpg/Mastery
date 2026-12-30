@@ -340,8 +340,14 @@ function boolField(doc: FirestoreDocument | undefined, key: string): boolean {
   return doc?.fields?.[key]?.booleanValue === true;
 }
 
+function toAsciiDigits(raw: string): string {
+  return String(raw || '')
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06F0));
+}
+
 function normalizeDigits(raw: string): string {
-  return String(raw || '').replace(/\D/g, '');
+  return toAsciiDigits(raw).replace(/\D/g, '');
 }
 
 function phoneMatches(storedPhone: string, queryRaw: string): boolean {
@@ -387,13 +393,14 @@ async function findStudentByIdentifier(params: {
   identifier: string;
 }): Promise<StudentMatch | null> {
   const { sa, accessToken, channel, identifier } = params;
-  const cleanId = identifier.trim();
+  const cleanId = toAsciiDigits(identifier).trim();
   const cleanLower = cleanId.toLowerCase();
   if (!cleanId) return null;
 
   const databaseId = getFirestoreDatabaseId();
   const collectionId = collectionForChannel('students', channel);
   const baseUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(sa.projectId)}/databases/${encodeURIComponent(databaseId)}/documents:runQuery`;
+  let lastQueryStatus = 0;
 
   for (const fieldPath of ['username', 'code', 'contactEmail', 'email']) {
     const queryVal = fieldPath === 'code' ? cleanId : cleanLower;
@@ -417,7 +424,10 @@ async function findStudentByIdentifier(params: {
         },
       }),
     });
-    if (!res.ok) continue;
+    if (!res.ok) {
+      lastQueryStatus = res.status;
+      continue;
+    }
     const rows = (await res.json()) as Array<{ document?: FirestoreDocument }>;
     const doc = rows.find((r) => r.document)?.document;
     if (doc) return toStudentMatch(doc);
@@ -452,6 +462,8 @@ async function findStudentByIdentifier(params: {
       const rows = (await exactPhoneRes.json()) as Array<{ document?: FirestoreDocument }>;
       const doc = rows.find((r) => r.document)?.document;
       if (doc) return toStudentMatch(doc);
+    } else {
+      lastQueryStatus = exactPhoneRes.status;
     }
   }
 
@@ -459,7 +471,9 @@ async function findStudentByIdentifier(params: {
   const listRes = await fetch(listUrl, {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
-  if (!listRes.ok) return null;
+  if (!listRes.ok) {
+    throw new Error(`FIRESTORE_LIST_HTTP_${listRes.status || lastQueryStatus}`);
+  }
   const listJson = (await listRes.json()) as { documents?: FirestoreDocument[] };
   for (const doc of listJson.documents || []) {
     const match = toStudentMatch(doc);
@@ -525,8 +539,8 @@ export default async function handler(req: ReqLike, res: ResLike) {
     appChannel?: unknown;
   };
 
-  const identifier = typeof body.identifier === 'string' ? body.identifier.trim().slice(0, 200) : '';
-  const otp = typeof body.otp === 'string' ? body.otp.trim() : '';
+  const identifier = typeof body.identifier === 'string' ? toAsciiDigits(body.identifier).trim().slice(0, 200) : '';
+  const otp = typeof body.otp === 'string' ? toAsciiDigits(body.otp).trim() : '';
   const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
   const channel = resolveAppChannel(body.appChannel);
 
