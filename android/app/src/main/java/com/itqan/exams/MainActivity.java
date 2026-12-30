@@ -323,10 +323,12 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
       View content = findViewById(android.R.id.content);
       if (content == null) return;
       ViewCompat.setOnApplyWindowInsetsListener(content, (v, windowInsets) -> {
-        Insets insets = windowInsets.getInsets(
+        Insets systemInsets = windowInsets.getInsets(
           WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
         );
-        v.setPadding(insets.left, insets.top, insets.right, insets.bottom);
+        Insets imeInsets = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
+        int bottomInset = Math.max(systemInsets.bottom, imeInsets.bottom);
+        v.setPadding(systemInsets.left, systemInsets.top, systemInsets.right, bottomInset);
         return WindowInsetsCompat.CONSUMED;
       });
       ViewCompat.requestApplyInsets(content);

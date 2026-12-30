@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FocusEvent, type FormEvent, useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -43,6 +43,7 @@ export default function StudentPasswordResetModal({
   const [error, setError] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
   const [cooldown, setCooldown] = useState(0);
+  const [viewportBox, setViewportBox] = useState<{ height: number; top: number } | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -86,7 +87,40 @@ export default function StudentPasswordResetModal({
     };
   }, [open, onClose]);
 
+  useEffect(() => {
+    if (!open) {
+      setViewportBox(null);
+      return;
+    }
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const syncViewport = () => {
+      setViewportBox({
+        height: Math.round(vv.height),
+        top: Math.max(0, Math.round(vv.offsetTop)),
+      });
+    };
+    syncViewport();
+    vv.addEventListener('resize', syncViewport);
+    vv.addEventListener('scroll', syncViewport);
+    return () => {
+      vv.removeEventListener('resize', syncViewport);
+      vv.removeEventListener('scroll', syncViewport);
+    };
+  }, [open]);
+
   if (!open) return null;
+
+  const handleInputFocus = (e: FocusEvent<HTMLInputElement>) => {
+    const target = e.currentTarget;
+    window.setTimeout(() => {
+      try {
+        target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      } catch {
+        // Ignore on legacy WebViews
+      }
+    }, 180);
+  };
 
   const appChannel = IS_BETA ? 'beta' : 'production';
 
@@ -214,16 +248,23 @@ export default function StudentPasswordResetModal({
 
   return (
     <div
-      className="fixed inset-0 z-[90] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-x-0 z-[90] bg-black/65 backdrop-blur-sm flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto"
       style={{
-        paddingTop: 'max(1rem, env(safe-area-inset-top))',
-        paddingBottom: 'max(1rem, env(safe-area-inset-bottom))',
+        top: viewportBox ? `${viewportBox.top}px` : 0,
+        height: viewportBox ? `${viewportBox.height}px` : '100dvh',
+        paddingTop: 'max(0.75rem, env(safe-area-inset-top))',
+        paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))',
       }}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-md bg-white dark:bg-[#181B21] border border-black/[0.08] dark:border-white/[0.1] rounded-[30px] shadow-[0_24px_70px_rgba(0,0,0,0.45)] overflow-hidden max-h-[92dvh] flex flex-col">
+      <div
+        className="w-full max-w-md my-auto bg-white dark:bg-[#181B21] border border-black/[0.08] dark:border-white/[0.1] rounded-[28px] shadow-[0_24px_70px_rgba(0,0,0,0.45)] overflow-hidden flex flex-col"
+        style={{
+          maxHeight: viewportBox ? `${Math.max(240, viewportBox.height - 24)}px` : '92dvh',
+        }}
+      >
         {/* Header */}
         <div className="flex items-center justify-between px-6 pt-5 pb-4 border-b border-black/[0.06] dark:border-white/[0.08] shrink-0">
           <div className="flex items-center gap-3 min-w-0">
@@ -254,7 +295,7 @@ export default function StudentPasswordResetModal({
         </div>
 
         {/* Body */}
-        <div className="p-6 overflow-y-auto space-y-5">
+        <div className="p-5 sm:p-6 overflow-y-auto overscroll-contain scroll-smooth space-y-4 sm:space-y-5">
           {error && (
             <div className="bg-red-500/10 border border-red-500/25 text-red-600 dark:text-red-400 p-3.5 rounded-2xl flex items-start gap-2.5 text-xs font-semibold leading-relaxed">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -316,10 +357,10 @@ export default function StudentPasswordResetModal({
                 </label>
                 <input
                   required
-                  autoFocus
                   type="text"
                   dir="auto"
                   value={identifier}
+                  onFocus={handleInputFocus}
                   onChange={(e) => setIdentifier(e.target.value)}
                   placeholder={
                     channelHint === 'phone'
@@ -354,13 +395,13 @@ export default function StudentPasswordResetModal({
                 </label>
                 <input
                   required
-                  autoFocus
                   type="text"
                   dir="ltr"
                   inputMode="numeric"
                   autoComplete="one-time-code"
                   maxLength={6}
                   value={otp}
+                  onFocus={handleInputFocus}
                   onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
                   placeholder="000000"
                   className="w-full px-4 py-3.5 rounded-2xl bg-[#F5F4F0] dark:bg-[#22262E] border border-transparent focus:border-[#E85D3F] text-[#E85D3F] dark:text-[#B8F25A] text-center text-2xl font-mono tabular-nums tracking-[0.45em] font-extrabold outline-none transition-colors"
@@ -379,6 +420,7 @@ export default function StudentPasswordResetModal({
                     type={showPassword ? 'text' : 'password'}
                     autoComplete="new-password"
                     value={newPassword}
+                    onFocus={handleInputFocus}
                     onChange={(e) => setNewPassword(e.target.value)}
                     placeholder="أدخل كلمة مرور جديدة"
                     className="w-full pl-11 pr-4 py-3.5 rounded-2xl bg-[#F5F4F0] dark:bg-[#22262E] border border-transparent focus:border-[#E85D3F] text-[#18181B] dark:text-white placeholder:text-[#8E8D88] text-sm font-semibold outline-none transition-colors"
@@ -405,6 +447,7 @@ export default function StudentPasswordResetModal({
                   type={showPassword ? 'text' : 'password'}
                   autoComplete="new-password"
                   value={confirmPassword}
+                  onFocus={handleInputFocus}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="أعد كتابة كلمة المرور الجديدة"
                   className="w-full px-4 py-3.5 rounded-2xl bg-[#F5F4F0] dark:bg-[#22262E] border border-transparent focus:border-[#E85D3F] text-[#18181B] dark:text-white placeholder:text-[#8E8D88] text-sm font-semibold outline-none transition-colors"
