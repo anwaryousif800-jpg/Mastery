@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { IS_BETA } from '../lib/channel';
-import { describeNetworkApiError, resolveApiUrl } from '../lib/api';
+import { describeNetworkApiError, describeUnreachableApiError, resolveApiUrl } from '../lib/api';
 import { subscribeNativeBackButton } from '../lib/capacitorBridge';
 import { isValidOtpCode, isValidResetPassword } from '../lib/studentContact';
 
@@ -109,14 +109,28 @@ export default function StudentPasswordResetModal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ identifier: cleanId, appChannel }),
       });
-      const data = (await resp.json().catch(() => ({}))) as {
-        ok?: boolean;
-        message?: string;
-        error?: string;
-        cooldownSeconds?: number;
-      };
+      const contentType = resp.headers.get('content-type') || '';
+      const isJson = contentType.includes('application/json');
+      const data = isJson
+        ? ((await resp.json().catch(() => ({}))) as {
+            ok?: boolean;
+            message?: string;
+            error?: string;
+            cooldownSeconds?: number;
+          })
+        : {};
 
       if (!resp.ok) {
+        if (resp.status === 404 && !isJson) {
+          setError(
+            'خدمة استعادة كلمة المرور غير منشورة بعد على الخادم (Vercel). ادفع التحديثات إلى GitHub وأعد نشر Vercel ثم جرّب مرة أخرى.'
+          );
+          return;
+        }
+        if (!isJson) {
+          setError(describeUnreachableApiError('خدمة استعادة كلمة المرور', resp.status));
+          return;
+        }
         if (typeof data.cooldownSeconds === 'number' && data.cooldownSeconds > 0) {
           setCooldown(data.cooldownSeconds);
         }
@@ -168,13 +182,21 @@ export default function StudentPasswordResetModal({
           appChannel,
         }),
       });
-      const data = (await resp.json().catch(() => ({}))) as {
-        ok?: boolean;
-        message?: string;
-        error?: string;
-      };
+      const contentType = resp.headers.get('content-type') || '';
+      const isJson = contentType.includes('application/json');
+      const data = isJson
+        ? ((await resp.json().catch(() => ({}))) as {
+            ok?: boolean;
+            message?: string;
+            error?: string;
+          })
+        : {};
 
       if (!resp.ok) {
+        if (!isJson) {
+          setError(describeUnreachableApiError('خدمة إعادة تعيين كلمة المرور', resp.status));
+          return;
+        }
         setError(data.error || 'رمز التحقق غير صحيح أو منتهي الصلاحية.');
         return;
       }

@@ -792,6 +792,19 @@ public class ItqanPrefsPlugin extends Plugin {
         call.resolve(result);
     }
 
+    @PluginMethod
+    public void setSystemBarsTheme(PluginCall call) {
+        boolean isDark = Boolean.TRUE.equals(call.getBoolean("isDark", true));
+        String color = call.getString("color", isDark ? "#0B0C0E" : "#F5F4F0");
+        if (getActivity() instanceof MainActivity) {
+            ((MainActivity) getActivity()).applySystemBarsTheme(isDark, color, true);
+        }
+        JSObject result = new JSObject();
+        result.put("isDark", isDark);
+        result.put("color", color);
+        call.resolve(result);
+    }
+
     private void startNotificationService(boolean checkNow) {
         try {
             Intent intent = new Intent(getContext(), ItqanNotificationService.class);

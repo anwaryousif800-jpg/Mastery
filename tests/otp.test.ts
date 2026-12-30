@@ -2,15 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   computeChallengeId,
-  evaluateOtpChallenge,
   generateOtpCode,
   hashOtpValue,
   isSyntheticStudentEmail,
   OTP_MAX_ATTEMPTS,
   OTP_TTL_MS,
   resolveOtpRecipientEmail,
+} from '../api/auth/student-otp-request.ts';
+import {
+  evaluateOtpChallenge,
   verifyOtpHash,
-} from '../api/auth/_otpCore.ts';
+} from '../api/auth/student-otp-reset.ts';
 import {
   isValidOptionalPhone,
   isValidOtpCode,

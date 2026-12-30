@@ -40,6 +40,7 @@ interface ItqanPrefsNativePlugin {
   setCopyPasteBlocked(options: { blocked: boolean; persist?: boolean }): Promise<{ blocked?: boolean; persisted?: boolean }>;
   restoreCopyPastePolicy(): Promise<{ blocked?: boolean }>;
   getCopyPasteBlocked(): Promise<{ blocked?: boolean }>;
+  setSystemBarsTheme(options: { isDark: boolean; color: string }): Promise<{ isDark?: boolean; color?: string }>;
   setExamCallMonitor(options: { active: boolean; appUsesMic?: boolean }): Promise<void>;
   getCallState(options?: { consumeLatch?: boolean }): Promise<{
     inCall?: boolean;
@@ -78,10 +79,16 @@ export function getPlatformLabel(): string {
 
 export async function initCapacitorShell(isDark: boolean) {
   if (!Capacitor.isNativePlatform()) return;
+  const barColor = isDark ? (IS_BETA ? '#1E1B4B' : '#0B0C0E') : '#F5F4F0';
+  try {
+    await ItqanPrefs.setSystemBarsTheme({ isDark, color: barColor });
+  } catch {
+    // Ignore when native plugin is unavailable
+  }
   try {
     await StatusBar.setOverlaysWebView({ overlay: false });
     await StatusBar.setStyle({ style: isDark ? Style.Dark : Style.Light });
-    await StatusBar.setBackgroundColor({ color: isDark ? (IS_BETA ? '#1E1B4B' : '#0B0C0E') : '#F5F4F0' });
+    await StatusBar.setBackgroundColor({ color: barColor });
   } catch {
     // Ignore when status bar plugin is unavailable
   }
