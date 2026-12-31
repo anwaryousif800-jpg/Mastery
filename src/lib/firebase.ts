@@ -3,6 +3,7 @@ import {
   getAuth,
   GoogleAuthProvider,
   createUserWithEmailAndPassword,
+  deleteUser,
   signOut,
 } from 'firebase/auth';
 import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
@@ -134,6 +135,30 @@ export async function createSecondaryAuthAccount(email: string, password: string
     await signOut(secondaryAuth);
     return uid;
   } finally {
+    await deleteApp(secondaryApp).catch(() => {});
+  }
+}
+
+export async function createSecondaryAuthAccountWithRollback<T>(
+  email: string,
+  password: string,
+  onCreated: (uid: string) => Promise<T>
+): Promise<T> {
+  const appName = `student-provision-${Date.now()}`;
+  const secondaryApp = initializeApp(activeFirebaseConfig, appName);
+  const secondaryAuth = getAuth(secondaryApp);
+  let createdUser: Awaited<ReturnType<typeof createUserWithEmailAndPassword>>['user'] | null = null;
+  try {
+    const cred = await createUserWithEmailAndPassword(secondaryAuth, email, password);
+    createdUser = cred.user;
+    return await onCreated(cred.user.uid);
+  } catch (err) {
+    if (createdUser) {
+      await deleteUser(createdUser).catch(() => {});
+    }
+    throw err;
+  } finally {
+    await signOut(secondaryAuth).catch(() => {});
     await deleteApp(secondaryApp).catch(() => {});
   }
 }

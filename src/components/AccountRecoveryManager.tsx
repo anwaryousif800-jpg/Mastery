@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { sendPasswordResetEmail } from 'firebase/auth';
 import {
   Check,
   CheckCircle2,
   Copy,
   KeyRound,
   Loader2,
+  Mail,
   RefreshCw,
   Send,
   ShieldAlert,
@@ -13,6 +15,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { auth } from '../lib/firebase';
+import { isRealStudentEmail as isRealLoginEmail } from '../lib/firebase-email';
 import {
   deleteAccountRecoveryRequest,
   fetchAccountRecoveryRequests,
@@ -21,6 +25,12 @@ import {
 } from '../lib/firestoreService';
 import { formatArabicDateTime } from '../lib/utils';
 import { AccountRecoveryRequest, StudentAccount } from '../types';
+
+function toAsciiDigits(raw: string): string {
+  return String(raw || '')
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06F0));
+}
 
 function normalizeArabicText(raw: string): string {
   return raw
@@ -39,21 +49,13 @@ interface StudentMatch {
   reasons: string[];
 }
 
-function toDigitsOnly(raw: string): string {
-  return String(raw || '')
-    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
-    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06F0))
-    .replace(/\D/g, '');
-}
-
 function findMatchingStudents(
   req: AccountRecoveryRequest,
   students: StudentAccount[]
 ): StudentMatch[] {
   const reqName = normalizeArabicText(req.fullName || '');
-  const reqCode = (req.studentCode || '').trim().toLowerCase();
-  const reqContact = (req.contactInfo || '').trim().toLowerCase();
-  const reqDigits = toDigitsOnly(req.contactInfo || '');
+  const reqCode = toAsciiDigits(req.studentCode || '').trim().toLowerCase();
+  const reqContact = toAsciiDigits(req.contactInfo || '').trim().toLowerCase();
 
   const matches: StudentMatch[] = [];
 
@@ -65,7 +67,7 @@ function findMatchingStudents(
     const stCode = (student.code || '').trim().toLowerCase();
     const stUsername = (student.username || '').trim().toLowerCase();
     const stContact = (student.contactEmail || '').trim().toLowerCase();
-    const stPhoneDigits = toDigitsOnly(student.phone || '');
+    const stEmail = (student.email || '').trim().toLowerCase();
 
     if (reqCode && stCode && reqCode === stCode) {
       score += 2;
@@ -77,18 +79,13 @@ function findMatchingStudents(
       reasons.push('تطابق اسم المستخدم');
     }
 
-    if (reqContact && stContact && reqContact.includes(stContact)) {
-      score += 2;
-      reasons.push('تطابق البريد المسجّل');
-    }
-
     if (
-      reqDigits.length >= 8 &&
-      stPhoneDigits.length >= 8 &&
-      reqDigits.slice(-10) === stPhoneDigits.slice(-10)
+      reqContact &&
+      ((stContact && reqContact.includes(stContact)) ||
+        (isRealLoginEmail(stEmail) && reqContact.includes(stEmail)))
     ) {
       score += 2;
-      reasons.push('تطابق رقم الهاتف');
+      reasons.push('تطابق البريد المسجّل');
     }
 
     if (reqName && stName) {
@@ -124,7 +121,7 @@ interface AccountRecoveryManagerProps {
 }
 
 export function AccountRecoveryManager({ onPendingCountChange }: AccountRecoveryManagerProps) {
-  const { teacherProfile } = useAuth();
+  const { teacherProfile, isRootAdmin } = useAuth();
   const [requests, setRequests] = useState<AccountRecoveryRequest[]>([]);
   const [students, setStudents] = useState<StudentAccount[]>([]);
   const [loading, setLoading] = useState(true);
@@ -133,8 +130,11 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
   const [filter, setFilter] = useState<'all' | 'pending' | 'closed'>('pending');
   const [draftReplies, setDraftReplies] = useState<Record<string, string>>({});
   const [openComposerId, setOpenComposerId] = useState<string | null>(null);
+  const [sendingResetFor, setSendingResetFor] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState('');
   const [error, setError] = useState('');
+
+  const [hasLoaded, setHasLoaded] = useState(false);
 
   const loadData = useCallback(async () => {
     if (!teacherProfile) return;
@@ -147,7 +147,7 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
       ]);
       setRequests(reqs);
       setStudents(roster);
-      onPendingCountChange?.(reqs.filter((r) => r.status === 'pending').length);
+      setHasLoaded(true);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'تعذر تحميل طلبات استرجاع الحسابات حالياً.'
@@ -155,7 +155,7 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
     } finally {
       setLoading(false);
     }
-  }, [onPendingCountChange, teacherProfile]);
+  }, [teacherProfile]);
 
   useEffect(() => {
     void loadData();
@@ -165,6 +165,11 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
     () => requests.filter((r) => r.status === 'pending').length,
     [requests]
   );
+
+  useEffect(() => {
+    if (!hasLoaded) return;
+    onPendingCountChange?.(pendingCount);
+  }, [hasLoaded, pendingCount, onPendingCountChange]);
 
   const visibleRequests = useMemo(() => {
     if (filter === 'pending') return requests.filter((r) => r.status === 'pending');
@@ -182,6 +187,34 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
       }, 2200);
     } catch {
       // Ignore clipboard denial on restricted WebViews
+    }
+  }
+
+  async function handleSendPasswordResetLink(req: AccountRecoveryRequest, st: StudentAccount) {
+    if (!isRootAdmin || !isRealLoginEmail(st.email)) return;
+    const key = `${req.id}_${st.id}`;
+    setSendingResetFor(key);
+    setError('');
+    setSuccessMsg('');
+    try {
+      auth.languageCode = 'ar';
+      await sendPasswordResetEmail(auth, st.email.trim().toLowerCase());
+      const replyText = [
+        `مرحباً ${st.name}،`,
+        `بخصوص طلب استرجاع حسابك رقم ${req.requestCode} على منصة إتقان:`,
+        `• اسم المستخدم (Username): ${st.username}`,
+        `• كود الطالب: ${st.code}`,
+        `تم إرسال رابط مجاني لإعادة تعيين كلمة المرور إلى بريدك الإلكتروني (${st.email}). راجع صندوق الوارد أو الرسائل غير المرغوب فيها (Spam) لاختيار كلمة مرور جديدة، ثم سجّل الدخول.`,
+      ].join('\n');
+      setDraftReplies((prev) => ({ ...prev, [req.id]: replyText }));
+      setOpenComposerId(req.id);
+      setSuccessMsg(
+        `تم إرسال رابط تغيير كلمة المرور مجاناً إلى ${st.email} وتجهيز رسالة التأكيد لإرسالها داخل شات المساعد الذكي للطالب.`
+      );
+    } catch {
+      setError('تعذر إرسال رابط إعادة تعيين كلمة المرور حالياً. تحقق من الإنترنت وحاول مجدداً.');
+    } finally {
+      setSendingResetFor(null);
     }
   }
 
@@ -213,8 +246,8 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
     setSuccessMsg('');
     try {
       await updateAccountRecoveryRequestStatus(reqId, status, teacherProfile.uid, cleanReply);
-      setRequests((prev) => {
-        const next = prev.map((r) =>
+      setRequests((prev) =>
+        prev.map((r) =>
           r.id === reqId
             ? {
                 ...r,
@@ -224,10 +257,8 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
                 resolvedAt: new Date().toISOString(),
               }
             : r
-        );
-        onPendingCountChange?.(next.filter((r) => r.status === 'pending').length);
-        return next;
-      });
+        )
+      );
       setOpenComposerId(null);
       setSuccessMsg('تم إرسال الرد داخل شات الطالب بنجاح، وسيظهر له مباشرة عند فتح المساعد أو الضغط على تحديث الرد.');
     } catch (err) {
@@ -243,8 +274,8 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
     setError('');
     try {
       await updateAccountRecoveryRequestStatus(reqId, status, teacherProfile.uid);
-      setRequests((prev) => {
-        const next = prev.map((r) =>
+      setRequests((prev) =>
+        prev.map((r) =>
           r.id === reqId
             ? {
                 ...r,
@@ -253,10 +284,8 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
                 resolvedAt: new Date().toISOString(),
               }
             : r
-        );
-        onPendingCountChange?.(next.filter((r) => r.status === 'pending').length);
-        return next;
-      });
+        )
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر تحديث حالة الطلب.');
     } finally {
@@ -269,11 +298,7 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
     setError('');
     try {
       await deleteAccountRecoveryRequest(reqId);
-      setRequests((prev) => {
-        const next = prev.filter((r) => r.id !== reqId);
-        onPendingCountChange?.(next.filter((r) => r.status === 'pending').length);
-        return next;
-      });
+      setRequests((prev) => prev.filter((r) => r.id !== reqId));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر حذف الطلب.');
     } finally {
@@ -293,8 +318,15 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
               طلبات استرجاع بيانات الدخول ({pendingCount} معلّق)
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              طابق هوية الطالب ثم اضغط «إرسال داخل الشات» ليصل ردك مباشرة داخل شات المساعد عند الطالب نفسه، أو انسخه لإرساله خارجياً.
+              طابق هوية الطالب ثم اضغط «إرسال داخل الشات» ليصل ردك مباشرة داخل شات المساعد الذكي عند الطالب في تبويب الطلاب.
+              {isRootAdmin && ' وبصفتك الأدمن الكبير يمكنك إرسال رابط تغيير كلمة المرور المجاني لأي طالب مسجّل ببريد حقيقي.'}
             </p>
+            {isRootAdmin && (
+              <p className="text-[11px] text-amber-600 dark:text-amber-400 font-semibold">
+                ملاحظة: الطريقة المجانية تدعم إرسال رابط إعادة التعيين عبر Firebase Auth للحسابات المسجّلة ببريد حقيقي، بينما تعيين كلمة مرور مباشرة لحسابات{' '}
+                <span dir="ltr" className="font-mono">@student.itqan.app</span> يتطلب ترقية مشروع Firebase.
+              </p>
+            )}
           </div>
         </div>
 
@@ -558,9 +590,33 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
                               {m.reasons.join(' · ')}
                               {m.student.contactEmail ? ` · ${m.student.contactEmail}` : ''}
                             </p>
+                            {isRootAdmin && !isRealLoginEmail(m.student.email) && (
+                              <p className="text-[10.5px] text-amber-700 dark:text-amber-300 font-semibold leading-snug">
+                                إيميل الدخول في Firebase هو{' '}
+                                <span dir="ltr" className="font-mono">
+                                  {m.student.email || `${m.student.username}@student.itqan.app`}
+                                </span>{' '}
+                                (داخلي) — البريد الظاهر للتواصل فقط، لذلك لا يعمل عليه رابط إعادة تعيين كلمة المرور المجاني.
+                              </p>
+                            )}
                           </div>
 
                           <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            {isRootAdmin && isRealLoginEmail(m.student.email) && (
+                              <button
+                                type="button"
+                                disabled={sendingResetFor === copyId}
+                                onClick={() => void handleSendPasswordResetLink(req, m.student)}
+                                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold disabled:opacity-50"
+                              >
+                                {sendingResetFor === copyId ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <Mail className="w-3.5 h-3.5" />
+                                )}
+                                <span>إرسال رابط كلمة سر</span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => handlePrefillComposer(req, m.student)}

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useNavigate } from 'react-router-dom';
+import { sendPasswordResetEmail } from 'firebase/auth';
 import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { useAuth } from '../contexts/AuthContext';
 import {
@@ -28,6 +29,7 @@ import {
   syncBackgroundNotificationConfig,
 } from '../lib/capacitorBridge';
 import { activeFirebaseConfig, auth, db } from '../lib/firebase';
+import { isRealStudentEmail } from '../lib/firebase-email';
 import { getApiBaseUrl } from '../lib/api';
 import { AvailableAppUpdate, checkLatestAndroidUpdate } from '../lib/appUpdates';
 import { AppNotification, EducationalLesson, Quiz, Submission } from '../types';
@@ -51,13 +53,13 @@ import {
   Award,
   Zap,
   CheckCircle2,
+  Mail,
   X,
 } from 'lucide-react';
 import { StudentAiHelper } from './StudentAiHelper';
 import { LessonVideoPlayer } from './LessonVideoPlayer';
 import { ExternalVideoPlayer } from './ExternalVideoPlayer';
 import { getExternalVideoLabel } from '../lib/videoEmbed';
-import StudentPasswordResetModal from './StudentPasswordResetModal';
 
 const SEEN_NOTIFS_KEY = 'itqan_seen_notifications';
 
@@ -88,9 +90,13 @@ export function StudentPortal() {
   const [activeTab, setActiveTab] = useState<StudentTab>('home');
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [error, setError] = useState('');
+  const [showResetBox, setShowResetBox] = useState(false);
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetSuccess, setResetSuccess] = useState('');
+  const [resetError, setResetError] = useState('');
   const [loadingQuizzes, setLoadingQuizzes] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [showPasswordReset, setShowPasswordReset] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const navigate = useNavigate();
 
@@ -348,6 +354,44 @@ export function StudentPortal() {
     }
   }
 
+  async function handleStudentPasswordReset(e: React.FormEvent) {
+    e.preventDefault();
+    setResetSuccess('');
+    setResetError('');
+    const targetEmail = resetEmail.trim().toLowerCase();
+    if (!targetEmail || !targetEmail.includes('@')) {
+      setResetError('أدخل بريدك الإلكتروني الحقيقي المسجّل بالحساب (مثل name@gmail.com).');
+      return;
+    }
+    if (!isRealStudentEmail(targetEmail)) {
+      setResetError(
+        'هذا بريد دخول داخلي ولا يستقبل رسائل. استخدم «المساعد الذكي» بالأسفل لإرسال طلب استعادة للمعلم.'
+      );
+      return;
+    }
+    setResetBusy(true);
+    try {
+      auth.languageCode = 'ar';
+      await sendPasswordResetEmail(auth, targetEmail);
+      setResetSuccess(
+        'إذا كان هذا البريد مسجلاً لدينا، فقد تم إرسال رابط مجاني لإعادة تعيين كلمة المرور إليه. راجع صندوق الوارد أو الرسائل غير المرغوب فيها (Spam).'
+      );
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/too-many-requests') {
+        setResetError('تم إرسال طلبات كثيرة مؤقتاً. انتظر قليلاً ثم حاول مجدداً.');
+      } else if (code === 'auth/invalid-email') {
+        setResetError('صيغة البريد الإلكتروني غير صحيحة.');
+      } else {
+        setResetSuccess(
+          'إذا كان هذا البريد مسجلاً لدينا، فقد تم إرسال رابط مجاني لإعادة تعيين كلمة المرور إليه. راجع صندوق الوارد أو الرسائل غير المرغوب فيها (Spam).'
+        );
+      }
+    } finally {
+      setResetBusy(false);
+    }
+  }
+
   async function startQuizById(targetQuizId: string) {
     setError('');
     if (!studentProfile) return;
@@ -488,7 +532,7 @@ export function StudentPortal() {
               أهلاً بعودتك!
             </h1>
             <p className="text-sm text-[#6B6A66] dark:text-[#A1A1AA] leading-relaxed">
-              سجّل دخولك باسم المستخدم وكلمة المرور للوصول لاختباراتك ودروس الشرح.
+              سجّل دخولك ببريدك الإلكتروني (أو اسم المستخدم للحسابات القديمة) وكلمة المرور للوصول لاختباراتك ودروس الشرح.
             </p>
           </div>
 
@@ -519,7 +563,7 @@ export function StudentPortal() {
             <div className="space-y-1.5">
               <label className="flex items-center gap-2 text-xs font-extrabold text-[#18181B] dark:text-zinc-200 px-1">
                 <User className="w-4 h-4 text-[#E85D3F]" />
-                اسم المستخدم أو البريد الإلكتروني
+                البريد الإلكتروني أو اسم المستخدم
               </label>
               <input
                 required
@@ -527,25 +571,16 @@ export function StudentPortal() {
                 autoComplete="username"
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
-                placeholder="مثال: ahmed_101 أو student@itqan.app"
+                placeholder="مثال: student@gmail.com أو ahmed_101"
                 className="w-full px-4 py-3.5 rounded-2xl bg-[#F5F4F0] dark:bg-[#22262E] border border-transparent focus:border-[#E85D3F] text-[#18181B] dark:text-white placeholder:text-[#8E8D88] text-sm font-semibold outline-none transition-colors"
               />
             </div>
 
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2 px-1">
-                <label className="flex items-center gap-2 text-xs font-extrabold text-[#18181B] dark:text-zinc-200">
-                  <Key className="w-4 h-4 text-[#E85D3F]" />
-                  كلمة المرور
-                </label>
-                <button
-                  type="button"
-                  onClick={() => setShowPasswordReset(true)}
-                  className="text-xs font-extrabold text-[#E85D3F] hover:text-[#d94e30] dark:hover:text-[#FF7A5C] transition-colors"
-                >
-                  نسيت كلمة السر؟
-                </button>
-              </div>
+              <label className="flex items-center gap-2 text-xs font-extrabold text-[#18181B] dark:text-zinc-200 px-1">
+                <Key className="w-4 h-4 text-[#E85D3F]" />
+                كلمة المرور
+              </label>
               <input
                 required
                 type="password"
@@ -566,21 +601,67 @@ export function StudentPortal() {
             </button>
           </form>
 
+          <div className="space-y-3">
+            <button
+              type="button"
+              onClick={() => {
+                setShowResetBox((prev) => !prev);
+                setResetError('');
+                setResetSuccess('');
+                if (!resetEmail && identifier.includes('@')) {
+                  setResetEmail(identifier.trim());
+                }
+              }}
+              className="w-full flex items-center justify-center gap-2 text-xs font-bold text-[#D44C2F] dark:text-[#FF8A6E] hover:underline py-1"
+            >
+              <Mail className="w-3.5 h-3.5" />
+              <span>{showResetBox ? 'إخفاء استعادة كلمة المرور' : 'نسيت كلمة المرور؟ أرسل رابطاً مجانياً لبريدك'}</span>
+            </button>
+
+            {showResetBox && (
+              <form
+                onSubmit={handleStudentPasswordReset}
+                className="rounded-2xl bg-[#F5F4F0] dark:bg-[#22262E] p-4 space-y-3"
+              >
+                <p className="text-[11px] text-[#52525B] dark:text-[#D4D4D8] leading-relaxed">
+                  أدخل بريدك الإلكتروني الحقيقي المسجّل بالحساب ليصلك رابط تغيير كلمة المرور مجاناً من Firebase.
+                </p>
+                {resetSuccess && (
+                  <div className="bg-emerald-500/10 border border-emerald-500/25 text-emerald-700 dark:text-emerald-300 p-3 rounded-xl text-[11px] font-bold leading-relaxed">
+                    {resetSuccess}
+                  </div>
+                )}
+                {resetError && (
+                  <div className="bg-red-500/10 border border-red-500/25 text-red-600 dark:text-red-400 p-3 rounded-xl text-[11px] font-bold leading-relaxed">
+                    {resetError}
+                  </div>
+                )}
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    required
+                    type="email"
+                    dir="ltr"
+                    value={resetEmail}
+                    onChange={(e) => setResetEmail(e.target.value)}
+                    placeholder="student@gmail.com"
+                    className="flex-1 px-3.5 py-2.5 rounded-xl bg-white dark:bg-[#181B21] border border-black/[0.08] dark:border-white/[0.1] text-[#18181B] dark:text-white text-xs font-mono outline-none focus:border-[#E85D3F]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={resetBusy}
+                    className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-50 shrink-0"
+                  >
+                    {resetBusy ? 'جاري الإرسال...' : 'إرسال الرابط'}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+
           <div className="pt-3 border-t border-black/[0.06] dark:border-white/[0.08]">
             <StudentAiHelper currentError={error} enteredIdentifier={identifier} />
           </div>
         </div>
-
-        <StudentPasswordResetModal
-          open={showPasswordReset}
-          initialIdentifier={identifier}
-          onClose={() => setShowPasswordReset(false)}
-          onPasswordResetSuccess={(resetId) => {
-            if (resetId) setIdentifier(resetId);
-            setPassword('');
-            setError('');
-          }}
-        />
       </div>
     );
   }

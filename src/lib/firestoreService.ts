@@ -18,13 +18,12 @@ import {
   db,
   handleFirestoreError,
   OperationType,
-  createSecondaryAuthAccount,
-  buildStudentLoginEmail,
+  createSecondaryAuthAccountWithRollback,
 } from './firebase';
+import { isRealStudentEmail, resolveStudentLoginEmail } from './firebase-email';
 import { IS_BETA, colName } from './channel';
 import { sanitizeSceneSvg } from './sceneSvg';
 import { parseExternalVideoUrl } from './videoEmbed';
-import { isValidOptionalPhone, normalizePhoneNumber } from './studentContact';
 import {
   AccountRecoveryRequest,
   AppNotification,
@@ -74,7 +73,6 @@ export async function fetchStudentsForTeacher(teacherId: string, isAdmin = false
         username: data.username,
         email: data.email,
         contactEmail: data.contactEmail,
-        phone: data.phone || undefined,
         subjectTag: data.subjectTag || undefined,
         teacherId: data.teacherId,
         createdAt: toIso(data.createdAt),
@@ -92,20 +90,21 @@ export async function createStudentAccount(params: {
   code: string;
   username: string;
   contactEmail?: string;
-  phone?: string;
   subjectTag?: string;
   password: string;
 }): Promise<StudentAccount> {
-  const loginEmail = buildStudentLoginEmail(params.username);
   const cleanCode = params.code.trim();
   const cleanUsername = params.username.trim().toLowerCase();
-  const cleanPhone = normalizePhoneNumber(params.phone || '');
+  const cleanContactEmail = (params.contactEmail || '').trim().toLowerCase().slice(0, 200);
 
-  if (cleanPhone && !isValidOptionalPhone(cleanPhone)) {
-    throw new Error('رقم الهاتف غير صحيح. أدخل من 8 إلى 15 رقماً (يمكن إضافة رمز الدولة +).');
+  if (cleanContactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanContactEmail)) {
+    throw new Error('يرجى إدخال بريد إلكتروني صحيح أو تركه فارغاً.');
   }
 
-  // Check duplicate username or code in teacher's roster
+  const loginEmail = resolveStudentLoginEmail(cleanUsername, cleanContactEmail);
+  const storedContactEmail = cleanContactEmail || (isRealStudentEmail(loginEmail) ? loginEmail : '');
+
+  // Check duplicate username, code, or login email in teacher's roster
   const existingStudents = await fetchStudentsForTeacher(params.teacherId, false);
   if (existingStudents.some((s) => s.username.toLowerCase() === cleanUsername)) {
     throw new Error('اسم المستخدم مسجل مسبقاً لطالب آخر');
@@ -113,47 +112,46 @@ export async function createStudentAccount(params: {
   if (existingStudents.some((s) => s.code.toLowerCase() === cleanCode.toLowerCase())) {
     throw new Error('كود الطالب مسجل مسبقاً لطالب آخر');
   }
-
-  const uid = await createSecondaryAuthAccount(loginEmail, params.password);
-  const path = `${colName('students')}/${uid}`;
-  const docPayload: Record<string, unknown> = {
-    uid,
-    name: params.name.trim(),
-    code: cleanCode,
-    username: cleanUsername,
-    email: loginEmail,
-    teacherId: params.teacherId,
-    createdAt: serverTimestamp(),
-  };
-  const cleanContactEmail = params.contactEmail ? params.contactEmail.trim().toLowerCase().slice(0, 200) : '';
-  if (cleanContactEmail) {
-    docPayload.contactEmail = cleanContactEmail;
-  }
-  if (cleanPhone) {
-    docPayload.phone = cleanPhone;
-  }
-  if (params.subjectTag && params.subjectTag.trim()) {
-    docPayload.subjectTag = params.subjectTag.trim().slice(0, 100);
+  if (existingStudents.some((s) => s.email.toLowerCase() === loginEmail)) {
+    throw new Error('البريد الإلكتروني مسجل مسبقاً لطالب آخر');
   }
 
-  try {
-    await setDoc(doc(db, colName('students'), uid), docPayload);
-    return {
-      id: uid,
+  return createSecondaryAuthAccountWithRollback(loginEmail, params.password, async (uid) => {
+    const path = `${colName('students')}/${uid}`;
+    const docPayload: Record<string, unknown> = {
       uid,
       name: params.name.trim(),
       code: cleanCode,
       username: cleanUsername,
       email: loginEmail,
-      contactEmail: cleanContactEmail || undefined,
-      phone: cleanPhone || undefined,
-      subjectTag: params.subjectTag?.trim() || undefined,
       teacherId: params.teacherId,
-      createdAt: new Date().toISOString(),
+      createdAt: serverTimestamp(),
     };
-  } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, path);
-  }
+    if (storedContactEmail) {
+      docPayload.contactEmail = storedContactEmail;
+    }
+    if (params.subjectTag && params.subjectTag.trim()) {
+      docPayload.subjectTag = params.subjectTag.trim().slice(0, 100);
+    }
+
+    try {
+      await setDoc(doc(db, colName('students'), uid), docPayload);
+      return {
+        id: uid,
+        uid,
+        name: params.name.trim(),
+        code: cleanCode,
+        username: cleanUsername,
+        email: loginEmail,
+        contactEmail: storedContactEmail || undefined,
+        subjectTag: params.subjectTag?.trim() || undefined,
+        teacherId: params.teacherId,
+        createdAt: new Date().toISOString(),
+      };
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, path);
+    }
+  });
 }
 
 export async function updateStudentAccount(params: {
@@ -164,7 +162,6 @@ export async function updateStudentAccount(params: {
   username: string;
   email: string;
   contactEmail?: string;
-  phone?: string;
   subjectTag?: string;
   existingRoster?: StudentAccount[];
 }): Promise<StudentAccount> {
@@ -172,8 +169,7 @@ export async function updateStudentAccount(params: {
   const cleanCode = params.code.trim();
   const cleanUsername = params.username.trim().toLowerCase();
   const cleanEmail = params.email.trim().toLowerCase();
-  const cleanContactEmail = (params.contactEmail || '').trim().toLowerCase().slice(0, 200);
-  const cleanPhone = normalizePhoneNumber(params.phone || '');
+  const cleanContactEmail = (params.contactEmail || '').trim().slice(0, 200);
   const cleanSubjectTag = (params.subjectTag || '').trim().slice(0, 100);
 
   if (cleanName.length < 2) {
@@ -194,9 +190,6 @@ export async function updateStudentAccount(params: {
   }
   if (cleanContactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanContactEmail)) {
     throw new Error('البريد الإلكتروني الشخصي غير صحيح.');
-  }
-  if (cleanPhone && !isValidOptionalPhone(cleanPhone)) {
-    throw new Error('رقم الهاتف غير صحيح. أدخل من 8 إلى 15 رقماً (يمكن إضافة رمز الدولة +).');
   }
 
   // Check duplicate username or code within the same teacher's roster
@@ -226,7 +219,6 @@ export async function updateStudentAccount(params: {
       username: cleanUsername,
       email: cleanEmail,
       contactEmail: cleanContactEmail,
-      phone: cleanPhone,
       subjectTag: cleanSubjectTag,
     });
     return {
@@ -237,7 +229,6 @@ export async function updateStudentAccount(params: {
       username: cleanUsername,
       email: cleanEmail,
       contactEmail: cleanContactEmail || undefined,
-      phone: cleanPhone || undefined,
       subjectTag: cleanSubjectTag || undefined,
       teacherId: params.teacherId,
     };

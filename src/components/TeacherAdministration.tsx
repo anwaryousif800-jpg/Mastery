@@ -1,5 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { sendPasswordResetEmail } from 'firebase/auth';
 import { useAuth, ROOT_ADMIN_EMAIL } from '../contexts/AuthContext';
+import { auth } from '../lib/firebase';
+import {
+  isRealStudentEmail as isRealStudentLoginEmail,
+  resolveStudentLoginEmail,
+} from '../lib/firebase-email';
 import {
   addTeacherInvite,
   createStudentAccount,
@@ -48,6 +54,7 @@ import {
   RotateCcw,
   Database,
   KeyRound,
+  Mail,
 } from 'lucide-react';
 
 export function TeacherAdministration() {
@@ -178,18 +185,20 @@ function StudentManagement() {
     username: '',
     email: '',
     contactEmail: '',
-    phone: '',
     subjectTag: '',
   });
   const [editError, setEditError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [formError, setFormError] = useState('');
+  const addModalBodyRef = useRef<HTMLDivElement | null>(null);
+  const editModalBodyRef = useRef<HTMLDivElement | null>(null);
+  const [resetError, setResetError] = useState('');
+  const [sendingResetId, setSendingResetId] = useState<string | null>(null);
   const [newStudent, setNewStudent] = useState({
     name: '',
     code: '',
     username: '',
     contactEmail: '',
-    phone: '',
     subjectTag: '',
     password: '',
   });
@@ -223,6 +232,24 @@ function StudentManagement() {
     }
   }
 
+  async function handleSendStudentPasswordReset(student: StudentAccount) {
+    if (!isRootAdmin || !isRealStudentLoginEmail(student.email)) return;
+    setSendingResetId(student.id);
+    setSuccessMsg('');
+    setResetError('');
+    try {
+      auth.languageCode = 'ar';
+      await sendPasswordResetEmail(auth, student.email.trim().toLowerCase());
+      setSuccessMsg(
+        `تم إرسال رابط إعادة تعيين كلمة المرور مجاناً إلى بريد الطالب "${student.name}" (${student.email}).`
+      );
+    } catch {
+      setResetError(`تعذر إرسال رابط إعادة التعيين للطالب "${student.name}" حالياً. حاول مرة أخرى.`);
+    } finally {
+      setSendingResetId(null);
+    }
+  }
+
   function openEditStudent(student: StudentAccount) {
     setEditError('');
     setSuccessMsg('');
@@ -233,7 +260,6 @@ function StudentManagement() {
       username: student.username || '',
       email: student.email || '',
       contactEmail: student.contactEmail || '',
-      phone: student.phone || '',
       subjectTag: student.subjectTag || '',
     });
   }
@@ -253,7 +279,6 @@ function StudentManagement() {
         username: editForm.username,
         email: editForm.email,
         contactEmail: editForm.contactEmail,
-        phone: editForm.phone,
         subjectTag: editForm.subjectTag,
         existingRoster: students,
       });
@@ -264,6 +289,7 @@ function StudentManagement() {
       setSuccessMsg(`تم تحديث بيانات الطالب "${updated.name}" بنجاح.`);
     } catch (err: unknown) {
       setEditError(err instanceof Error ? err.message : 'تعذر تحديث بيانات الطالب.');
+      editModalBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
     } finally {
       setSaving(false);
     }
@@ -275,36 +301,62 @@ function StudentManagement() {
     setFormError('');
     setSuccessMsg('');
 
+    const scrollAddErrorToTop = () => {
+      window.requestAnimationFrame(() => {
+        addModalBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+    };
+
     if (newStudent.password.length < 6) {
       setFormError('كلمة المرور يجب أن تتكون من 6 أحرف على الأقل.');
+      scrollAddErrorToTop();
       return;
     }
     if (!/^[a-zA-Z0-9_-]+$/.test(newStudent.code.trim())) {
       setFormError('كود الطالب يجب أن يحتوي على أحرف إنجليزية أو أرقام أو شرطة فقط.');
+      scrollAddErrorToTop();
       return;
     }
 
+    const attemptedEmail = resolveStudentLoginEmail(newStudent.username, newStudent.contactEmail);
+
     setSaving(true);
     try {
-      await createStudentAccount({
+      const created = await createStudentAccount({
         teacherId: teacherProfile.uid,
         name: newStudent.name,
         code: newStudent.code,
         username: newStudent.username,
         contactEmail: newStudent.contactEmail,
-        phone: newStudent.phone,
         subjectTag: newStudent.subjectTag,
         password: newStudent.password,
       });
       setShowAddModal(false);
-      setNewStudent({ name: '', code: '', username: '', contactEmail: '', phone: '', subjectTag: '', password: '' });
-      setSuccessMsg('تم إنشاء حساب الطالب بنجاح.');
+      setNewStudent({ name: '', code: '', username: '', contactEmail: '', subjectTag: '', password: '' });
+      setSuccessMsg(
+        isRealStudentLoginEmail(created.email)
+          ? `تم إنشاء حساب الطالب بنجاح. بريد الدخول: ${created.email} (يدعم استعادة كلمة المرور المجانية بالبريد).`
+          : `تم إنشاء حساب الطالب بنجاح. بريد الدخول الداخلي: ${created.email} (اسم المستخدم: ${created.username}).`
+      );
       await loadStudents();
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
       const msg = (err as { message?: string })?.message || '';
       if (code === 'auth/email-already-in-use') {
-        setFormError('اسم المستخدم أو البريد الإلكتروني مستخدم بالفعل لحساب آخر.');
+        const matched = students.find(
+          (s) => s.email.trim().toLowerCase() === attemptedEmail.trim().toLowerCase()
+        );
+        if (matched) {
+          setFormError(
+            `البريد "${attemptedEmail}" مسجّل بالفعل للطالب "${matched.name}" (@${matched.username}) في هذه القائمة.`
+          );
+        } else {
+          setFormError(
+            `البريد "${attemptedEmail}" محجوز بالفعل في Firebase Authentication (غالباً من طالب حُذف سابقاً من القائمة فقط، أو مسجّل في النسخة الأساسية/التجريبية، أو بحساب Google). لإعادة استخدامه احذفه من Firebase Console > Authentication > Users، أو أدخل بريداً جديداً لم يُستخدم من قبل.`
+          );
+        }
+      } else if (code === 'auth/invalid-email') {
+        setFormError(`صيغة البريد الإلكتروني "${attemptedEmail}" غير صحيحة.`);
       } else if (code === 'auth/operation-not-allowed') {
         setFormError(
           'يرجى تفعيل مزود "Email/Password" في Firebase Console (Authentication > Sign-in method) أولاً.'
@@ -314,13 +366,20 @@ function StudentManagement() {
       } else {
         setFormError(msg || 'تعذر إنشاء حساب الطالب.');
       }
+      scrollAddErrorToTop();
     } finally {
       setSaving(false);
     }
   }
 
   async function handleDeleteStudent(id: string) {
-    if (!confirm('هل أنت متأكد من حذف ملف هذا الطالب؟')) return;
+    if (
+      !confirm(
+        'هل أنت متأكد من حذف ملف هذا الطالب؟\nملاحظة: الحذف يزيل الطالب من المنصة فقط؛ إذا أردت إعادة استخدام نفس البريد الإلكتروني لاحقاً فاحذفه أيضاً من Firebase Authentication.'
+      )
+    ) {
+      return;
+    }
     await deleteStudentAccount(id);
     await loadStudents();
   }
@@ -332,8 +391,7 @@ function StudentManagement() {
       s.username.toLowerCase().includes(qLower) ||
       s.code.toLowerCase().includes(qLower) ||
       s.email.toLowerCase().includes(qLower) ||
-      (s.contactEmail || '').toLowerCase().includes(qLower) ||
-      (s.phone || '').toLowerCase().includes(qLower)
+      (s.contactEmail || '').toLowerCase().includes(qLower)
   );
 
   return (
@@ -378,6 +436,22 @@ function StudentManagement() {
         </div>
       )}
 
+      {resetError && (
+        <div className="bg-red-500/10 border border-red-500/25 text-red-600 dark:text-red-400 px-4 py-3 rounded-2xl flex items-center justify-between gap-3 text-xs font-bold">
+          <span className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            {resetError}
+          </span>
+          <button
+            type="button"
+            onClick={() => setResetError('')}
+            className="text-red-500/70 hover:text-red-500"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {loading ? (
         <div className="flex items-center justify-center py-16">
           <div className="w-8 h-8 border-4 border-[#E85D3F] border-t-transparent rounded-full animate-spin" />
@@ -415,22 +489,24 @@ function StudentManagement() {
                     )}
                     <span aria-hidden="true">·</span>
                     <span className="font-mono truncate">{student.email}</span>
-                    {student.contactEmail && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono text-amber-600 dark:text-amber-400 truncate">
-                          {student.contactEmail}
-                        </span>
-                      </>
-                    )}
-                    {student.phone && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400 truncate" dir="ltr">
-                          {student.phone}
-                        </span>
-                      </>
-                    )}
+                    {student.contactEmail &&
+                      student.contactEmail.trim().toLowerCase() !== student.email.trim().toLowerCase() && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono text-amber-600 dark:text-amber-400 truncate">
+                            {student.contactEmail}
+                          </span>
+                        </>
+                      )}
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
+                        isRealStudentLoginEmail(student.email)
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                      }`}
+                    >
+                      {isRealStudentLoginEmail(student.email) ? 'يدعم استعادة البريد' : 'دخول داخلي'}
+                    </span>
                     {canManageAll && teacherNames[student.teacherId] && student.teacherId !== teacherProfile?.uid && (
                       <>
                         <span aria-hidden="true">·</span>
@@ -443,6 +519,17 @@ function StudentManagement() {
                 </div>
               </div>
               <div className="flex items-center gap-1 shrink-0">
+                {isRootAdmin && isRealStudentLoginEmail(student.email) && (
+                  <button
+                    type="button"
+                    disabled={sendingResetId === student.id}
+                    onClick={() => void handleSendStudentPasswordReset(student)}
+                    className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-emerald-500 hover:text-emerald-600 hover:bg-emerald-500/10 transition-colors shrink-0 disabled:opacity-50"
+                    title="إرسال رابط تغيير كلمة المرور مجاناً (صلاحية الأدمن الكبير)"
+                  >
+                    <Mail className="w-4 h-4" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => openEditStudent(student)}
@@ -466,296 +553,325 @@ function StudentManagement() {
       )}
 
       {editingStudent && (
-        <div className="fixed inset-0 bg-black/65 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="glass-panel w-full max-w-md rounded-3xl p-6 sm:p-8 space-y-5 bg-white/95 dark:bg-[#15181F]/90 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xl font-extrabold flex items-center gap-2.5 text-slate-900 dark:text-white">
-                <Pencil className="text-[#E85D3F] w-5 h-5" />
-                تعديل بيانات الطالب
+        <div className="fixed inset-0 bg-black/65 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-4">
+          <div className="glass-panel w-full max-w-md max-h-[86dvh] flex flex-col overflow-hidden rounded-3xl bg-white/98 dark:bg-[#15181F]/98 shadow-2xl">
+            <div className="shrink-0 px-5 py-4 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-3">
+              <h2 className="text-lg sm:text-xl font-extrabold flex items-center gap-2 text-slate-900 dark:text-white min-w-0 truncate">
+                <Pencil className="text-[#E85D3F] w-5 h-5 shrink-0" />
+                <span className="truncate">تعديل بيانات الطالب</span>
               </h2>
               <button
                 type="button"
                 onClick={() => setEditingStudent(null)}
-                className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                aria-label="إغلاق"
+                className="w-9 h-9 rounded-xl flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-black/[0.04] dark:hover:bg-white/[0.06] shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {editError && (
-              <div className="bg-red-500/10 border border-red-500/25 text-red-600 dark:text-red-400 p-3.5 rounded-xl flex items-start gap-2.5 text-xs font-semibold">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{editError}</span>
-              </div>
-            )}
+            <div
+              ref={editModalBodyRef}
+              className="flex-1 overflow-y-auto overscroll-contain px-5 py-4"
+            >
+              {editError && (
+                <div className="mb-4 bg-red-500/10 border border-red-500/25 text-red-600 dark:text-red-400 p-3.5 rounded-2xl flex items-start gap-2.5 text-xs font-semibold leading-relaxed text-right">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span className="break-words">{editError}</span>
+                </div>
+              )}
 
-            <form onSubmit={handleSaveEditStudent} className="space-y-4">
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-600 dark:text-slate-300">
-                  الاسم الكامل للطالب
-                </label>
-                <input
-                  autoFocus
-                  required
-                  minLength={2}
-                  maxLength={120}
-                  type="text"
-                  className="glass-input px-4 py-3 rounded-xl text-sm"
-                  value={editForm.name}
-                  onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
+              <form id="edit-student-form" onSubmit={handleSaveEditStudent} className="space-y-3.5">
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-600 dark:text-slate-300">
-                    كود الطالب
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
+                    الاسم الكامل للطالب
                   </label>
                   <input
+                    autoFocus
                     required
                     minLength={2}
-                    maxLength={64}
+                    maxLength={120}
                     type="text"
-                    className="glass-input px-4 py-3 rounded-xl text-sm font-mono"
-                    value={editForm.code}
-                    onChange={(e) => setEditForm({ ...editForm, code: e.target.value })}
+                    className="glass-input w-full min-w-0 px-3.5 py-2.5 rounded-xl text-sm"
+                    value={editForm.name}
+                    onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
                   />
                 </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-600 dark:text-slate-300">
-                    اسم المستخدم
-                  </label>
-                  <input
-                    required
-                    minLength={2}
-                    maxLength={100}
-                    type="text"
-                    className="glass-input px-4 py-3 rounded-xl text-sm font-mono"
-                    value={editForm.username}
-                    onChange={(e) => setEditForm({ ...editForm, username: e.target.value })}
-                  />
-                </div>
-              </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5 min-w-0">
+                    <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
+                      كود الطالب
+                    </label>
+                    <input
+                      required
+                      minLength={2}
+                      maxLength={64}
+                      type="text"
+                      dir="ltr"
+                      className="glass-input w-full min-w-0 px-3.5 py-2.5 rounded-xl text-sm font-mono text-left"
+                      value={editForm.code}
+                      onChange={(e) => setEditForm({ ...editForm, code: e.target.value })}
+                    />
+                  </div>
+                  <div className="space-y-1.5 min-w-0">
+                    <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
+                      اسم المستخدم
+                    </label>
+                    <input
+                      required
+                      minLength={2}
+                      maxLength={100}
+                      type="text"
+                      dir="ltr"
+                      className="glass-input w-full min-w-0 px-3.5 py-2.5 rounded-xl text-sm font-mono text-left"
+                      value={editForm.username}
+                      onChange={(e) => setEditForm({ ...editForm, username: e.target.value })}
+                    />
+                  </div>
+                </div>
+
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-600 dark:text-slate-300">
-                    البريد الاختياري (يُرسل إليه رمز OTP)
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
+                    البريد الإلكتروني الشخصي / للتواصل (اختياري)
                   </label>
                   <input
                     type="email"
                     maxLength={200}
+                    dir="ltr"
                     placeholder="student@example.com"
-                    className="glass-input px-4 py-3 rounded-xl text-sm font-mono"
+                    className="glass-input w-full min-w-0 px-3.5 py-2.5 rounded-xl text-sm font-mono text-left"
                     value={editForm.contactEmail}
                     onChange={(e) => setEditForm({ ...editForm, contactEmail: e.target.value })}
                   />
                 </div>
+
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-600 dark:text-slate-300">
-                    رقم الهاتف (اختياري)
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
+                    البريد الإلكتروني المسجّل بالحساب
                   </label>
                   <input
-                    type="tel"
+                    required
+                    type="email"
+                    maxLength={200}
                     dir="ltr"
-                    maxLength={20}
-                    placeholder="+201012345678"
-                    className="glass-input px-4 py-3 rounded-xl text-sm font-mono text-right"
-                    value={editForm.phone}
-                    onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
+                    className="glass-input w-full min-w-0 px-3.5 py-2.5 rounded-xl text-sm font-mono text-left"
+                    value={editForm.email}
+                    onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
+                  />
+                  <p className="text-[11px] text-amber-600 dark:text-amber-400 leading-relaxed">
+                    ملاحظة: تعديل هذا البريد يحدّث سجل الطالب بالمنصة فقط؛ أما بريد تسجيل الدخول نفسه فيتغير من لوحة Firebase Authentication.
+                    {!isRealStudentLoginEmail(editingStudent.email) &&
+                      ' لتحويل هذا الحساب القديم لاستخدام رابط استعادة كلمة المرور المجاني، أعد إنشاء حساب الطالب مع إدخال بريده الحقيقي.'}
+                  </p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
+                    المادة / المجموعة (اختياري)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={100}
+                    placeholder="رياضيات / فيزياء..."
+                    className="glass-input w-full min-w-0 px-3.5 py-2.5 rounded-xl text-sm"
+                    value={editForm.subjectTag}
+                    onChange={(e) => setEditForm({ ...editForm, subjectTag: e.target.value })}
                   />
                 </div>
-              </div>
+              </form>
+            </div>
 
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-600 dark:text-slate-300">
-                  البريد الإلكتروني المسجّل بالحساب
-                </label>
-                <input
-                  required
-                  type="email"
-                  maxLength={200}
-                  className="glass-input px-4 py-3 rounded-xl text-sm font-mono"
-                  value={editForm.email}
-                  onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
-                />
-                <p className="text-[11px] text-amber-600 dark:text-amber-400 leading-relaxed">
-                  ملاحظة: تعديل هذا البريد يحدّث سجل الطالب بالمنصة فقط؛ أما بريد تسجيل الدخول نفسه فيتغير من لوحة Firebase Authentication.
-                </p>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-600 dark:text-slate-300">
-                  المادة / المجموعة (اختياري)
-                </label>
-                <input
-                  type="text"
-                  maxLength={100}
-                  placeholder="رياضيات / فيزياء..."
-                  className="glass-input px-4 py-3 rounded-xl text-sm"
-                  value={editForm.subjectTag}
-                  onChange={(e) => setEditForm({ ...editForm, subjectTag: e.target.value })}
-                />
-              </div>
-
-              <div className="flex gap-3 pt-2">
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="flex-1 bg-[#E85D3F] hover:bg-[#E85D3F] text-white px-5 py-3 rounded-xl font-bold text-sm transition-colors disabled:opacity-50"
-                >
-                  {saving ? 'جاري الحفظ...' : 'حفظ التعديلات'}
-                </button>
-                <button
-                  onClick={() => setEditingStudent(null)}
-                  type="button"
-                  className="px-5 py-3 rounded-xl glass-surface text-slate-600 dark:text-slate-300 font-bold text-sm"
-                >
-                  إلغاء
-                </button>
-              </div>
-            </form>
+            <div className="shrink-0 px-5 py-3.5 border-t border-black/[0.06] dark:border-white/[0.08] flex items-center gap-2.5 bg-white/95 dark:bg-[#15181F]/95">
+              <button
+                type="submit"
+                form="edit-student-form"
+                disabled={saving}
+                className="flex-1 min-h-[44px] bg-[#E85D3F] hover:bg-[#d94e30] text-white px-4 py-2.5 rounded-xl font-bold text-sm transition-colors disabled:opacity-50"
+              >
+                {saving ? 'جاري الحفظ...' : 'حفظ التعديلات'}
+              </button>
+              <button
+                onClick={() => setEditingStudent(null)}
+                type="button"
+                className="min-h-[44px] px-5 py-2.5 rounded-xl glass-surface text-slate-600 dark:text-slate-300 font-bold text-sm shrink-0"
+              >
+                إلغاء
+              </button>
+            </div>
           </div>
         </div>
       )}
 
       {showAddModal && (
-        <div className="fixed inset-0 bg-black/65 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="glass-panel w-full max-w-md rounded-3xl p-6 sm:p-8 space-y-6 bg-white/95 dark:bg-[#15181F]/90">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xl font-extrabold flex items-center gap-2.5 text-slate-900 dark:text-white">
-                <UserPlus className="text-[#E85D3F] w-5 h-5" />
-                إضافة حساب طالب جديد
+        <div className="fixed inset-0 bg-black/65 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-4">
+          <div className="glass-panel w-full max-w-md max-h-[86dvh] flex flex-col overflow-hidden rounded-3xl bg-white/98 dark:bg-[#15181F]/98 shadow-2xl">
+            <div className="shrink-0 px-5 py-4 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-3">
+              <h2 className="text-lg sm:text-xl font-extrabold flex items-center gap-2 text-slate-900 dark:text-white min-w-0 truncate">
+                <UserPlus className="text-[#E85D3F] w-5 h-5 shrink-0" />
+                <span className="truncate">إضافة حساب طالب جديد</span>
               </h2>
               <button
                 type="button"
                 onClick={() => setShowAddModal(false)}
-                className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                aria-label="إغلاق"
+                className="w-9 h-9 rounded-xl flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-black/[0.04] dark:hover:bg-white/[0.06] shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {formError && (
-              <div className="bg-red-500/10 border border-red-500/25 text-red-600 dark:text-red-400 p-3.5 rounded-xl flex items-start gap-2.5 text-xs font-semibold">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{formError}</span>
-              </div>
-            )}
+            <div
+              ref={addModalBodyRef}
+              className="flex-1 overflow-y-auto overscroll-contain px-5 py-4"
+            >
+              {formError && (
+                <div className="mb-4 bg-red-500/10 border border-red-500/25 text-red-600 dark:text-red-400 p-3.5 rounded-2xl flex items-start gap-2.5 text-xs font-semibold leading-relaxed text-right">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span className="break-words">{formError}</span>
+                </div>
+              )}
 
-            <form onSubmit={handleAddStudent} className="space-y-4">
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-600 dark:text-slate-300">الاسم الكامل للطالب</label>
-                <input
-                  autoFocus
-                  required
-                  type="text"
-                  placeholder="مثال: أحمد محمد علي"
-                  className="glass-input px-4 py-3 rounded-xl text-sm"
-                  value={newStudent.name}
-                  onChange={(e) => setNewStudent({ ...newStudent, name: e.target.value })}
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
+              <form id="add-student-form" onSubmit={handleAddStudent} className="space-y-3.5">
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-600 dark:text-slate-300">كود الطالب</label>
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
+                    الاسم الكامل للطالب
+                  </label>
                   <input
+                    autoFocus
                     required
                     type="text"
-                    placeholder="مثال: ST-101"
-                    className="glass-input px-4 py-3 rounded-xl text-sm font-mono"
-                    value={newStudent.code}
-                    onChange={(e) => setNewStudent({ ...newStudent, code: e.target.value })}
+                    placeholder="مثال: أحمد محمد علي"
+                    className="glass-input w-full min-w-0 px-3.5 py-2.5 rounded-xl text-sm"
+                    value={newStudent.name}
+                    onChange={(e) => setNewStudent({ ...newStudent, name: e.target.value })}
                   />
                 </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-600 dark:text-slate-300">اسم المستخدم (أو الإيميل)</label>
-                  <input
-                    required
-                    type="text"
-                    placeholder="ahmed_101"
-                    className="glass-input px-4 py-3 rounded-xl text-sm font-mono"
-                    value={newStudent.username}
-                    onChange={(e) => setNewStudent({ ...newStudent, username: e.target.value })}
-                  />
-                </div>
-              </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5 min-w-0">
+                    <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
+                      كود الطالب
+                    </label>
+                    <input
+                      required
+                      type="text"
+                      dir="ltr"
+                      placeholder="ST-101"
+                      className="glass-input w-full min-w-0 px-3.5 py-2.5 rounded-xl text-sm font-mono text-left"
+                      value={newStudent.code}
+                      onChange={(e) => setNewStudent({ ...newStudent, code: e.target.value })}
+                    />
+                  </div>
+                  <div className="space-y-1.5 min-w-0">
+                    <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
+                      اسم المستخدم
+                    </label>
+                    <input
+                      required
+                      type="text"
+                      dir="ltr"
+                      placeholder="ahmed_101"
+                      className="glass-input w-full min-w-0 px-3.5 py-2.5 rounded-xl text-sm font-mono text-left"
+                      value={newStudent.username}
+                      onChange={(e) => setNewStudent({ ...newStudent, username: e.target.value })}
+                    />
+                  </div>
+                </div>
+
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-600 dark:text-slate-300">
-                    البريد الاختياري (يُرسل إليه رمز OTP)
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
+                    البريد الإلكتروني الحقيقي (للدخول واستعادة كلمة المرور)
                   </label>
                   <input
                     type="email"
-                    placeholder="student@example.com"
-                    className="glass-input px-4 py-3 rounded-xl text-sm font-mono"
+                    dir="ltr"
+                    placeholder="student@gmail.com"
+                    className="glass-input w-full min-w-0 px-3.5 py-2.5 rounded-xl text-sm font-mono text-left"
                     value={newStudent.contactEmail}
                     onChange={(e) => setNewStudent({ ...newStudent, contactEmail: e.target.value })}
                   />
+                  {(() => {
+                    const previewEmail = resolveStudentLoginEmail(
+                      newStudent.username,
+                      newStudent.contactEmail
+                    );
+                    const previewIsReal = isRealStudentLoginEmail(previewEmail);
+                    if (!newStudent.username.trim() && !newStudent.contactEmail.trim()) {
+                      return (
+                        <p className="text-[11px] text-emerald-600 dark:text-emerald-400 leading-relaxed">
+                          أضف بريد الطالب الحقيقي ليعمل تسجيل الدخول ورابط «إرسال رابط كلمة سر» المجاني من Firebase.
+                        </p>
+                      );
+                    }
+                    return previewIsReal ? (
+                      <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold leading-relaxed break-words">
+                        بريد الدخول في Firebase:{' '}
+                        <span dir="ltr" className="font-mono inline-block">
+                          {previewEmail}
+                        </span>{' '}
+                        — يدعم استعادة كلمة المرور المجانية.
+                      </p>
+                    ) : (
+                      <p className="text-[11px] text-amber-600 dark:text-amber-400 font-semibold leading-relaxed break-words">
+                        بريد الدخول سيكون داخلياً (
+                        <span dir="ltr" className="font-mono inline-block">
+                          {previewEmail}
+                        </span>
+                        ) ولا يدعم رابط الاستعادة المجاني. أضف البريد الحقيقي أعلاه لتفعيله.
+                      </p>
+                    );
+                  })()}
                 </div>
+
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-600 dark:text-slate-300">
-                    رقم الهاتف (اختياري)
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
+                    المادة / المجموعة (اختياري)
                   </label>
                   <input
-                    type="tel"
-                    dir="ltr"
-                    maxLength={20}
-                    placeholder="+201012345678"
-                    className="glass-input px-4 py-3 rounded-xl text-sm font-mono text-right"
-                    value={newStudent.phone}
-                    onChange={(e) => setNewStudent({ ...newStudent, phone: e.target.value })}
+                    type="text"
+                    placeholder="رياضيات / فيزياء..."
+                    className="glass-input w-full min-w-0 px-3.5 py-2.5 rounded-xl text-sm"
+                    value={newStudent.subjectTag}
+                    onChange={(e) => setNewStudent({ ...newStudent, subjectTag: e.target.value })}
                   />
                 </div>
-              </div>
 
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-600 dark:text-slate-300">
-                  المادة / المجموعة (اختياري)
-                </label>
-                <input
-                  type="text"
-                  placeholder="رياضيات / فيزياء..."
-                  className="glass-input px-4 py-3 rounded-xl text-sm"
-                  value={newStudent.subjectTag}
-                  onChange={(e) => setNewStudent({ ...newStudent, subjectTag: e.target.value })}
-                />
-              </div>
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
+                    كلمة المرور (6 أحرف فأكثر)
+                  </label>
+                  <input
+                    required
+                    minLength={6}
+                    type="password"
+                    dir="ltr"
+                    placeholder="••••••"
+                    className="glass-input w-full min-w-0 px-3.5 py-2.5 rounded-xl text-sm text-left"
+                    value={newStudent.password}
+                    onChange={(e) => setNewStudent({ ...newStudent, password: e.target.value })}
+                  />
+                </div>
+              </form>
+            </div>
 
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-600 dark:text-slate-300">
-                  كلمة المرور (6 أحرف فأكثر)
-                </label>
-                <input
-                  required
-                  minLength={6}
-                  type="password"
-                  placeholder="••••••"
-                  className="glass-input px-4 py-3 rounded-xl text-sm"
-                  value={newStudent.password}
-                  onChange={(e) => setNewStudent({ ...newStudent, password: e.target.value })}
-                />
-              </div>
-
-              <div className="flex gap-3 pt-2">
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="flex-1 bg-[#E85D3F] hover:bg-[#E85D3F] text-white px-5 py-3 rounded-xl font-bold text-sm transition-colors disabled:opacity-50"
-                >
-                  {saving ? 'جاري الإنشاء...' : 'حفظ حساب الطالب'}
-                </button>
-                <button
-                  onClick={() => setShowAddModal(false)}
-                  type="button"
-                  className="px-5 py-3 rounded-xl glass-surface text-slate-600 dark:text-slate-300 font-bold text-sm"
-                >
-                  إلغاء
-                </button>
-              </div>
-            </form>
+            <div className="shrink-0 px-5 py-3.5 border-t border-black/[0.06] dark:border-white/[0.08] flex items-center gap-2.5 bg-white/95 dark:bg-[#15181F]/95">
+              <button
+                type="submit"
+                form="add-student-form"
+                disabled={saving}
+                className="flex-1 min-h-[44px] bg-[#E85D3F] hover:bg-[#d94e30] text-white px-4 py-2.5 rounded-xl font-bold text-sm transition-colors disabled:opacity-50"
+              >
+                {saving ? 'جاري الإنشاء...' : 'حفظ حساب الطالب'}
+              </button>
+              <button
+                onClick={() => setShowAddModal(false)}
+                type="button"
+                className="min-h-[44px] px-5 py-2.5 rounded-xl glass-surface text-slate-600 dark:text-slate-300 font-bold text-sm shrink-0"
+              >
+                إلغاء
+              </button>
+            </div>
           </div>
         </div>
       )}

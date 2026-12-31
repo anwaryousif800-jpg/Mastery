@@ -128,12 +128,6 @@ function AppShell() {
     } else {
       root.classList.remove('dark');
     }
-    const barColor = isDark ? (IS_BETA ? '#1E1B4B' : '#0B0C0E') : '#F5F4F0';
-    root.style.backgroundColor = barColor;
-    const themeMeta = document.querySelector('meta[name="theme-color"]');
-    if (themeMeta) {
-      themeMeta.setAttribute('content', barColor);
-    }
     setChannelStorageItem('itqan_theme', isDark ? 'dark' : 'light');
     initCapacitorShell(isDark);
   }, [isDark]);
