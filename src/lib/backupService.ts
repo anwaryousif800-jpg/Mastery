@@ -492,11 +492,11 @@ export async function restoreBackupData(
     payload.data.students,
     (e) => doc(db, colName('students'), e.id),
     (e, d) => ({
-      ...pickAllowedKeys(d, ['name', 'code', 'username', 'email', 'contactEmail', 'phone', 'subjectTag', 'teacherId']),
+      ...pickAllowedKeys(d, ['name', 'code', 'username', 'email', 'contactEmail', 'subjectTag', 'teacherId']),
       uid: e.id,
       createdAt: serverTimestamp(),
     }),
-    (_e, d) => pickAllowedKeys(d, ['name', 'code', 'username', 'email', 'contactEmail', 'phone', 'subjectTag'])
+    (_e, d) => pickAllowedKeys(d, ['name', 'code', 'username', 'email', 'contactEmail', 'subjectTag'])
   );
 
   options.onProgress?.('معالجة بنك الأسئلة...', 45);
