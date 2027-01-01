@@ -337,7 +337,7 @@ function StudentManagement() {
       setNewStudent({ name: '', code: '', username: '', contactEmail: '', subjectTag: '', password: '' });
       setSuccessMsg(
         isRealStudentLoginEmail(created.email)
-          ? `تم إنشاء حساب الطالب بنجاح. بريد الدخول: ${created.email} (يدعم استعادة كلمة المرور المجانية بالبريد).`
+          ? `تم إنشاء حساب الطالب بنجاح. بريد الدخول: ${created.email} — يسجّل الطالب الدخول بهذا البريد كاملاً (وليس اسم المستخدم) ويدعم استعادة كلمة المرور المجانية.`
           : `تم إنشاء حساب الطالب بنجاح. بريد الدخول الداخلي: ${created.email} (اسم المستخدم: ${created.username}).`
       );
       await loadStudents();

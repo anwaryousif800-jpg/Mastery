@@ -343,7 +343,13 @@ export function StudentPortal() {
         code === 'auth/user-not-found' ||
         code === 'auth/invalid-email'
       ) {
-        setError('اسم المستخدم أو كلمة المرور غير صحيحة.');
+        if (!identifier.trim().includes('@')) {
+          setError(
+            'اسم المستخدم أو كلمة المرور غير صحيحة. إذا كان حسابك مربوطاً ببريد إلكتروني حقيقي (مثل Gmail) أو غيّرت كلمة المرور عبر رابط البريد، ادخل ببريدك الإلكتروني كاملاً وليس اسم المستخدم.'
+          );
+        } else {
+          setError('البريد الإلكتروني أو كلمة المرور غير صحيحة.');
+        }
       } else if (code === 'auth/operation-not-allowed') {
         setError('مزود تسجيل الدخول بالبريد وكلمة المرور غير مفعل بعد في إعدادات المصادقة.');
       } else {
@@ -532,7 +538,7 @@ export function StudentPortal() {
               أهلاً بعودتك!
             </h1>
             <p className="text-sm text-[#6B6A66] dark:text-[#A1A1AA] leading-relaxed">
-              سجّل دخولك ببريدك الإلكتروني (أو اسم المستخدم للحسابات القديمة) وكلمة المرور للوصول لاختباراتك ودروس الشرح.
+              إذا كان حسابك مربوطاً ببريد إلكتروني (مثل Gmail) سجّل الدخول <strong>بالبريد كاملاً</strong> وكلمة المرور. أما الحسابات القديمة فقط فتستخدم اسم المستخدم.
             </p>
           </div>
 
@@ -553,7 +559,7 @@ export function StudentPortal() {
           )}
 
           {error && (
-            <div className="bg-red-500/10 border border-red-500/25 text-red-600 dark:text-red-400 p-4 rounded-2xl flex items-start gap-3 text-sm font-semibold">
+            <div className="bg-red-500/10 border border-red-500/25 text-red-600 dark:text-red-400 p-4 rounded-2xl flex items-start gap-3 text-xs sm:text-sm font-semibold leading-relaxed">
               <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
               <span>{error}</span>
             </div>
@@ -568,12 +574,18 @@ export function StudentPortal() {
               <input
                 required
                 type="text"
+                dir="ltr"
                 autoComplete="username"
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
-                placeholder="مثال: student@gmail.com أو ahmed_101"
-                className="w-full px-4 py-3.5 rounded-2xl bg-[#F5F4F0] dark:bg-[#22262E] border border-transparent focus:border-[#E85D3F] text-[#18181B] dark:text-white placeholder:text-[#8E8D88] text-sm font-semibold outline-none transition-colors"
+                placeholder="student@gmail.com"
+                className="w-full px-4 py-3.5 rounded-2xl bg-[#F5F4F0] dark:bg-[#22262E] border border-transparent focus:border-[#E85D3F] text-[#18181B] dark:text-white placeholder:text-[#8E8D88] text-sm font-semibold font-mono text-left outline-none transition-colors"
               />
+              {identifier.trim().length > 0 && !identifier.includes('@') && (
+                <p className="text-[11px] text-amber-700 dark:text-amber-300 font-semibold px-1 leading-relaxed">
+                  لو حسابك مسجّل بـ Gmail أو غيّرت كلمة المرور من رسالة البريد، اكتب بريدك الإلكتروني كاملاً هنا بدلاً من «{identifier.trim()}».
+                </p>
+              )}
             </div>
 
             <div className="space-y-1.5">
@@ -584,11 +596,12 @@ export function StudentPortal() {
               <input
                 required
                 type="password"
+                dir="ltr"
                 autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="أدخل كلمة المرور"
-                className="w-full px-4 py-3.5 rounded-2xl bg-[#F5F4F0] dark:bg-[#22262E] border border-transparent focus:border-[#E85D3F] text-[#18181B] dark:text-white placeholder:text-[#8E8D88] text-sm font-semibold outline-none transition-colors"
+                className="w-full px-4 py-3.5 rounded-2xl bg-[#F5F4F0] dark:bg-[#22262E] border border-transparent focus:border-[#E85D3F] text-[#18181B] dark:text-white placeholder:text-[#8E8D88] text-sm font-semibold text-left outline-none transition-colors"
               />
             </div>
 

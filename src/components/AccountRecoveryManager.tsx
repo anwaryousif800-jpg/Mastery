@@ -107,10 +107,13 @@ function findMatchingStudents(
 }
 
 function buildStudentReplyMessage(req: AccountRecoveryRequest, st: StudentAccount): string {
+  const loginLine = isRealLoginEmail(st.email)
+    ? `• بريد تسجيل الدخول: ${st.email} (ادخل بهذا البريد كاملاً وليس اسم المستخدم)`
+    : `• اسم المستخدم (Username): ${st.username}`;
   return [
     `مرحباً ${st.name}،`,
     `بخصوص طلب استرجاع حسابك رقم ${req.requestCode} على منصة إتقان:`,
-    `• اسم المستخدم (Username): ${st.username}`,
+    loginLine,
     `• كود الطالب: ${st.code}`,
     `ملاحظة: كلمة المرور مشفّرة بالكامل ولا يمكن عرضها نصاً؛ لو لم تتذكرها تواصل معي لتعيين كلمة مرور جديدة لك.`,
   ].join('\n');
@@ -202,9 +205,9 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
       const replyText = [
         `مرحباً ${st.name}،`,
         `بخصوص طلب استرجاع حسابك رقم ${req.requestCode} على منصة إتقان:`,
-        `• اسم المستخدم (Username): ${st.username}`,
+        `• بريد تسجيل الدخول: ${st.email}`,
         `• كود الطالب: ${st.code}`,
-        `تم إرسال رابط مجاني لإعادة تعيين كلمة المرور إلى بريدك الإلكتروني (${st.email}). راجع صندوق الوارد أو الرسائل غير المرغوب فيها (Spam) لاختيار كلمة مرور جديدة، ثم سجّل الدخول.`,
+        `تم إرسال رابط مجاني لإعادة تعيين كلمة المرور إلى بريدك الإلكتروني (${st.email}). راجع صندوق الوارد أو الرسائل غير المرغوب فيها (Spam) لاختيار كلمة مرور جديدة، ثم سجّل الدخول باستخدام بريدك الإلكتروني كاملاً (${st.email}) وليس اسم المستخدم.`,
       ].join('\n');
       setDraftReplies((prev) => ({ ...prev, [req.id]: replyText }));
       setOpenComposerId(req.id);
