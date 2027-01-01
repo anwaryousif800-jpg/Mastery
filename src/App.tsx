@@ -133,6 +133,10 @@ function AppShell() {
     if (themeColorMeta) {
       themeColorMeta.setAttribute('content', isDark ? '#0B0C0E' : '#F5F4F0');
     }
+    const iosStatusMeta = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
+    if (iosStatusMeta) {
+      iosStatusMeta.setAttribute('content', isDark ? 'black-translucent' : 'default');
+    }
     initCapacitorShell(isDark);
   }, [isDark]);
 
