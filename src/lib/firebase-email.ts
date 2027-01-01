@@ -21,3 +21,13 @@ export function resolveStudentLoginEmail(username: string, contactEmail?: string
   return buildStudentLoginEmail(cleanUsername);
 }
 
+export function deriveUsernameFromEmail(email: string): string {
+  const localPart = (email || '').split('@')[0] || '';
+  const cleaned = localPart
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]/g, '')
+    .slice(0, 100);
+  return cleaned.length >= 2 ? cleaned : 'student';
+}
+

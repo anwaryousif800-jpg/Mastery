@@ -108,14 +108,14 @@ function findMatchingStudents(
 
 function buildStudentReplyMessage(req: AccountRecoveryRequest, st: StudentAccount): string {
   const loginLine = isRealLoginEmail(st.email)
-    ? `• بريد تسجيل الدخول: ${st.email} (ادخل بهذا البريد كاملاً وليس اسم المستخدم)`
-    : `• اسم المستخدم (Username): ${st.username}`;
+    ? `• بريد تسجيل الدخول: ${st.email}`
+    : `• بريد الدخول الداخلي (حساب قديم): ${st.username}`;
   return [
     `مرحباً ${st.name}،`,
     `بخصوص طلب استرجاع حسابك رقم ${req.requestCode} على منصة إتقان:`,
     loginLine,
     `• كود الطالب: ${st.code}`,
-    `ملاحظة: كلمة المرور مشفّرة بالكامل ولا يمكن عرضها نصاً؛ لو لم تتذكرها تواصل معي لتعيين كلمة مرور جديدة لك.`,
+    `ملاحظة: كلمة المرور مشفّرة بالكامل ولا يمكن عرضها نصاً؛ لو لم تتذكرها تواصل معي أو استخدم خيار «نسيت كلمة المرور؟».`,
   ].join('\n');
 }
 
@@ -207,7 +207,7 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
         `بخصوص طلب استرجاع حسابك رقم ${req.requestCode} على منصة إتقان:`,
         `• بريد تسجيل الدخول: ${st.email}`,
         `• كود الطالب: ${st.code}`,
-        `تم إرسال رابط مجاني لإعادة تعيين كلمة المرور إلى بريدك الإلكتروني (${st.email}). راجع صندوق الوارد أو الرسائل غير المرغوب فيها (Spam) لاختيار كلمة مرور جديدة، ثم سجّل الدخول باستخدام بريدك الإلكتروني كاملاً (${st.email}) وليس اسم المستخدم.`,
+        `تم إرسال رابط مجاني لإعادة تعيين كلمة المرور إلى بريدك الإلكتروني (${st.email}). راجع صندوق الوارد أو الرسائل غير المرغوب فيها (Spam) لاختيار كلمة مرور جديدة، ثم سجّل الدخول بهذا البريد وكلمة المرور الجديدة.`,
       ].join('\n');
       setDraftReplies((prev) => ({ ...prev, [req.id]: replyText }));
       setOpenComposerId(req.id);
@@ -504,7 +504,7 @@ export function AccountRecoveryManager({ onPendingCountChange }: AccountRecovery
                         الرسالة التي ستظهر للطالب داخل شات المساعد مباشرة:
                       </label>
                       <p className="text-[11px] text-amber-700 dark:text-amber-300 font-semibold">
-                        تنبيه أمني: أرسل اسم المستخدم والكود أو تعليمات إعادة التعيين فقط — لا تكتب كلمات مرور قديمة أو ثابتة.
+                        تنبيه أمني: أرسل البريد الإلكتروني والكود أو تعليمات إعادة التعيين فقط — لا تكتب كلمات مرور قديمة أو ثابتة.
                       </p>
                     </div>
                     <textarea

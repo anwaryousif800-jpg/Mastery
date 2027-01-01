@@ -129,6 +129,10 @@ function AppShell() {
       root.classList.remove('dark');
     }
     setChannelStorageItem('itqan_theme', isDark ? 'dark' : 'light');
+    const themeColorMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeColorMeta) {
+      themeColorMeta.setAttribute('content', isDark ? '#0B0C0E' : '#F5F4F0');
+    }
     initCapacitorShell(isDark);
   }, [isDark]);
 
@@ -263,7 +267,7 @@ function AppShell() {
     >
       {!isExamView && (
         <header
-          className="sticky top-0 z-50 w-full backdrop-blur-xl border-b border-black/[0.06] dark:border-white/[0.08] bg-[#F5F4F0]/88 dark:bg-[#0B0C0E]/88"
+          className="sticky top-0 z-50 w-full border-b border-black/[0.06] dark:border-white/[0.08] bg-[#F5F4F0] dark:bg-[#0B0C0E]"
           style={{ paddingTop: 'env(safe-area-inset-top)' }}
         >
           <div className="max-w-7xl mx-auto px-4 sm:px-6 h-[68px] flex items-center justify-between gap-3 sm:gap-6 min-w-0">

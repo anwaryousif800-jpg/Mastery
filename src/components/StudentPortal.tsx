@@ -53,6 +53,8 @@ import {
   Award,
   Zap,
   CheckCircle2,
+  Eye,
+  EyeOff,
   Mail,
   X,
 } from 'lucide-react';
@@ -76,6 +78,7 @@ export function StudentPortal() {
   } = useAuth();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [quizzes, setQuizzes] = useState<Quiz[]>([]);
   const [lessons, setLessons] = useState<EducationalLesson[]>([]);
   const [mySubmissions, setMySubmissions] = useState<Submission[]>([]);
@@ -326,14 +329,15 @@ export function StudentPortal() {
   async function handleStudentSignIn(e: React.FormEvent) {
     e.preventDefault();
     setError('');
-    if (!identifier.trim() || !password) {
-      setError('يرجى إدخال اسم المستخدم (أو البريد الإلكتروني) وكلمة المرور.');
+    const cleanEmail = identifier.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@') || !password) {
+      setError('يرجى إدخال بريد إلكتروني صحيح وكلمة المرور.');
       return;
     }
 
     setSubmitting(true);
     try {
-      await signInStudentWithCredentials(identifier.trim(), password);
+      await signInStudentWithCredentials(cleanEmail, password);
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
       const msg = (err as { message?: string })?.message || '';
@@ -343,13 +347,13 @@ export function StudentPortal() {
         code === 'auth/user-not-found' ||
         code === 'auth/invalid-email'
       ) {
-        if (!identifier.trim().includes('@')) {
-          setError(
-            'اسم المستخدم أو كلمة المرور غير صحيحة. إذا كان حسابك مربوطاً ببريد إلكتروني حقيقي (مثل Gmail) أو غيّرت كلمة المرور عبر رابط البريد، ادخل ببريدك الإلكتروني كاملاً وليس اسم المستخدم.'
-          );
-        } else {
-          setError('البريد الإلكتروني أو كلمة المرور غير صحيحة.');
-        }
+        setError('البريد الإلكتروني أو كلمة المرور غير صحيحة.');
+      } else if (code === 'auth/too-many-requests') {
+        setError(
+          'تم حظر تسجيل الدخول مؤقتاً بسبب محاولات متكررة خاطئة. انتظر بضع دقائق ثم حاول مجدداً أو استخدم «نسيت كلمة المرور؟».'
+        );
+      } else if (code === 'auth/network-request-failed') {
+        setError('تعذر الاتصال بالإنترنت. تحقق من الشبكة وحاول مجدداً.');
       } else if (code === 'auth/operation-not-allowed') {
         setError('مزود تسجيل الدخول بالبريد وكلمة المرور غير مفعل بعد في إعدادات المصادقة.');
       } else {
@@ -538,7 +542,7 @@ export function StudentPortal() {
               أهلاً بعودتك!
             </h1>
             <p className="text-sm text-[#6B6A66] dark:text-[#A1A1AA] leading-relaxed">
-              إذا كان حسابك مربوطاً ببريد إلكتروني (مثل Gmail) سجّل الدخول <strong>بالبريد كاملاً</strong> وكلمة المرور. أما الحسابات القديمة فقط فتستخدم اسم المستخدم.
+              سجّل دخولك ببريدك الإلكتروني وكلمة المرور للوصول لاختباراتك ودروس الشرح.
             </p>
           </div>
 
@@ -568,24 +572,19 @@ export function StudentPortal() {
           <form onSubmit={handleStudentSignIn} className="space-y-4">
             <div className="space-y-1.5">
               <label className="flex items-center gap-2 text-xs font-extrabold text-[#18181B] dark:text-zinc-200 px-1">
-                <User className="w-4 h-4 text-[#E85D3F]" />
-                البريد الإلكتروني أو اسم المستخدم
+                <Mail className="w-4 h-4 text-[#E85D3F]" />
+                البريد الإلكتروني
               </label>
               <input
                 required
-                type="text"
+                type="email"
                 dir="ltr"
-                autoComplete="username"
+                autoComplete="email"
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
                 placeholder="student@gmail.com"
                 className="w-full px-4 py-3.5 rounded-2xl bg-[#F5F4F0] dark:bg-[#22262E] border border-transparent focus:border-[#E85D3F] text-[#18181B] dark:text-white placeholder:text-[#8E8D88] text-sm font-semibold font-mono text-left outline-none transition-colors"
               />
-              {identifier.trim().length > 0 && !identifier.includes('@') && (
-                <p className="text-[11px] text-amber-700 dark:text-amber-300 font-semibold px-1 leading-relaxed">
-                  لو حسابك مسجّل بـ Gmail أو غيّرت كلمة المرور من رسالة البريد، اكتب بريدك الإلكتروني كاملاً هنا بدلاً من «{identifier.trim()}».
-                </p>
-              )}
             </div>
 
             <div className="space-y-1.5">
@@ -593,16 +592,27 @@ export function StudentPortal() {
                 <Key className="w-4 h-4 text-[#E85D3F]" />
                 كلمة المرور
               </label>
-              <input
-                required
-                type="password"
-                dir="ltr"
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="أدخل كلمة المرور"
-                className="w-full px-4 py-3.5 rounded-2xl bg-[#F5F4F0] dark:bg-[#22262E] border border-transparent focus:border-[#E85D3F] text-[#18181B] dark:text-white placeholder:text-[#8E8D88] text-sm font-semibold text-left outline-none transition-colors"
-              />
+              <div className="relative">
+                <input
+                  required
+                  type={showPassword ? 'text' : 'password'}
+                  dir="ltr"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="أدخل كلمة المرور"
+                  className="w-full pl-4 pr-12 py-3.5 rounded-2xl bg-[#F5F4F0] dark:bg-[#22262E] border border-transparent focus:border-[#E85D3F] text-[#18181B] dark:text-white placeholder:text-[#8E8D88] text-sm font-semibold text-left outline-none transition-colors"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+                  title={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 w-9 h-9 rounded-xl flex items-center justify-center text-[#6B6A66] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
             </div>
 
             <button
@@ -1432,11 +1442,12 @@ export function StudentPortal() {
 
       <StudentAiHelper
         currentError={error}
-        enteredIdentifier={studentProfile.username}
+        enteredIdentifier={studentProfile.email}
         studentAccount={{
           name: studentProfile.name,
           code: studentProfile.code,
           username: studentProfile.username,
+          email: studentProfile.email,
           contactEmail: studentProfile.contactEmail,
           subjectTag: studentProfile.subjectTag,
         }}

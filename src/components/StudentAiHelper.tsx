@@ -28,6 +28,7 @@ export interface SignedInStudentContext {
   name: string;
   code: string;
   username: string;
+  email?: string;
   contactEmail?: string;
   subjectTag?: string;
 }
@@ -87,14 +88,14 @@ interface StudentAiHelperProps {
 
 const LOGIN_QUICK_PROMPTS = [
   'نسيت بيانات الدخول أو كود الطالب',
-  'يظهر لي أن اسم المستخدم أو كلمة المرور غير صحيحة',
+  'يظهر لي أن البريد الإلكتروني أو كلمة المرور غير صحيحة',
   'لا أجد الاختبار بعد تسجيل الدخول',
   'الاختبار خاص ولا يسمح لي بالدخول',
 ];
 
 const SIGNED_IN_QUICK_PROMPTS = [
   'ما هي بيانات الدخول الخاصة بحسابي؟',
-  'ما هو اسم المستخدم وكود الطالب الخاص بي؟',
+  'ما هو بريدي الإلكتروني وكود الطالب الخاص بي؟',
   'لا أجد الاختبار بعد تسجيل الدخول',
   'الاختبار خاص ولا يسمح لي بالدخول',
 ];
@@ -122,21 +123,20 @@ function formatOwnAccountReply(account: SignedInStudentContext): {
   text: string;
   copyText: string;
 } {
+  const displayEmail = (account.email || account.contactEmail || '').trim();
   const lines = [
     'تفضل، هذه بيانات حسابك المسجّلة حالياً على منصة إتقان:',
     `• الاسم: ${account.name}`,
-    `• اسم المستخدم (Username): ${account.username}`,
     `• كود الطالب: ${account.code}`,
   ];
   const copyLines = [
     `الاسم: ${account.name}`,
-    `اسم المستخدم: ${account.username}`,
     `كود الطالب: ${account.code}`,
   ];
 
-  if (account.contactEmail?.trim()) {
-    lines.push(`• البريد المسجّل: ${account.contactEmail.trim()}`);
-    copyLines.push(`البريد: ${account.contactEmail.trim()}`);
+  if (displayEmail) {
+    lines.push(`• البريد الإلكتروني للدخول: ${displayEmail}`);
+    copyLines.push(`البريد الإلكتروني: ${displayEmail}`);
   }
   if (account.subjectTag?.trim()) {
     lines.push(`• المادة / المجموعة: ${account.subjectTag.trim()}`);
@@ -157,9 +157,11 @@ export function StudentAiHelper({
   studentAccount,
   initiallyOpen = false,
 }: StudentAiHelperProps) {
-  const isSignedIn = Boolean(studentAccount?.username && studentAccount?.code);
+  const isSignedIn = Boolean(
+    studentAccount?.code && (studentAccount?.email || studentAccount?.contactEmail || studentAccount?.username)
+  );
   const welcomeMessage = isSignedIn
-    ? `مرحباً بك يا ${studentAccount!.name}! أنا المساعد الذكي لمنصة إتقان. يمكنك أن تسألني عن بيانات حسابك (اسم المستخدم وكود الطالب والبريد المسجّل) أو أي مشكلة في الاختبارات وسأرد عليك فوراً.`
+    ? `مرحباً بك يا ${studentAccount!.name}! أنا المساعد الذكي لمنصة إتقان. يمكنك أن تسألني عن بيانات حسابك (البريد الإلكتروني وكود الطالب) أو أي مشكلة في الاختبارات وسأرد عليك فوراً.`
     : 'مرحباً بك! أنا المساعد الذكي لمنصة إتقان. لو نسيت بيانات الدخول أو مش عارف تسجّل دخولك، اضغط «نسيت بيانات الدخول أو كود الطالب» وسأتحقق من هويتك وأرسل طلباً فورياً للإدارة لاسترجاع حسابك.';
 
   const [open, setOpen] = useState(initiallyOpen);
@@ -838,7 +840,7 @@ export function StudentAiHelper({
               </button>
               {showGuide && (
                 <div className="glass-surface rounded-xl p-3 text-slate-700 dark:text-slate-200 font-normal leading-relaxed space-y-1.5">
-                  <p>1. اكتب <strong>بريدك الإلكتروني المسجّل</strong> (للحسابات الجديدة) أو <strong>اسم المستخدم بالإنجليزية</strong> بدون مسافات (وليس اسمك بالعربية أو كود الطالب مثل ST-101).</p>
+                  <p>1. اكتب <strong>بريدك الإلكتروني المسجّل</strong> بالكامل بدون مسافات (وليس اسمك بالعربية أو كود الطالب مثل ST-101).</p>
                   <p>2. تأكد من تحويل لوحة المفاتيح للإنجليزية وإغلاق Caps Lock.</p>
                   <p>3. إذا ظهر «الاختبار خاص» أو «لا توجد اختبارات»، تواصل مع معلمك لإضافتك للاختبار أو التأكد من ربط حسابك.</p>
                   <p>4. إذا تم استبعادك أو نسيت كلمة المرور، اطلب من المعلم إعادة ضبطها أو منحك فرصة إضافية.</p>

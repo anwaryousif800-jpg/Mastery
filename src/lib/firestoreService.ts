@@ -20,7 +20,11 @@ import {
   OperationType,
   createSecondaryAuthAccountWithRollback,
 } from './firebase';
-import { isRealStudentEmail, resolveStudentLoginEmail } from './firebase-email';
+import {
+  deriveUsernameFromEmail,
+  isRealStudentEmail,
+  resolveStudentLoginEmail,
+} from './firebase-email';
 import { IS_BETA, colName } from './channel';
 import { sanitizeSceneSvg } from './sceneSvg';
 import { parseExternalVideoUrl } from './videoEmbed';
@@ -88,27 +92,26 @@ export async function createStudentAccount(params: {
   teacherId: string;
   name: string;
   code: string;
-  username: string;
+  username?: string;
+  email?: string;
   contactEmail?: string;
   subjectTag?: string;
   password: string;
 }): Promise<StudentAccount> {
   const cleanCode = params.code.trim();
-  const cleanUsername = params.username.trim().toLowerCase();
-  const cleanContactEmail = (params.contactEmail || '').trim().toLowerCase().slice(0, 200);
+  const rawEmail = (params.email || params.contactEmail || '').trim().toLowerCase().slice(0, 200);
 
-  if (cleanContactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanContactEmail)) {
-    throw new Error('يرجى إدخال بريد إلكتروني صحيح أو تركه فارغاً.');
+  if (!isRealStudentEmail(rawEmail)) {
+    throw new Error('يرجى إدخال بريد إلكتروني حقيقي وصحيح للطالب (مثل name@gmail.com).');
   }
 
-  const loginEmail = resolveStudentLoginEmail(cleanUsername, cleanContactEmail);
-  const storedContactEmail = cleanContactEmail || (isRealStudentEmail(loginEmail) ? loginEmail : '');
+  const loginEmail = resolveStudentLoginEmail('', rawEmail);
+  const storedContactEmail = rawEmail;
+  const rawUsername = (params.username || '').trim().toLowerCase();
+  const cleanUsername = rawUsername.length >= 2 ? rawUsername.slice(0, 100) : deriveUsernameFromEmail(loginEmail);
 
-  // Check duplicate username, code, or login email in teacher's roster
+  // Check duplicate code or login email in teacher's roster
   const existingStudents = await fetchStudentsForTeacher(params.teacherId, false);
-  if (existingStudents.some((s) => s.username.toLowerCase() === cleanUsername)) {
-    throw new Error('اسم المستخدم مسجل مسبقاً لطالب آخر');
-  }
   if (existingStudents.some((s) => s.code.toLowerCase() === cleanCode.toLowerCase())) {
     throw new Error('كود الطالب مسجل مسبقاً لطالب آخر');
   }
@@ -192,16 +195,16 @@ export async function updateStudentAccount(params: {
     throw new Error('البريد الإلكتروني الشخصي غير صحيح.');
   }
 
-  // Check duplicate username or code within the same teacher's roster
+  // Check duplicate login email or code within the same teacher's roster
   const roster =
     params.existingRoster?.filter((s) => s.teacherId === params.teacherId) ??
     (await fetchStudentsForTeacher(params.teacherId, false));
   if (
     roster.some(
-      (s) => s.id !== params.studentId && s.username.toLowerCase() === cleanUsername
+      (s) => s.id !== params.studentId && s.email.toLowerCase() === cleanEmail
     )
   ) {
-    throw new Error('اسم المستخدم مستخدم بالفعل لطالب آخر لدى نفس المعلم.');
+    throw new Error('البريد الإلكتروني مستخدم بالفعل لطالب آخر لدى نفس المعلم.');
   }
   if (
     roster.some(
