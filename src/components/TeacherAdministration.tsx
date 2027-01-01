@@ -188,6 +188,7 @@ function StudentManagement() {
     subjectTag: '',
   });
   const [editError, setEditError] = useState('');
+  const [allowSyncLoginEmail, setAllowSyncLoginEmail] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
   const [formError, setFormError] = useState('');
   const addModalBodyRef = useRef<HTMLDivElement | null>(null);
@@ -252,6 +253,7 @@ function StudentManagement() {
 
   function openEditStudent(student: StudentAccount) {
     setEditError('');
+    setAllowSyncLoginEmail(false);
     setSuccessMsg('');
     setEditingStudent(student);
     setEditForm({
@@ -647,22 +649,34 @@ function StudentManagement() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
-                    البريد الإلكتروني المسجّل بالحساب
-                  </label>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
+                      بريد الدخول في Firebase (للقراءة فقط)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setAllowSyncLoginEmail((prev) => !prev)}
+                      className="text-[11px] font-bold text-[#D44C2F] dark:text-[#FF8A6E] hover:underline shrink-0"
+                    >
+                      {allowSyncLoginEmail ? 'قفل الحقل' : 'مزامنة يدوية'}
+                    </button>
+                  </div>
                   <input
                     required
+                    readOnly={!allowSyncLoginEmail}
                     type="email"
                     maxLength={200}
                     dir="ltr"
-                    className="glass-input w-full min-w-0 px-3.5 py-2.5 rounded-xl text-sm font-mono text-left"
+                    className={`glass-input w-full min-w-0 px-3.5 py-2.5 rounded-xl text-sm font-mono text-left ${
+                      !allowSyncLoginEmail ? 'opacity-70 cursor-not-allowed' : ''
+                    }`}
                     value={editForm.email}
                     onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
                   />
                   <p className="text-[11px] text-amber-600 dark:text-amber-400 leading-relaxed">
-                    ملاحظة: تعديل هذا البريد يحدّث سجل الطالب بالمنصة فقط؛ أما بريد تسجيل الدخول نفسه فيتغير من لوحة Firebase Authentication.
+                    مهم جداً: تعديل هذا الحقل يحدّث سجل المنصة فقط ولا يغيّر بريد تسجيل الدخول في Firebase Authentication (لذلك لن يصلك رابط إعادة تعيين كلمة المرور إذا غيّرته هنا فقط).
                     {!isRealStudentLoginEmail(editingStudent.email) &&
-                      ' لتحويل هذا الحساب القديم لاستخدام رابط استعادة كلمة المرور المجاني، أعد إنشاء حساب الطالب مع إدخال بريده الحقيقي.'}
+                      ' لتحويل هذا الحساب لاستخدام رابط الاستعادة المجاني، احذفه (ومن Firebase Console أيضاً) وأعد إنشاءه ببريده الحقيقي.'}
                   </p>
                 </div>
 
