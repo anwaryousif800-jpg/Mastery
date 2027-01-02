@@ -14,13 +14,13 @@ const config: CapacitorConfig = {
   plugins: {
     SplashScreen: {
       launchShowDuration: 1500,
-      backgroundColor: isBeta ? '#1E1B4B' : '#0B0C0E',
+      backgroundColor: '#0B0C0E',
       showSpinner: false,
     },
     StatusBar: {
       overlaysWebView: false,
       style: 'DARK',
-      backgroundColor: isBeta ? '#1E1B4B' : '#0B0C0E',
+      backgroundColor: '#0B0C0E',
     },
     SocialLogin: {
       providers: {

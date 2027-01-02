@@ -2,10 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { sendPasswordResetEmail } from 'firebase/auth';
 import { useAuth, ROOT_ADMIN_EMAIL } from '../contexts/AuthContext';
 import { auth } from '../lib/firebase';
-import {
-  isRealStudentEmail as isRealStudentLoginEmail,
-  resolveStudentLoginEmail,
-} from '../lib/firebase-email';
+import { isRealStudentEmail as isRealStudentLoginEmail } from '../lib/firebase-email';
 import {
   addTeacherInvite,
   createStudentAccount,
@@ -55,6 +52,8 @@ import {
   Database,
   KeyRound,
   Mail,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 
 export function TeacherAdministration() {
@@ -195,10 +194,10 @@ function StudentManagement() {
   const editModalBodyRef = useRef<HTMLDivElement | null>(null);
   const [resetError, setResetError] = useState('');
   const [sendingResetId, setSendingResetId] = useState<string | null>(null);
+  const [showNewPassword, setShowNewPassword] = useState(false);
   const [newStudent, setNewStudent] = useState({
     name: '',
     code: '',
-    username: '',
     contactEmail: '',
     subjectTag: '',
     password: '',
@@ -278,7 +277,7 @@ function StudentManagement() {
         teacherId: editingStudent.teacherId,
         name: editForm.name,
         code: editForm.code,
-        username: editForm.username,
+        username: editingStudent.username,
         email: editForm.email,
         contactEmail: editForm.contactEmail,
         subjectTag: editForm.subjectTag,
@@ -320,7 +319,12 @@ function StudentManagement() {
       return;
     }
 
-    const attemptedEmail = resolveStudentLoginEmail(newStudent.username, newStudent.contactEmail);
+    const attemptedEmail = newStudent.contactEmail.trim().toLowerCase();
+    if (!isRealStudentLoginEmail(attemptedEmail)) {
+      setFormError('يرجى إدخال بريد إلكتروني حقيقي وصحيح للطالب (مثل name@gmail.com).');
+      scrollAddErrorToTop();
+      return;
+    }
 
     setSaving(true);
     try {
@@ -328,17 +332,15 @@ function StudentManagement() {
         teacherId: teacherProfile.uid,
         name: newStudent.name,
         code: newStudent.code,
-        username: newStudent.username,
-        contactEmail: newStudent.contactEmail,
+        email: attemptedEmail,
+        contactEmail: attemptedEmail,
         subjectTag: newStudent.subjectTag,
         password: newStudent.password,
       });
       setShowAddModal(false);
-      setNewStudent({ name: '', code: '', username: '', contactEmail: '', subjectTag: '', password: '' });
+      setNewStudent({ name: '', code: '', contactEmail: '', subjectTag: '', password: '' });
       setSuccessMsg(
-        isRealStudentLoginEmail(created.email)
-          ? `تم إنشاء حساب الطالب بنجاح. بريد الدخول: ${created.email} — يسجّل الطالب الدخول بهذا البريد كاملاً (وليس اسم المستخدم) ويدعم استعادة كلمة المرور المجانية.`
-          : `تم إنشاء حساب الطالب بنجاح. بريد الدخول الداخلي: ${created.email} (اسم المستخدم: ${created.username}).`
+        `تم إنشاء حساب الطالب بنجاح. يدخل الطالب بالبريد: ${created.email} وكلمة المرور، ويدعم استعادة كلمة المرور المجانية.`
       );
       await loadStudents();
     } catch (err: unknown) {
@@ -346,11 +348,11 @@ function StudentManagement() {
       const msg = (err as { message?: string })?.message || '';
       if (code === 'auth/email-already-in-use') {
         const matched = students.find(
-          (s) => s.email.trim().toLowerCase() === attemptedEmail.trim().toLowerCase()
+          (s) => s.email.trim().toLowerCase() === attemptedEmail
         );
         if (matched) {
           setFormError(
-            `البريد "${attemptedEmail}" مسجّل بالفعل للطالب "${matched.name}" (@${matched.username}) في هذه القائمة.`
+            `البريد "${attemptedEmail}" مسجّل بالفعل للطالب "${matched.name}" في هذه القائمة.`
           );
         } else {
           setFormError(
@@ -402,7 +404,7 @@ function StudentManagement() {
         <div className="relative flex-1 sm:max-w-sm">
           <input
             type="text"
-            placeholder="بحث بالاسم أو الكود أو البريد أو اسم المستخدم..."
+            placeholder="بحث بالاسم أو الكود أو البريد الإلكتروني..."
             className="glass-input pr-10 pl-4 py-3 rounded-xl text-sm"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
@@ -479,8 +481,6 @@ function StudentManagement() {
                     <span className="font-mono tabular-nums text-[#D44C2F] dark:text-[#FF7A5C] font-semibold">
                       {student.code}
                     </span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono">@{student.username}</span>
                     {student.subjectTag && (
                       <>
                         <span aria-hidden="true">·</span>
@@ -600,37 +600,20 @@ function StudentManagement() {
                   />
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1.5 min-w-0">
-                    <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
-                      كود الطالب
-                    </label>
-                    <input
-                      required
-                      minLength={2}
-                      maxLength={64}
-                      type="text"
-                      dir="ltr"
-                      className="glass-input w-full min-w-0 px-3.5 py-2.5 rounded-xl text-sm font-mono text-left"
-                      value={editForm.code}
-                      onChange={(e) => setEditForm({ ...editForm, code: e.target.value })}
-                    />
-                  </div>
-                  <div className="space-y-1.5 min-w-0">
-                    <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
-                      اسم المستخدم
-                    </label>
-                    <input
-                      required
-                      minLength={2}
-                      maxLength={100}
-                      type="text"
-                      dir="ltr"
-                      className="glass-input w-full min-w-0 px-3.5 py-2.5 rounded-xl text-sm font-mono text-left"
-                      value={editForm.username}
-                      onChange={(e) => setEditForm({ ...editForm, username: e.target.value })}
-                    />
-                  </div>
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
+                    كود الطالب
+                  </label>
+                  <input
+                    required
+                    minLength={2}
+                    maxLength={64}
+                    type="text"
+                    dir="ltr"
+                    className="glass-input w-full min-w-0 px-3.5 py-2.5 rounded-xl text-sm font-mono text-left"
+                    value={editForm.code}
+                    onChange={(e) => setEditForm({ ...editForm, code: e.target.value })}
+                  />
                 </div>
 
                 <div className="space-y-1.5">
@@ -779,16 +762,14 @@ function StudentManagement() {
                   </div>
                   <div className="space-y-1.5 min-w-0">
                     <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
-                      اسم المستخدم
+                      المادة / المجموعة (اختياري)
                     </label>
                     <input
-                      required
                       type="text"
-                      dir="ltr"
-                      placeholder="ahmed_101"
-                      className="glass-input w-full min-w-0 px-3.5 py-2.5 rounded-xl text-sm font-mono text-left"
-                      value={newStudent.username}
-                      onChange={(e) => setNewStudent({ ...newStudent, username: e.target.value })}
+                      placeholder="رياضيات / فيزياء..."
+                      className="glass-input w-full min-w-0 px-3.5 py-2.5 rounded-xl text-sm"
+                      value={newStudent.subjectTag}
+                      onChange={(e) => setNewStudent({ ...newStudent, subjectTag: e.target.value })}
                     />
                   </div>
                 </div>
@@ -798,6 +779,7 @@ function StudentManagement() {
                     البريد الإلكتروني الحقيقي (للدخول واستعادة كلمة المرور)
                   </label>
                   <input
+                    required
                     type="email"
                     dir="ltr"
                     placeholder="student@gmail.com"
@@ -805,66 +787,36 @@ function StudentManagement() {
                     value={newStudent.contactEmail}
                     onChange={(e) => setNewStudent({ ...newStudent, contactEmail: e.target.value })}
                   />
-                  {(() => {
-                    const previewEmail = resolveStudentLoginEmail(
-                      newStudent.username,
-                      newStudent.contactEmail
-                    );
-                    const previewIsReal = isRealStudentLoginEmail(previewEmail);
-                    if (!newStudent.username.trim() && !newStudent.contactEmail.trim()) {
-                      return (
-                        <p className="text-[11px] text-emerald-600 dark:text-emerald-400 leading-relaxed">
-                          أضف بريد الطالب الحقيقي ليعمل تسجيل الدخول ورابط «إرسال رابط كلمة سر» المجاني من Firebase.
-                        </p>
-                      );
-                    }
-                    return previewIsReal ? (
-                      <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold leading-relaxed break-words">
-                        بريد الدخول في Firebase:{' '}
-                        <span dir="ltr" className="font-mono inline-block">
-                          {previewEmail}
-                        </span>{' '}
-                        — يدعم استعادة كلمة المرور المجانية.
-                      </p>
-                    ) : (
-                      <p className="text-[11px] text-amber-600 dark:text-amber-400 font-semibold leading-relaxed break-words">
-                        بريد الدخول سيكون داخلياً (
-                        <span dir="ltr" className="font-mono inline-block">
-                          {previewEmail}
-                        </span>
-                        ) ولا يدعم رابط الاستعادة المجاني. أضف البريد الحقيقي أعلاه لتفعيله.
-                      </p>
-                    );
-                  })()}
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
-                    المادة / المجموعة (اختياري)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="رياضيات / فيزياء..."
-                    className="glass-input w-full min-w-0 px-3.5 py-2.5 rounded-xl text-sm"
-                    value={newStudent.subjectTag}
-                    onChange={(e) => setNewStudent({ ...newStudent, subjectTag: e.target.value })}
-                  />
+                  <p className="text-[11px] text-emerald-600 dark:text-emerald-400 leading-relaxed">
+                    سيسجّل الطالب الدخول بهذا البريد وكلمة المرور، ويدعم رابط استعادة كلمة المرور المجاني.
+                  </p>
                 </div>
 
                 <div className="space-y-1.5">
                   <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
                     كلمة المرور (6 أحرف فأكثر)
                   </label>
-                  <input
-                    required
-                    minLength={6}
-                    type="password"
-                    dir="ltr"
-                    placeholder="••••••"
-                    className="glass-input w-full min-w-0 px-3.5 py-2.5 rounded-xl text-sm text-left"
-                    value={newStudent.password}
-                    onChange={(e) => setNewStudent({ ...newStudent, password: e.target.value })}
-                  />
+                  <div className="relative">
+                    <input
+                      required
+                      minLength={6}
+                      type={showNewPassword ? 'text' : 'password'}
+                      dir="ltr"
+                      placeholder="••••••"
+                      className="glass-input w-full min-w-0 pl-3.5 pr-11 py-2.5 rounded-xl text-sm text-left"
+                      value={newStudent.password}
+                      onChange={(e) => setNewStudent({ ...newStudent, password: e.target.value })}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowNewPassword((prev) => !prev)}
+                      aria-label={showNewPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+                      title={showNewPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors"
+                    >
+                      {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                 </div>
               </form>
             </div>

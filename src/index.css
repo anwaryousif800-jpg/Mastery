@@ -15,16 +15,20 @@
     color-scheme: dark;
   }
 
+  html {
+    @apply bg-[#F5F4F0] dark:bg-[#0B0C0E];
+  }
+
   html,
   body {
     width: 100%;
     max-width: 100%;
     overflow-x: clip;
+    margin: 0;
   }
 
   body {
     @apply font-sans antialiased bg-[#F5F4F0] text-[#141416] dark:bg-[#0B0C0E] dark:text-[#F5F5F7] transition-colors duration-200 selection:bg-[#E85D3F]/20 selection:text-[#141416] dark:selection:text-white;
-    padding-top: env(safe-area-inset-top);
     padding-bottom: env(safe-area-inset-bottom);
   }
 }
